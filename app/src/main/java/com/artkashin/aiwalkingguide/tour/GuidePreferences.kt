@@ -1,17 +1,18 @@
 package com.artkashin.aiwalkingguide.tour
 
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.artkashin.aiwalkingguide.audio.PlaybackPhase
 
 internal class GuidePreferences(private val preferences: SharedPreferences) {
     var detail: String
         get() = preferences.getString("narration-detail", "Обычный") ?: "Обычный"
-        set(value) { preferences.edit().putString("narration-detail", value).apply() }
+        set(value) { preferences.edit { putString("narration-detail", value) } }
 
     fun model(account: String?): String? = account?.let { preferences.getString("model:$it", null) }
 
     fun saveModel(account: String?, model: String) {
-        if (account != null && model.isNotBlank()) preferences.edit().putString("model:$account", model).apply()
+        if (account != null && model.isNotBlank()) preferences.edit { putString("model:$account", model) }
     }
 }
 

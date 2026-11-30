@@ -93,7 +93,7 @@ internal fun AccessDialog(
 internal fun WalkScreen(
     s: GuideState,
     onStart: () -> Unit, onAutomatic: () -> Unit, onRecover: () -> Unit, onStop: () -> Unit,
-    onRoute: () -> Unit, onNarrate: (Poi) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
+    onNarrate: (Poi) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
     onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?
 ) {
     Text("Гид рядом", style = MaterialTheme.typography.headlineMedium)
@@ -136,11 +136,9 @@ internal fun WalkScreen(
         }
     if (s.playback.phase == PlaybackPhase.ERROR) TextButton(onClick = onVoiceSettings) { Text("Проверить настройки голоса") }
     if (s.questionBusy) TextButton(onClick = onCancelQuestion) { Text("Отменить ответ") }
-    TextButton(onClick = onRoute) {
-        Text(s.goals.firstOrNull()?.let { "Маршрут · далее ${it.title}" } ?: "Цели маршрута")
-    }
+    s.goals.firstOrNull()?.let { Text("Следующая цель · ${it.title}", style = MaterialTheme.typography.titleSmall) }
     val places = s.pois.sortedBy { s.position?.distance(it.position) ?: 0.0 }
-    Text("Рядом", style = MaterialTheme.typography.titleLarge)
+    if (s.active || places.isNotEmpty()) Text("Рядом", style = MaterialTheme.typography.titleLarge)
     if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (s.active) TextButton(onClick = onRetry, enabled = !s.busy && s.position != null) { Text("Обновить места") }
     places.forEach { place ->

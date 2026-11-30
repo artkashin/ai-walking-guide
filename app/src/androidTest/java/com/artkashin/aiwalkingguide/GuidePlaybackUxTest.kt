@@ -1,7 +1,6 @@
 package com.artkashin.aiwalkingguide
 
 import android.graphics.Bitmap
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -40,7 +39,7 @@ class GuidePlaybackUxTest {
         try {
             compose.setContent {
                 val state by guide.state.collectAsState()
-                MaterialTheme {
+                GuideTheme {
                     GuideHome(guide, state.copy(active = true, connected = true, planEnabled = true, creditsDisabled = true,
                         model = "fixture", voiceReady = true, museumCandidate = museum,
                         museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."))
@@ -59,6 +58,7 @@ class GuidePlaybackUxTest {
             compose.onNodeWithText("Спросить").assertIsDisplayed().performClick()
             compose.onNodeWithText("Вопрос гиду").assertIsDisplayed()
             screenshot("after-question")
+            compose.onNodeWithText("Вопрос гиду").performClick().performTextInput("Что было здесь раньше?")
             compose.onNodeWithText("Отменить вопрос").performScrollTo().performClick()
             compose.onNodeWithContentDescription("Продолжить рассказ").performClick()
             compose.runOnIdle {

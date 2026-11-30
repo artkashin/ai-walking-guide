@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -37,12 +38,17 @@ import java.io.File
 class MainActivity: ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme=lightColorScheme(primary=Color(0xFF176B59),secondary=Color(0xFF715930))) { GuideHome() } }
+        setContent { GuideTheme { GuideHome() } }
     }
     override fun onResume() {
         super.onResume()
         (application as GuideApp).guide.refreshConnection()
     }
+}
+
+@Composable
+internal fun GuideTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF176B59), secondary = Color(0xFF715930)), content = content)
 }
 
 private enum class GuideDestination { WALK, MUSEUM, SETTINGS, QUESTION, LIBRARY, ROUTE, VOICE }
@@ -155,7 +161,7 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
             val question = destination == GuideDestination.QUESTION
             val playerInsets = if (question) Modifier.navigationBarsPadding() else Modifier
             Column(playerInsets.imePadding()) {
-                val editing = question && WindowInsets.isImeVisible
+                val editing = question && WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 if (!editing) {
                     PersistentPlayer(s.playback, onPlay = {
                         if (s.playback.phase == PlaybackPhase.ERROR && s.selectedNarration == null && s.inferenceBlocker != null)
@@ -179,11 +185,16 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (destination == GuideDestination.WALK) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                    TextButton(onClick = { navigate(GuideDestination.QUESTION) }, modifier = Modifier.weight(1f)) { Text("Спросить") }
-                    TextButton(onClick = { navigate(GuideDestination.LIBRARY) }, modifier = Modifier.weight(1f)) { Text("Истории") }
-                    TextButton(onClick = { navigate(GuideDestination.VOICE) }, modifier = Modifier.weight(1f)) {
-                        Text(if (s.voice.enabled) "Микрофон вкл." else "Микрофон")
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                    val shortcuts = listOf(
+                        GuideDestination.QUESTION to "Спросить",
+                        GuideDestination.LIBRARY to "Истории",
+                        GuideDestination.ROUTE to "Маршрут",
+                        GuideDestination.VOICE to if (s.voice.enabled) "Микрофон вкл." else "Микрофон"
+                    )
+                    shortcuts.forEach { (target, label) ->
+                        TextButton(onClick = { navigate(target) }, modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label) }
                     }
                 }
             } else if (destination.ordinal > GuideDestination.SETTINGS.ordinal) {
@@ -205,7 +216,7 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
                                 else request = AccessRequest.AUTOMATIC
                             },
                             onRecover = { request = AccessRequest.AUTOMATIC },
-                            onStop = ::stopWalk, onRoute = { navigate(GuideDestination.ROUTE) },
+                            onStop = ::stopWalk,
                             onNarrate = ::narrate, onDetails = { placeDetails = it },
                             onRetry = guide::searchAgain, onCancelQuestion = guide::cancelQuestion, onVoiceSettings = ::voiceSettings,
                             onPermissionSettings = if (!permissionsDenied) null else { {

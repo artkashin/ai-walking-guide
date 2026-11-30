@@ -21,6 +21,7 @@ class GuideHomeTest {
         compose.onNodeWithText("GPS-реплей (не реальная позиция): найден=true, после завершения молчание=true, при отклонении найден=true. Выйти: начните обычную прогулку.").performScrollTo().assertIsDisplayed()
     }
     @Test fun questionAndHistoryOpenDirectlyAndQuestionCancels() {
+        compose.onNodeWithText("Маршрут").assertIsDisplayed()
         compose.onNodeWithText("Спросить").assertIsDisplayed().performClick()
         compose.onNodeWithText("Вопрос гиду").performTextInput("Что рядом?")
         compose.onNodeWithText("Отменить вопрос").performScrollTo().performClick()
