@@ -20,4 +20,15 @@ class GuideHomeTest {
         compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo().performClick()
         compose.onNodeWithText("GPS-реплей (не реальная позиция): найден=true, после завершения молчание=true, при отклонении найден=true. Выйти: начните обычную прогулку.").performScrollTo().assertIsDisplayed()
     }
+    @Test fun questionAndHistoryOpenDirectlyAndQuestionCancels() {
+        compose.onNodeWithText("Спросить").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Вопрос гиду").performTextInput("Что рядом?")
+        compose.onNodeWithText("Отменить вопрос").performScrollTo().performClick()
+        compose.onNodeWithText("Истории").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Истории прогулки").assertIsDisplayed()
+        compose.onNodeWithTag("persistent-player").assertIsDisplayed()
+        compose.onNodeWithText("← Прогулка").performClick()
+        compose.onNodeWithText("Спросить").performClick()
+        compose.onNodeWithText("Что рядом?").assertDoesNotExist()
+    }
 }

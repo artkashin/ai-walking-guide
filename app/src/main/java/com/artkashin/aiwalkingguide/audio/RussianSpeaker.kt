@@ -12,6 +12,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -26,7 +27,8 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-class RussianSpeaker(private val context: Context, private val onState: (PlaybackState)->Unit, private val onComplete: (String)->Unit,private val onError: (String)->Unit): NarrationAudio {
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+class RussianSpeaker(private val context: Context, private val onState: (PlaybackState)->Unit, private val onComplete: (String)->Unit,private val onError: (String)->Unit,transport: PlaybackTransport?=null): NarrationAudio {
     private val ready=CompletableDeferred<Unit>()
     private val jobs=ConcurrentHashMap<String,CompletableDeferred<Unit>>()
     private val directory=File(context.cacheDir,"speech").apply{mkdirs()}
@@ -48,7 +50,13 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { publish();onError(itemId) }
         })
     }
-    private val mediaSession=MediaSession.Builder(context.applicationContext,player).setId("guide-${java.util.UUID.randomUUID()}").build()
+    private val sessionPlayer=if(transport==null)player else object: ForwardingPlayer(player) {
+        override fun play() = transport.resume()
+        override fun pause() = transport.pause()
+        override fun stop() = transport.stop()
+        override fun setPlayWhenReady(playWhenReady: Boolean) = if(playWhenReady)transport.resume() else transport.pause()
+    }
+    private val mediaSession=MediaSession.Builder(context.applicationContext,sessionPlayer).setId("guide-${java.util.UUID.randomUUID()}").build()
     private val ticker=object: Runnable { override fun run() { publish();handler.postDelayed(this,250) } }
     fun snapshot(): PlaybackState {
         val current=player.currentMediaItemIndex
@@ -61,7 +69,7 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
             explicitlyStopped->PlaybackPhase.STOPPED
             player.playbackState==Player.STATE_IDLE->PlaybackPhase.STOPPED
             player.playbackState==Player.STATE_ENDED->PlaybackPhase.COMPLETED
-            player.playbackState==Player.STATE_BUFFERING->PlaybackPhase.BUFFERING
+            player.playbackState==Player.STATE_BUFFERING && player.playWhenReady->PlaybackPhase.BUFFERING
             player.isPlaying->PlaybackPhase.PLAYING
             else->PlaybackPhase.PAUSED
         }
@@ -80,9 +88,17 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
             override fun onStop(id: String?,interrupted: Boolean) { jobs.remove(id)?.cancel() }
         })
     }
+    private fun offlineVoice() = tts.voices?.filter {
+        it.locale.language=="ru" && !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+    }?.maxByOrNull{it.quality}
+    override suspend fun hasOfflineVoice(): Boolean {
+        return try { withTimeout(15000) { ready.await();offlineVoice()!=null } }
+        catch(_: ServiceFailure) { false }
+        catch(_: kotlinx.coroutines.TimeoutCancellationException) { false }
+    }
     override suspend fun prepare(text: String): List<File> = withContext(Dispatchers.Main) {
         withTimeout(15000) { ready.await() }
-        val voice=tts.voices?.filter { it.locale.language=="ru" && !it.isNetworkConnectionRequired }?.maxByOrNull{it.quality}
+        val voice=offlineVoice()
             ?:throw ServiceFailure("Нет установленного офлайн-голоса для русского языка. Откройте настройки синтеза речи и установите его.")
         tts.language=Locale.forLanguageTag("ru-RU");tts.voice=voice;tts.setSpeechRate(1f);tts.setPitch(1f)
         if(tts.voice?.isNetworkConnectionRequired!=false)throw ServiceFailure("Выбранный голос требует сети. Установите офлайн-голос.")
@@ -120,7 +136,7 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
         itemId=id;this.title=title;explicitlyStopped=false;endedReported=false
         durations=files.map{fileDurations[it.path]?:duration(it)}
         player.setMediaItems(files.map { MediaItem.Builder().setUri(Uri.fromFile(it)).setMediaId(id).setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build() })
-        player.prepare();player.play();publish()
+        player.play();player.prepare();publish()
     }
     override fun pause() { player.pause();publish() }
     override fun resume() {

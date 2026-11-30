@@ -59,10 +59,18 @@ class PlaybackControllerTest {
                 guide=TourController(context,store){events->Audio(events).also{audio=it}}
                 created=true
                 assertEquals(PlaybackPhase.STOPPED,guide.state.value.playback.phase)
+                guide.automatic(true)
                 guide.resume();assertEquals(PlaybackPhase.PLAYING,guide.state.value.playback.phase)
                 guide.pause();guide.seekTo(3500);assertEquals(PlaybackPhase.PAUSED,guide.state.value.playback.phase)
                 assertEquals(3500L,guide.state.value.playback.positionMs)
+                assertTrue(guide.state.value.automatic)
+                guide.openQuestion();guide.editQuestion("Тестовый вопрос");guide.cancelQuestion()
+                assertTrue(guide.state.value.automatic)
+                assertFalse(guide.state.value.questionOpen)
+                assertEquals("",guide.state.value.questionDraft)
+                assertEquals(PlaybackPhase.PAUSED,guide.state.value.playback.phase)
                 guide.resume();audio.finish()
+                assertTrue(guide.state.value.automatic)
                 assertTrue(guide.state.value.playback.listened)
                 assertEquals(PlaybackPhase.COMPLETED,guide.state.value.playback.phase)
                 assertTrue(store.history(session).any{it.second=="SKIPPED"})
@@ -70,12 +78,49 @@ class PlaybackControllerTest {
                 assertNull(GuidePolicy.candidate(poi.position,listOf(poi),guide.state.value.excluded))
                 guide.resume();assertEquals(2,audio.plays)
                 guide.stopPlayback();assertEquals(PlaybackPhase.STOPPED,guide.state.value.playback.phase)
+                assertTrue(guide.state.value.automaticHeld)
+                guide.automatic(false)
                 assertTrue(poi.id in guide.state.value.listened)
                 guide.playNarrationItem(NarrationItem("answer:fixture",poi.copy(title="Ответ гида"),"Ответ на вопрос.","FOLLOW_UP"))
                 assertEquals("FOLLOW_UP",guide.state.value.selectedNarration?.kind)
                 assertEquals("Ответ гида",guide.state.value.playback.title)
                 audio.finish();assertFalse(store.reserve(session,poi))
+                assertFalse(guide.state.value.automatic)
             }
         } finally { instrumentation.runOnMainSync{if(created)guide.release()};context.deleteDatabase(name) }
+    }
+
+    @Test fun preferencesAreRestoredPerAccountWithoutPersistingBillingConsent() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val context=instrumentation.targetContext
+        val prefs=context.getSharedPreferences("process-recreation-fixture",android.content.Context.MODE_PRIVATE)
+        val dbName="preferences-recreation-fixture.db"
+        context.deleteDatabase(dbName)
+        try {
+            val first=GuidePreferences(prefs)
+            first.saveModel("account-a","model-a")
+            first.saveModel("account-b","model-b")
+            val restored=GuidePreferences(context.getSharedPreferences("process-recreation-fixture",android.content.Context.MODE_PRIVATE))
+            assertEquals("model-a",restored.model("account-a"))
+            assertEquals("model-b",restored.model("account-b"))
+            assertNull(restored.model("account-c"))
+
+            instrumentation.runOnMainSync {
+                val realPreferences=GuidePreferences(context.getSharedPreferences("guide-settings",android.content.Context.MODE_PRIVATE))
+                val previous=realPreferences.detail
+                try {
+                    TourController(context,TourStore(context,dbName),::Audio).let { guide ->
+                        guide.detail("Краткий")
+                        guide.billingConfirmed(true)
+                        guide.release()
+                    }
+                    TourController(context,TourStore(context,dbName),::Audio).let { recreated ->
+                        assertEquals("Краткий",recreated.state.value.detail)
+                        assertFalse(recreated.state.value.creditsDisabled)
+                        recreated.release()
+                    }
+                } finally { realPreferences.detail=previous }
+            }
+        } finally { prefs.edit().clear().commit();context.deleteDatabase(dbName) }
     }
 }

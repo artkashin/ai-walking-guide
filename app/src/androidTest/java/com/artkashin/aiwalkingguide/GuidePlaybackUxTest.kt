@@ -1,0 +1,106 @@
+package com.artkashin.aiwalkingguide
+
+import android.graphics.Bitmap
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import com.artkashin.aiwalkingguide.audio.*
+import com.artkashin.aiwalkingguide.tour.*
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalTestApi::class)
+class GuidePlaybackUxTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun playerQuestionLibraryAndMuseumSharePlayback() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = "guide-ux-playback-fixture.db"
+        val museum = Poi("art:fixture", "Музейный экспонат", Position(55.75,37.62), "Тестовые факты", "Музейная этикетка")
+        val story = NarrationItem("walk:fixture", null, "Синтетический рассказ о прогулке.", title = "История о прогулке")
+        val answer = NarrationItem("answer:fixture", null, "Синтетический ответ на вопрос.", "FOLLOW_UP", title = "Ответ гида")
+        val art = NarrationItem(museum.id, museum, "Синтетический рассказ об экспонате.", "MUSEUM")
+        context.deleteDatabase(database)
+        lateinit var guide: TourController
+        compose.runOnUiThread {
+            val store = TourStore(context, database)
+            val session = store.session()
+            listOf(art, answer, story).forEach { store.saveNarration(session, it) }
+            store.markListened(session, story.id)
+            guide = TourController(context, store, ::Audio)
+            guide.automatic(true)
+        }
+        try {
+            compose.setContent {
+                val state by guide.state.collectAsState()
+                MaterialTheme {
+                    GuideHome(guide, state.copy(active = true, connected = true, planEnabled = true, creditsDisabled = true,
+                        model = "fixture", voiceReady = true, museumCandidate = museum,
+                        museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."))
+                }
+            }
+            compose.onNodeWithText("Истории").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Место · Прослушано").assertIsDisplayed()
+            compose.onNodeWithText("Повторить рассказ").performClick()
+            compose.onNodeWithContentDescription("Пауза рассказа").assertIsDisplayed()
+            screenshot("after-history-replay")
+            compose.onNodeWithText("← Прогулка").performClick()
+            screenshot("after-active")
+            compose.onNodeWithContentDescription("Пауза рассказа").performClick()
+            compose.onNodeWithContentDescription("Продолжить рассказ").assertIsDisplayed()
+            screenshot("after-paused")
+            compose.onNodeWithText("Спросить").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Вопрос гиду").assertIsDisplayed()
+            screenshot("after-question")
+            compose.onNodeWithText("Отменить вопрос").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Продолжить рассказ").performClick()
+            compose.runOnIdle {
+                assertEquals(PlaybackPhase.PLAYING, guide.state.value.playback.phase)
+                assertTrue(guide.state.value.automatic)
+            }
+            screenshot("after-resumed")
+            compose.onNodeWithContentDescription("Пауза рассказа").performClick()
+            compose.onNodeWithText("Музей", useUnmergedTree = true).performClick()
+            compose.onNodeWithText("Этикетка совпадает — переключить рассказ").performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals("Музейный экспонат", guide.state.value.playback.title)
+                assertTrue(guide.state.value.automatic)
+            }
+            screenshot("after-museum-handoff")
+        } finally {
+            compose.runOnUiThread { guide.release() }
+            context.deleteDatabase(database)
+        }
+    }
+
+    private fun screenshot(name: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(context.filesDir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private class Audio(private val events: PlaybackCallbacks): NarrationAudio {
+        private var state = PlaybackState()
+        override suspend fun prepare(text: String) = listOf(File("fixture.wav"))
+        override fun play(files: List<File>,id: String,title: String) {
+            state = PlaybackState(id, title, PlaybackPhase.PLAYING, 12000, 35000)
+            events.state(state)
+        }
+        override fun pause() { state = state.copy(phase = PlaybackPhase.PAUSED); events.state(state) }
+        override fun resume() { state = state.copy(phase = PlaybackPhase.PLAYING); events.state(state) }
+        override fun seekTo(position: Long) { state = state.copy(positionMs = position); events.state(state) }
+        override fun stop(clear: Boolean) {
+            state = if (clear) PlaybackState() else state.copy(phase = PlaybackPhase.STOPPED)
+            events.state(state)
+        }
+        override fun clearCache() = stop(true)
+        override fun release() = Unit
+    }
+}

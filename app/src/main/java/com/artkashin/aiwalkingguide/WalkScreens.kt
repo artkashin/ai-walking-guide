@@ -1,0 +1,218 @@
+package com.artkashin.aiwalkingguide
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.artkashin.aiwalkingguide.audio.NarrationItem
+import com.artkashin.aiwalkingguide.audio.PlaybackPhase
+import com.artkashin.aiwalkingguide.tour.*
+
+internal enum class AccessRequest { WALK, AUTOMATIC, ACTION }
+
+internal val GuideState.storyInProgress: Boolean
+    get() = playback.phase in setOf(PlaybackPhase.GENERATING, PlaybackPhase.BUFFERING, PlaybackPhase.PLAYING, PlaybackPhase.PAUSED)
+
+@Composable
+internal fun AccessDialog(
+    s: GuideState, request: AccessRequest, searchConsent: Boolean,
+    onDismiss: () -> Unit, onExitReplay: () -> Unit, onAuth: (Boolean) -> Unit, onCancelAuth: () -> Unit,
+    onModels: () -> Unit, onVoice: () -> Unit, onUsage: () -> Unit, onConfirm: (Boolean, Boolean) -> Unit
+) {
+    val blocker = s.inferenceBlocker
+    val starting = request == AccessRequest.WALK
+    val automatic = request != AccessRequest.ACTION
+    val checkVoice = automatic && blocker in listOf(null, InferenceBlocker.CREDITS) && s.voiceReady != true
+    val confirmCredits = blocker == InferenceBlocker.CREDITS && !checkVoice
+    val needsConfirmation = (blocker == null || confirmCredits) && !checkVoice
+    val message = when {
+        s.authenticating -> "Завершите вход в браузере и вернитесь в приложение."
+        checkVoice && s.voiceReady == null -> "Проверяем установленный русский голос…"
+        checkVoice -> "Для автоматических рассказов установите офлайн-голос русского языка в настройках синтеза речи Android."
+        blocker == InferenceBlocker.REPLAY -> "Сетевые действия недоступны в тестовом GPS-реплее."
+        blocker == InferenceBlocker.ACCOUNT -> if (s.accountNeedsLogin) "Доступ ChatGPT больше не действует. Войдите снова через ChatGPT."
+            else "Подключите аккаунт через официальный вход ChatGPT."
+        blocker == InferenceBlocker.PLAN -> "Разрешите приложению использовать включённый лимит подписки ChatGPT."
+        blocker == InferenceBlocker.MODEL_LOADING -> "Проверяем доступные модели ChatGPT…"
+        blocker == InferenceBlocker.MODEL -> s.modelError.ifBlank { "Доступная модель ChatGPT не выбрана." }
+        else -> buildString {
+            if (starting && !searchConsent) append("Для поиска мест текущая позиция передаётся Wikipedia. Полный трек не сохраняется. GPS продолжит работать с уведомлением.\n\n")
+            if (automatic) append("Гид будет автоматически отправлять факты о новых местах в ChatGPT с использованием лимита подписки, в том числе поверх Google Maps.\n\n")
+            if (confirmCredits) append("Подтвердите, что дополнительные кредиты и автопокупки отключены для гида в ChatGPT. Приложение не может проверить это на сервере. Если отключить их нельзя, оставьте AI-запросы выключенными.")
+        }.trim()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(when (request) {
+            AccessRequest.WALK -> "Начать прогулку"
+            AccessRequest.AUTOMATIC -> "Автоматические рассказы"
+            AccessRequest.ACTION -> "Доступ к ChatGPT"
+        }) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(message)
+                if (s.authenticating || blocker == InferenceBlocker.MODEL_LOADING || checkVoice && s.voiceReady == null)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (confirmCredits) TextButton(onClick = onUsage) { Text("Настройки лимитов ChatGPT") }
+                if (starting && !s.replay) {
+                    if (!searchConsent && !needsConfirmation) Text("Для поиска мест GPS-позиция передаётся Wikipedia. Полный трек не сохраняется. Прогулка продолжится с уведомлением.")
+                    TextButton(onClick = { onConfirm(false, true) }) { Text(if (searchConsent) "Начать без AI" else "Разрешить поиск и начать без AI") }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                s.authenticating -> TextButton(onClick = onCancelAuth) { Text("Отменить вход") }
+                checkVoice && s.voiceReady == false -> TextButton(onClick = onVoice) { Text("Настроить русский голос") }
+                blocker == InferenceBlocker.REPLAY -> TextButton(onClick = onExitReplay) { Text("Завершить GPS-реплей") }
+                blocker == InferenceBlocker.ACCOUNT -> TextButton(onClick = { onAuth(false) }) { Text("Войти через ChatGPT") }
+                blocker == InferenceBlocker.PLAN -> TextButton(onClick = { onAuth(true) }) { Text("Разрешить подписку") }
+                blocker == InferenceBlocker.MODEL -> TextButton(onClick = onModels) { Text("Повторить проверку моделей") }
+                needsConfirmation -> TextButton(onClick = { onConfirm(confirmCredits, false) }) {
+                    Text(when {
+                        starting && confirmCredits -> "Подтвердить и начать"
+                        starting -> "Разрешить и начать"
+                        confirmCredits -> "Подтверждаю"
+                        else -> "Включить рассказы"
+                    })
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun WalkScreen(
+    s: GuideState,
+    onStart: () -> Unit, onAutomatic: () -> Unit, onRecover: () -> Unit, onStop: () -> Unit,
+    onRoute: () -> Unit, onNarrate: (Poi) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
+    onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?
+) {
+    Text("Гид рядом", style = MaterialTheme.typography.headlineMedium)
+    if (s.replay) Text(s.message, color = MaterialTheme.colorScheme.error)
+    if (!s.active) {
+        Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("Начать прогулку") }
+        if (onPermissionSettings != null) TextButton(onClick = onPermissionSettings) { Text("Разрешить геолокацию в Android") }
+    } else {
+        Text(when {
+            s.automaticHeld -> "Гид ждёт продолжения"
+            s.automatic -> "Автоматические рассказы включены"
+            else -> "Автоматический гид выключен"
+        }, style = MaterialTheme.typography.titleMedium)
+        val blocker = s.inferenceBlocker
+        Text(when {
+            s.questionBusy -> "Готовим ответ гида…"
+            s.playback.phase == PlaybackPhase.ERROR -> s.message
+            s.playback.phase == PlaybackPhase.PAUSED -> "Рассказ на паузе. Продолжите его в плеере."
+            s.storyInProgress -> s.playback.phase.label
+            s.automaticHeld -> "После остановки рассказа гид ждёт вашей команды."
+            s.automatic && blocker == InferenceBlocker.MODEL_LOADING -> "Проверяем доступные модели…"
+            s.automatic && blocker != null -> "Нужно восстановить доступ к ChatGPT."
+            s.automatic && s.voiceReady == false -> "Нужен русский офлайн-голос."
+            s.position == null -> "Ждём свежую позицию GPS…"
+            s.position.accuracy > 60 -> "Ждём более точную позицию GPS (сейчас ±${s.position.accuracy.toInt()} м)."
+            s.busy -> "Ищем места поблизости…"
+            s.automatic -> if (s.pois.none { it.id !in s.excluded && it.aliases.none(s.excluded::contains) })
+                "Новых мест для рассказа пока нет." else "Ждём подходящего места поблизости."
+            else -> "Можно выбрать рассказ вручную."
+        })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAutomatic) {
+                Text(if (s.automatic && !s.automaticHeld) "Приостановить гида" else "Продолжить с гидом")
+            }
+            TextButton(onClick = onStop) { Text("Завершить прогулку") }
+        }
+        if (s.automatic && (blocker != null && blocker != InferenceBlocker.MODEL_LOADING || s.voiceReady == false)) {
+            TextButton(onClick = onRecover) { Text("Устранить причину") }
+        }
+        }
+    if (s.playback.phase == PlaybackPhase.ERROR) TextButton(onClick = onVoiceSettings) { Text("Проверить настройки голоса") }
+    if (s.questionBusy) TextButton(onClick = onCancelQuestion) { Text("Отменить ответ") }
+    TextButton(onClick = onRoute) {
+        Text(s.goals.firstOrNull()?.let { "Маршрут · далее ${it.title}" } ?: "Цели маршрута")
+    }
+    val places = s.pois.sortedBy { s.position?.distance(it.position) ?: 0.0 }
+    Text("Рядом", style = MaterialTheme.typography.titleLarge)
+    if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (s.active) TextButton(onClick = onRetry, enabled = !s.busy && s.position != null) { Text("Обновить места") }
+    places.forEach { place ->
+        val heard = place.id in s.listened || place.aliases.any(s.listened::contains)
+        val visited = place.id in s.excluded || place.aliases.any(s.excluded::contains)
+        OutlinedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text(place.title, style = MaterialTheme.typography.titleMedium)
+                val distance = s.position?.distance(place.position)?.toInt()
+                val metadata = listOfNotNull(distance?.let { "$it м по прямой" }, if (heard) "Прослушано" else null)
+                if (metadata.isNotEmpty()) Text(metadata.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { onNarrate(place) }, enabled = !s.replay) { Text(if (visited) "Повторить" else "Рассказать") }
+                    TextButton(onClick = { onDetails(place) }) { Text("Подробнее") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StoryLibrary(s: GuideState, play: (NarrationItem) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Text("Истории прогулки", style = MaterialTheme.typography.headlineMedium) }
+        if (s.savedNarrations.isEmpty()) item { Text("Сохранённых рассказов пока нет.") }
+        items(s.savedNarrations, key = { it.id }) { story ->
+            val label = when (story.kind) {
+                "FOLLOW_UP" -> "Ответ гида"
+                "MUSEUM" -> "Музей"
+                else -> if (story.id.startsWith("art:")) "Музей" else "Место"
+            }
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(story.title, style = MaterialTheme.typography.titleMedium)
+                    Text("$label · ${if (story.listened) "Прослушано" else "Сохранено"}", style = MaterialTheme.typography.bodySmall)
+                    if (story.kind == "FOLLOW_UP") Text(story.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { play(story) }, enabled = !s.replay) {
+                        Text(if (story.listened) "Повторить рассказ" else "Воспроизвести рассказ")
+                    }
+                }
+            }
+        }
+        val savedTitles = s.savedNarrations.map { it.title }.toSet()
+        val withoutStory = s.history.filter { it.first !in savedTitles }
+        items(withoutStory) { (title, status) ->
+            Text("$title · ${when(status) { "SKIPPED" -> "Пропущено"; "COMPLETED" -> "Прослушано"; else -> "В работе" }}")
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RouteScreen(guide: TourController, s: GuideState, open: (String) -> Unit) {
+    Text("Цели маршрута", style = MaterialTheme.typography.headlineMedium)
+    Text("Порядок обновляется по текущей позиции. Пешеходный путь рассчитывает Google Maps.")
+    if (s.goals.isEmpty()) Text("Добавьте цель из карточки «Подробнее» у ближайшего места.")
+    s.goals.forEach { place ->
+        Text(place.title, style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { open(GuidePolicy.mapsUrl(place)) }) { Text("Идти в Google Maps") }
+            TextButton(onClick = { guide.addGoal(place, false) }, enabled = !s.replay) { Text("Убрать") }
+        }
+    }
+}
+
+@Composable
+internal fun ReadingDialog(title: String, text: String, close: () -> Unit, actions: @Composable ColumnScope.() -> Unit = {}) {
+    AlertDialog(onDismissRequest = close, title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text)
+                actions()
+            }
+        }, confirmButton = { TextButton(onClick = close) { Text("Закрыть") } })
+}

@@ -18,11 +18,30 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.artkashin.aiwalkingguide.tour.*
 
 @Composable
-fun HandsFreePanel(guide: TourController,s: GuideState) {
+fun VoiceSettingsPanel(guide: TourController,s: GuideState) {
+    var modelConsent by remember { mutableStateOf(false) }
+    var phrase by rememberSaveable(s.voice.phrase) { mutableStateOf(s.voice.phrase) }
+    Text("Офлайн-распознавание", style = MaterialTheme.typography.titleLarge)
+    if (!s.voiceModelReady) {
+        Text("Для голосовых команд нужна русская модель: около 45 МБ загрузки и 90 МБ на телефоне.")
+        val progress = s.modelDownload
+        if (progress == null) OutlinedButton(onClick = { modelConsent = true }) { Text("Загрузить офлайн-модель") }
+        else {
+            LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+            Text("Загрузка $progress%")
+        }
+    } else {
+        OutlinedTextField(phrase, { phrase = it.take(50) }, enabled = !s.voice.enabled,
+            label = { Text("Фраза пробуждения, 2–4 русских слова") }, modifier = Modifier.fillMaxWidth())
+        if (!s.voice.enabled) TextButton(onClick = { guide.wakePhrase(phrase) }) { Text("Сохранить фразу") }
+    }
+    if(modelConsent)AlertDialog(onDismissRequest={modelConsent=false},title={Text("Загрузить русскую модель?")},text={Text("Около 45 МБ будут загружены с alphacephei.com и проверены по контрольной сумме. Требуется около 90 МБ постоянного и до 200 МБ временного места. Модель Vosk распространяется по Apache 2.0; микрофон во время загрузки не включается.")},confirmButton={TextButton(onClick={modelConsent=false;guide.installVoiceModel()}){Text("Загрузить")}},dismissButton={TextButton(onClick={modelConsent=false}){Text("Отмена")}})
+}
+
+@Composable
+fun VoiceSessionPanel(guide: TourController,s: GuideState,onSettings: () -> Unit) {
     val context=LocalContext.current;val owner=LocalLifecycleOwner.current
-    var modelConsent by remember{mutableStateOf(false)}
     var micConsent by remember{mutableStateOf(false)}
-    var phrase by rememberSaveable(s.voice.phrase){mutableStateOf(s.voice.phrase)}
     fun service(action: String) {
         if(!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){guide.notice("Откройте экран гида и включите микрофон вручную.");return}
         try{ContextCompat.startForegroundService(context,Intent(context,GuideService::class.java).setAction(action))}
@@ -31,46 +50,40 @@ fun HandsFreePanel(guide: TourController,s: GuideState) {
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted->
         if(granted && guide.state.value.active)service("voice_on") else guide.notice("Микрофон не разрешён или прогулка завершена. Голосовой режим не включён.")
     }
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text("Hands-free: «${s.voice.phrase}»",style=MaterialTheme.typography.titleMedium)
-        Text(s.voice.phase.label)
-        if(s.voice.error.isNotBlank())Text(s.voice.error)
-        Text("Пока гид говорит, микрофон выключен. Для перебивания нажмите паузу в плеере/уведомлении; через две секунды произнесите фразу и команду. Фоновая работа и Bluetooth зависят от телефона.",style=MaterialTheme.typography.bodySmall)
-        if(!s.voiceModelReady) {
-            Text("Нужна локальная русская модель: около 45 МБ загрузки и 90 МБ на телефоне. Аккаунт и платный API распознавания не нужны.")
-            if(s.modelDownload!=null){LinearProgressIndicator(progress={s.modelDownload/100f},modifier=Modifier.fillMaxWidth());Text("Загрузка ${s.modelDownload}%")}
-            else OutlinedButton(onClick={modelConsent=true}){Text("Загрузить офлайн-модель")}
-        } else {
-            OutlinedTextField(value=phrase,onValueChange={phrase=it.take(50)},enabled=!s.voice.enabled,label={Text("Фраза пробуждения, 2–4 русских слова")},modifier=Modifier.fillMaxWidth())
-            if(!s.voice.enabled)TextButton(onClick={guide.wakePhrase(phrase)}){Text("Сохранить фразу")}
-            Button(onClick={if(s.voice.enabled)service("voice_off") else micConsent=true},enabled=s.active && !s.replay,modifier=Modifier.fillMaxWidth()) {
-                Text(if(s.voice.enabled)"Выключить микрофон" else "Включить hands-free на эту прогулку")
-            }
-            if(!s.active)Text("Сначала начните прогулку. Вне активной прогулки микрофон не запускается.")
-        }
-    } }
-    if(modelConsent)AlertDialog(onDismissRequest={modelConsent=false},title={Text("Загрузить русскую модель?")},text={Text("Около 45 МБ будут загружены с alphacephei.com и проверены по контрольной сумме. Требуется около 90 МБ постоянного и до 200 МБ временного места. Модель Vosk распространяется по Apache 2.0; микрофон во время загрузки не включается.")},confirmButton={TextButton(onClick={modelConsent=false;guide.installVoiceModel()}){Text("Загрузить")}},dismissButton={TextButton(onClick={modelConsent=false}){Text("Отмена")}})
+    Text("Микрофон на прогулке", style = MaterialTheme.typography.headlineMedium)
+    Text(s.voice.phase.label)
+    Text("Фраза пробуждения: «${s.voice.phrase}»")
+    if (s.voice.error.isNotBlank()) Text(s.voice.error)
+    Text("Во время рассказа микрофон выключен. Нажмите паузу и через две секунды произнесите фразу и команду.")
+    if (s.voice.enabled) {
+        Button(onClick = { service("voice_off") }) { Text("Выключить микрофон") }
+    } else if (!s.voiceModelReady) {
+        Text("Для распознавания нужна русская офлайн-модель.")
+        Button(onClick = onSettings) { Text("Открыть настройки модели") }
+    } else if (!s.active || s.replay) {
+        Text("Начните обычную прогулку, чтобы включить микрофон.")
+    } else {
+        Button(onClick = { micConsent = true }) { Text("Включить на эту прогулку") }
+    }
     if(micConsent)AlertDialog(onDismissRequest={micConsent=false},title={Text("Включить микрофон на прогулке?")},text={Text("Микрофон будет работать с постоянным уведомлением, в том числе при заблокированном экране на поддерживаемых телефонах. Фраза и команда распознаются локально; звук ожидания не отправляется и не сохраняется. После фразы вопрос, контекст рассказов/диалога, цели и свежая приблизительная позиция отправятся в ChatGPT с использованием включённого лимита подписки. Команды паузы/продолжения выполняются локально. Во время речи и звонков микрофон отключён. Завершение прогулки останавливает запись. Для запросов нужны разрешённая подписка и отключённые дополнительные кредиты.")},confirmButton={TextButton(onClick={micConsent=false;if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)service("voice_on") else permission.launch(Manifest.permission.RECORD_AUDIO)}){Text("Разрешить на эту прогулку")}},dismissButton={TextButton(onClick={micConsent=false}){Text("Отмена")}})
 }
 
 @Composable
-fun ConversationPanel(guide: TourController,s: GuideState) {
-    var shareLocation by rememberSaveable{mutableStateOf(true)}
-    var expanded by rememberSaveable{mutableStateOf(false)}
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Свернуть разговор с гидом" else "Продолжить разговор с гидом")}
-        if(expanded || s.questionBusy) {
-        Text(s.heardTopics.firstOrNull()?.let{"Последний завершённый рассказ: ${it.title}"}?:"Можно спросить о прогулке и выбранных целях. Прослушанных рассказов ещё нет.")
-        OutlinedTextField(s.questionDraft,{guide.editQuestion(it)},label={Text("Вопрос гиду")},modifier=Modifier.fillMaxWidth(),enabled=!s.questionBusy,minLines=2)
-        Row{Checkbox(shareLocation,{shareLocation=it});Text("Учесть свежую приблизительную позицию",Modifier.padding(top=12.dp))}
-        Text("В GPT отправятся текст вопроса, недавние рассказы и диалог; позиция — только если свежая и разрешена. Запись голоса для hands-free включается отдельно.",style=MaterialTheme.typography.bodySmall)
-        Button(onClick={guide.askQuestion(shareLocation=shareLocation)},enabled=s.questionDraft.isNotBlank() && !s.questionBusy && !s.replay){Text("Спросить GPT и озвучить")}
-        if(s.questionBusy){LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={guide.stopPlayback()}){Text("Отменить ответ")}}
-        s.voiceTurns.takeLast(2).forEach { turn->
-            Text("Вы: ${turn.question}",style=MaterialTheme.typography.titleSmall)
-            Text(turn.answer.take(1500))
-            Text(if(turn.heard)"Плеер ответа дошёл до конца" else "Ответ подготовлен; полное воспроизведение не подтверждено",style=MaterialTheme.typography.bodySmall)
-        }
-        }
-    } }
+fun ConversationPanel(guide: TourController, s: GuideState, onAsk: (Boolean) -> Unit, onCancel: () -> Unit) {
+    var shareLocation by rememberSaveable { mutableStateOf(true) }
+    Text("Спросить гида", style = MaterialTheme.typography.headlineMedium)
+    s.heardTopics.firstOrNull()?.let { Text("Последний завершённый рассказ: ${it.title}") }
+    OutlinedTextField(s.questionDraft, guide::editQuestion, label = { Text("Вопрос гиду") },
+        modifier = Modifier.fillMaxWidth(), enabled = !s.questionBusy, minLines = 2)
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Checkbox(shareLocation, { shareLocation = it })
+        Text("Учесть свежую приблизительную позицию")
+    }
+    Text("В ChatGPT отправятся вопрос, недавние рассказы и диалог. Позиция отправится, только если она свежая и выбрана выше.",
+        style = MaterialTheme.typography.bodySmall)
+    Button(onClick = { onAsk(shareLocation) }, enabled = s.questionDraft.isNotBlank() && !s.questionBusy) {
+        Text("Спросить и озвучить")
+    }
+    if (s.questionBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    TextButton(onClick = onCancel) { Text(if (s.questionBusy) "Отменить ответ" else "Отменить вопрос") }
 }

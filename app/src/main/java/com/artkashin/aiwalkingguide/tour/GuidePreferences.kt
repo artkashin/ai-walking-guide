@@ -1,0 +1,34 @@
+package com.artkashin.aiwalkingguide.tour
+
+import android.content.SharedPreferences
+import com.artkashin.aiwalkingguide.audio.PlaybackPhase
+
+internal class GuidePreferences(private val preferences: SharedPreferences) {
+    var detail: String
+        get() = preferences.getString("narration-detail", "Обычный") ?: "Обычный"
+        set(value) { preferences.edit().putString("narration-detail", value).apply() }
+
+    fun model(account: String?): String? = account?.let { preferences.getString("model:$it", null) }
+
+    fun saveModel(account: String?, model: String) {
+        if (account != null && model.isNotBlank()) preferences.edit().putString("model:$account", model).apply()
+    }
+}
+
+internal enum class InferenceBlocker { REPLAY, ACCOUNT, PLAN, MODEL_LOADING, MODEL, CREDITS }
+
+internal val GuideState.inferenceBlocker: InferenceBlocker?
+    get() = when {
+        replay -> InferenceBlocker.REPLAY
+        !connected || accountNeedsLogin -> InferenceBlocker.ACCOUNT
+        !planEnabled -> InferenceBlocker.PLAN
+        modelsLoading && model.isBlank() -> InferenceBlocker.MODEL_LOADING
+        model.isBlank() -> InferenceBlocker.MODEL
+        !creditsDisabled -> InferenceBlocker.CREDITS
+        else -> null
+    }
+
+internal val GuideState.canAutoNarrate: Boolean
+    get() = active && automatic && !automaticHeld && !questionOpen && !questionBusy &&
+        current == null && inferenceBlocker == null && voiceReady != false &&
+        playback.phase !in setOf(PlaybackPhase.GENERATING, PlaybackPhase.BUFFERING, PlaybackPhase.PLAYING, PlaybackPhase.PAUSED)
