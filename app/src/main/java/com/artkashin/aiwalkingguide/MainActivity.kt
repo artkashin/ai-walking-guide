@@ -152,8 +152,10 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            Column(Modifier.imePadding()) {
-                val editing = destination == GuideDestination.QUESTION && WindowInsets.isImeVisible
+            val question = destination == GuideDestination.QUESTION
+            val playerInsets = if (question) Modifier.navigationBarsPadding() else Modifier
+            Column(playerInsets.imePadding()) {
+                val editing = question && WindowInsets.isImeVisible
                 if (!editing) {
                     PersistentPlayer(s.playback, onPlay = {
                         if (s.playback.phase == PlaybackPhase.ERROR && s.selectedNarration == null && s.inferenceBlocker != null)
@@ -165,7 +167,7 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
                 if (editing) {
                     Text("${s.playback.title.ifBlank { "Плеер гида" }} · ${s.playback.phase.label}",
                         Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-                } else if (destination != GuideDestination.QUESTION) NavigationBar {
+                } else if (!question) NavigationBar {
                     listOf(GuideDestination.WALK, GuideDestination.MUSEUM, GuideDestination.SETTINGS).forEachIndexed { i, to ->
                         NavigationBarItem(selected = destination == to || (to == GuideDestination.WALK && destination.ordinal > 2),
                             onClick = { navigate(to) }, icon = { Text(listOf("↗", "▣", "☰")[i]) },
