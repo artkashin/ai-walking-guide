@@ -185,18 +185,7 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (destination == GuideDestination.WALK) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                    val shortcuts = listOf(
-                        GuideDestination.QUESTION to "Спросить",
-                        GuideDestination.LIBRARY to "Истории",
-                        GuideDestination.ROUTE to "Маршрут",
-                        GuideDestination.VOICE to if (s.voice.enabled) "Микрофон вкл." else "Микрофон"
-                    )
-                    shortcuts.forEach { (target, label) ->
-                        TextButton(onClick = { navigate(target) }, modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label) }
-                    }
-                }
+                WalkShortcuts(s.voice.enabled, ::navigate)
             } else if (destination.ordinal > GuideDestination.SETTINGS.ordinal) {
                 TextButton(onClick = { navigate(GuideDestination.WALK) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("← Прогулка") }
             }
@@ -269,6 +258,30 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
     }
     if(clearConfirm) AlertDialog(onDismissRequest={clearConfirm=false},title={Text("Удалить локальные данные?")},text={Text("История экскурсий, сохранённые места и звук будут удалены. Это действие необратимо.")},confirmButton={TextButton(onClick={context.stopService(Intent(context,GuideService::class.java));guide.clearData();clearConfirm=false}){Text("Удалить")}},dismissButton={TextButton(onClick={clearConfirm=false}){Text("Отмена")}})
     if(newConfirm) AlertDialog(onDismissRequest={newConfirm=false},title={Text("Новая экскурсия?")},text={Text("Текущая прогулка остановится. В новой экскурсии места могут быть рассказаны заново.")},confirmButton={TextButton(onClick={context.stopService(Intent(context,GuideService::class.java));guide.newSession();newConfirm=false}){Text("Начать новую")}},dismissButton={TextButton(onClick={newConfirm=false}){Text("Отмена")}})
+}
+
+@Composable
+private fun WalkShortcuts(microphoneEnabled: Boolean, navigate: (GuideDestination) -> Unit) {
+    val shortcuts = listOf(
+        GuideDestination.QUESTION to "Спросить",
+        GuideDestination.LIBRARY to "Истории",
+        GuideDestination.ROUTE to "Маршрут",
+        GuideDestination.VOICE to if (microphoneEnabled) "Микрофон вкл." else "Микрофон"
+    )
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        val fontScale = LocalDensity.current.fontScale
+        val columns = if (maxWidth >= 344.dp * fontScale) 4 else 2
+        Column {
+            shortcuts.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { (target, label) ->
+                        TextButton(onClick = { navigate(target) }, modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label) }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
