@@ -1,0 +1,65 @@
+package com.artkashin.aiwalkingguide
+
+import androidx.test.platform.app.InstrumentationRegistry
+import com.artkashin.aiwalkingguide.tour.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class ProgramsTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val name = "programs-test.db"
+    private val a = Poi("a","Hall",Position(55.0,10.0),"","")
+    private val b = a.copy(id="b",position=Position(55.1,10.0))
+
+    @Test fun deviationRestartAndIndependentReplay() {
+        context.deleteDatabase(name)
+        var db = TourStore(context,name)
+        val v1 = db.saveVersion("Odense","History",listOf(a,b))
+        val first = db.beginWalk(v1.id)
+        db.running(first,true)
+        assertEquals(b,db.remaining(first,b.position).first())
+        assertTrue(db.visits(first).isEmpty())
+        db.running(first,false)
+        db.close()
+        db = TourStore(context,name)
+        assertEquals(first,db.session())
+        assertEquals(b,db.remaining(first,null).first())
+        db.running(first,true)
+        db.visit(first,b)
+        assertEquals(listOf(a),db.goals(first))
+        val second = db.beginWalk(v1.id)
+        assertEquals(v1.stops,db.goals(second))
+        val v2 = db.saveVersion("Odense","History",listOf(b),v1.id)
+        assertEquals(v1.program,v2.program)
+        assertThrows(IllegalStateException::class.java) { db.saveVersion("Conflict","",listOf(a),v1.id) }
+        val fork=db.saveVersion("Separate","",listOf(a),v1.id,true)
+        assertNotEquals(v1.program,fork.program)
+        assertEquals(v1.id,fork.parent)
+        assertEquals(v2,db.source(db.beginWalk(v2.id)))
+        assertEquals(v1,db.source(first))
+        assertEquals(v1,db.source(second))
+        assertEquals(listOf(b),db.visits(first))
+        assertNull(db.source(db.newSession()))
+        db.close()
+    }
+
+    @Test fun migrateV3WithoutInventingPlan() {
+        context.deleteDatabase(name)
+        TourStore(context,name).let { db ->
+            val id=db.session()
+            db.goal(id,b,true)
+            db.reserve(id,a)
+            db.state(id,a,NarrationState.COMPLETED)
+            listOf("journal","media","version","walk","visit").forEach { db.writableDatabase.execSQL("DROP TABLE $it") }
+            db.writableDatabase.version=3
+            db.close()
+        }
+        TourStore(context,name).let { db ->
+            val id=db.session()
+            assertNull(db.source(id))
+            assertEquals(listOf(b),db.goals(id))
+            assertFalse(db.reserve(id,db.resolve(a.copy(id="wd:1",aliases=setOf("a")))))
+            db.close()
+        }
+    }
+}

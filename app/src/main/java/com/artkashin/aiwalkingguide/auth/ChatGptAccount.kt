@@ -28,6 +28,9 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
     @Volatile private var pending: ChatGptPkce.Attempt?=null
 
     fun connected(): Boolean = store.load()?.let { it.optString("subject").isNotBlank() && it.optString("id_token").isNotBlank() }==true
+    internal fun preferenceIdentity(): String? = store.load()?.optString("subject")?.takeIf(String::isNotBlank)?.let { subject ->
+        java.security.MessageDigest.getInstance("SHA-256").digest(subject.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
     fun planEnabled(): Boolean = store.load()?.let(::hasPlan)==true
     private fun hasPlan(t: JSONObject)=t.optString("scope").split(Regex("\\s+")).contains("chatgpt.tokens.use.direct") &&
         t.optString("access_token").isNotBlank() && t.optString("token_type").equals("Bearer",true)
@@ -190,7 +193,7 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
         val t=store.load()?:throw ServiceFailure("Сначала войдите через ChatGPT.")
         if(!hasPlan(t))throw ServiceFailure("Аккаунт подключён, но использование подписки не разрешено. Нажмите «Разрешить использование подписки» в настройках гида.")
         if(t.getLong("expires_at")>System.currentTimeMillis()+60000)return@withLock t.getString("access_token")
-        if(t.optString("refresh_token").isBlank())throw ServiceFailure("Для продления доступа повторите вход через ChatGPT.")
+        if(t.optString("refresh_token").isBlank())throw ServiceFailure("Для продления доступа повторите вход через ChatGPT.",401)
         val fresh=authNetwork.json("https://auth.openai.com/api/accounts/oauth/token",GuideHttp.query(mapOf(
             "grant_type" to "refresh_token","refresh_token" to t.getString("refresh_token"),"client_id" to t.getString("client_id"),"resource" to "https://api.openai.com/v1")),form=true)
         if(!fresh.has("scope"))fresh.put("scope",t.optString("scope"))

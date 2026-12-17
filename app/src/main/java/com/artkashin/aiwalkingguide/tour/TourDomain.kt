@@ -13,7 +13,7 @@ data class Position(val lat: Double, val lon: Double, val accuracy: Float = 10f,
 }
 
 data class Poi(val id: String, val title: String, val position: Position, val extract: String,
-    val source: String, val aliases: Set<String> = emptySet())
+    val source: String, val aliases: Set<String> = emptySet(), val note: String = "")
 
 enum class NarrationState { RESERVED, PLAYING, PAUSED, COMPLETED, SKIPPED }
 

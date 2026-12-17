@@ -1,0 +1,3 @@
+Open the route action, choose Create, name a program, select available places, order them and save. Cached places and saved plans work offline. Start selects an immutable version with one list action. First-use search disclosure and OS prompts count separately. Already authorized routes can start without AI. Edit the latest revision or repeat any version. Mark visits explicitly. Ending requires no rating. Review plans, confirmed visits, source text, questions and optional media under the route journal. No track is reconstructed.
+
+LibraryTest counts selection callbacks with five synthetic stops. ProgramsTest checks restoration and repeated walks. Real tap counts including prompts, compact screen and TalkBack still require device verification.

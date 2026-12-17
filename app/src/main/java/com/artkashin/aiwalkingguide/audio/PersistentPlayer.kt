@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PersistentPlayer(state: PlaybackState,onPlay: ()->Unit,onPause: ()->Unit,onStop: ()->Unit,onSeek: (Long)->Unit) {
+fun PersistentPlayer(state: PlaybackState,onPlay: ()->Unit,onPause: ()->Unit,onStop: ()->Unit,onSeek: (Long)->Unit,onText: (() -> Unit)?=null) {
     val seek by rememberUpdatedState(onSeek)
     val interactions=remember(state.id){MutableInteractionSource()}
     val dragging by interactions.collectIsDraggedAsState()
@@ -42,10 +42,10 @@ fun PersistentPlayer(state: PlaybackState,onPlay: ()->Unit,onPause: ()->Unit,onS
             Text(state.phase.label+(if(state.listened)" · Прослушано" else ""),style=MaterialTheme.typography.bodySmall)
             if(state.phase!=PlaybackPhase.EMPTY) {
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    val playing=state.phase==PlaybackPhase.PLAYING
+                    val playing=state.phase==PlaybackPhase.PLAYING || state.phase==PlaybackPhase.BUFFERING && state.durationMs>0
                     val ink=LocalContentColor.current
                     IconButton(onClick=if(playing)onPause else onPlay,enabled=state.phase!=PlaybackPhase.GENERATING && (state.phase!=PlaybackPhase.BUFFERING || state.durationMs>0),
-                        modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=if(playing)"Пауза рассказа" else if(state.listened)"Повторить рассказ" else "Воспроизвести рассказ"}) {
+                        modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=if(playing)"Пауза рассказа" else if(state.phase==PlaybackPhase.PAUSED)"Продолжить рассказ" else if(state.listened)"Повторить рассказ" else "Воспроизвести рассказ"}) {
                         Canvas(Modifier.size(24.dp)) {
                             if(playing) { drawRect(ink,Offset(size.width*.2f,size.height*.15f),Size(size.width*.2f,size.height*.7f));drawRect(ink,Offset(size.width*.6f,size.height*.15f),Size(size.width*.2f,size.height*.7f)) }
                             else drawPath(Path().apply{moveTo(size.width*.25f,size.height*.1f);lineTo(size.width*.9f,size.height*.5f);lineTo(size.width*.25f,size.height*.9f);close()},ink)
@@ -54,6 +54,7 @@ fun PersistentPlayer(state: PlaybackState,onPlay: ()->Unit,onPause: ()->Unit,onS
                     IconButton(onClick=onStop,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Остановить рассказ"}) {
                         Canvas(Modifier.size(24.dp)){drawRect(ink,Offset(size.width*.15f,size.height*.15f),Size(size.width*.7f,size.height*.7f))}
                     }
+                    if(onText!=null)TextButton(onClick=onText) { Text("Текст") }
                 }
                 Text("${PlaybackTimeline.time(if(dragging)slider.value.toLong() else state.positionMs)} / ${PlaybackTimeline.time(state.durationMs)}",style=MaterialTheme.typography.bodySmall)
                 Slider(state=slider,interactionSource=interactions,enabled=state.canSeek,

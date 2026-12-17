@@ -7,17 +7,51 @@ import org.junit.Test
 
 class GuideHomeTest {
     @get:Rule val compose=createAndroidComposeRule<MainActivity>()
-    @Test fun homeAndMuseumRequireExplicitActions() {
-        compose.onNodeWithText("Гид рядом").assertIsDisplayed()
-        compose.onNodeWithText("Начать прогулку").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Музей",useUnmergedTree=true).performClick()
-        compose.onNodeWithTag("persistent-player").assertIsDisplayed()
-        compose.onNodeWithText("Название музея или зала").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Выбрать фотографию").performScrollTo().assertIsDisplayed()
+    @org.junit.After fun leaveReplay() {
+        compose.runOnIdle { (compose.activity.application as GuideApp).guide.exitReplay() }
     }
+
+    @Test fun homeShowsThreeActionsWithoutOpeningAnIdlePlayer() {
+        compose.onNodeWithText("Гид рядом").assertIsDisplayed()
+        for (title in listOf("Что рядом?", "По маршруту", "Что на фото?")) {
+            compose.onNodeWithText(title).assertIsDisplayed().assertHasClickAction()
+        }
+        compose.onNodeWithTag("persistent-player").assertDoesNotExist()
+        compose.onNodeWithText("Настройки").assertDoesNotExist()
+        compose.onNodeWithText("Что рядом?").performClick()
+        compose.onNodeWithText("Начать прогулку").assertIsDisplayed()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithText("По маршруту").assertIsDisplayed()
+    }
+
+    @Test fun emptyRouteHasAnActionAndBackReturnsHome() {
+        compose.onNodeWithText("По маршруту").performClick()
+        compose.onNodeWithText("Цели маршрута").assertIsDisplayed()
+        compose.onNodeWithText("Найти места рядом").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("← На главную").performClick()
+        compose.onNodeWithText("Что рядом?").assertIsDisplayed()
+    }
+
+    @Test fun historyIsSecondary() {
+        compose.onNodeWithContentDescription("Ещё").performClick()
+        compose.onNodeWithText("Истории").performClick()
+        compose.onNodeWithText("Истории прогулки").assertIsDisplayed()
+        compose.onNodeWithText("← На главную").performClick()
+        compose.onNodeWithText("Что на фото?").assertIsDisplayed()
+    }
+
     @Test fun replayRunsWithoutLocationOrAccount() {
-        compose.onNodeWithText("Настройки",useUnmergedTree=true).performClick()
-        compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Ещё").performClick()
+        compose.onNodeWithText("Настройки").performClick()
+        compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        val guide = (compose.activity.application as GuideApp).guide
+        compose.waitUntil(5000) { guide.state.value.replay }
+        compose.waitForIdle()
         compose.onNodeWithText("GPS-реплей (не реальная позиция): найден=true, после завершения молчание=true, при отклонении найден=true. Выйти: начните обычную прогулку.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Спросить").performClick()
+        compose.onNodeWithText("Вопрос гиду").performTextInput("Где мы?")
+        compose.onNodeWithText("Отменить вопрос").performScrollTo().performClick()
+        compose.onNodeWithText("Спросить").performClick()
+        compose.onNodeWithText("Где мы?").assertDoesNotExist()
     }
 }

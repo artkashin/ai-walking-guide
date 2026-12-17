@@ -12,7 +12,7 @@ import java.net.URLEncoder
 import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.coroutineContext
 
-class ServiceFailure(val safeMessage: String): Exception(safeMessage)
+class ServiceFailure(val safeMessage: String,val httpStatus: Int?=null): Exception(safeMessage)
 
 object GuideHttp {
     fun query(params: Map<String,String>) = params.entries.joinToString("&") { (k,v)->"$k=${URLEncoder.encode(v,"UTF-8")}" }
@@ -38,7 +38,7 @@ object GuideHttp {
             403->"Сервис не разрешил доступ этому приложению или аккаунту."
             429->"Достигнут лимит сервиса. Повторите позже; платного переключения нет."
             else->"Сервис временно недоступен (HTTP ${c.responseCode})."
-            }+" HTTP ${c.responseCode}."+(code?.let{" Код сервера: $it."}?:""))
+            }+" HTTP ${c.responseCode}."+(code?.let{" Код сервера: $it."}?: ""),c.responseCode)
         }
     }
     suspend fun json(url: String, body: String?=null, token: String?=null, form: Boolean=false): JSONObject = withContext(Dispatchers.IO) {

@@ -1,0 +1,3 @@
+Capture from an active walk suspends the parent. Return with Back, including after camera cancellation, upload denial or a failed request. The gallery remains available. A nested question uses a separate bookmark. Resume automatically only for a recent, relevant position and a previously playing story. On recreation restore a stopped cursor, never permissions, audio or sensors. User photos are transient unless an opted-in sanitized copy is attached. Suggestions require later review.
+
+DetourTest covers nested cursors and the route indicator. Check camera denial, offline recognition, process recreation and notification/voice actions on devices. Screenshots and physical verification pending.
