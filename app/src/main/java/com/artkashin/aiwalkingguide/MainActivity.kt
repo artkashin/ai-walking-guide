@@ -51,7 +51,7 @@ internal fun GuideTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF176B59), secondary = Color(0xFF715930)), content = content)
 }
 
-private enum class GuideDestination { WALK, MUSEUM, SETTINGS, QUESTION, LIBRARY, ROUTE, VOICE }
+private enum class GuideDestination { HOME, WALK, MUSEUM, SETTINGS, QUESTION, LIBRARY, ROUTE, VOICE }
 
 @Composable
 fun GuideHome() {
@@ -62,9 +62,12 @@ fun GuideHome() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun GuideHome(guide: TourController, s: GuideState) {
+internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri) -> Unit)? = null) {
     val context = LocalContext.current
-    var destination by rememberSaveable { mutableStateOf(GuideDestination.WALK) }
+    var destination by rememberSaveable { mutableStateOf(if (s.active) GuideDestination.WALK else GuideDestination.HOME) }
+    var parent by rememberSaveable { mutableStateOf(GuideDestination.HOME) }
+    var showRoute by rememberSaveable { mutableStateOf(false) }
+    var captureOnEntry by rememberSaveable { mutableStateOf(false) }
     var request by rememberSaveable { mutableStateOf<AccessRequest?>(null) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var automaticApproved by rememberSaveable { mutableStateOf(false) }
@@ -94,9 +97,22 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
         destination = to
         if (to == GuideDestination.QUESTION) guide.openQuestion()
     }
+    fun openChild(to: GuideDestination) {
+        parent = destination
+        navigate(to)
+    }
+    fun goBack() {
+        val target = when (destination) {
+            GuideDestination.WALK -> GuideDestination.HOME
+            GuideDestination.QUESTION -> GuideDestination.WALK
+            else -> parent
+        }
+        navigate(target)
+    }
     fun stopWalk() {
         automaticApproved = false
         guide.stop()
+        navigate(GuideDestination.HOME)
         context.stopService(Intent(context, GuideService::class.java))
     }
     fun hasPermission(permission: String) =
@@ -118,9 +134,12 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permissionsDenied = !hasLocation()
         if (!permissionsDenied) startService()
-        else guide.notice("Доступ к геолокации не предоставлен.")
+        else { navigate(GuideDestination.WALK); guide.notice("Доступ к геолокации не предоставлен.") }
     }
     fun beginWalk(automatic: Boolean) {
+        navigate(GuideDestination.WALK)
+        if (showRoute && s.goals.isNotEmpty()) openChild(GuideDestination.ROUTE)
+        showRoute = false
         automaticStart = automatic
         val missing = buildList {
             if (!hasLocation()) addAll(listOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
@@ -153,16 +172,15 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
             }
         }
     }
-    BackHandler(destination.ordinal > GuideDestination.SETTINGS.ordinal) { navigate(GuideDestination.WALK) }
+    BackHandler(destination != GuideDestination.HOME) { goBack() }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             val question = destination == GuideDestination.QUESTION
-            val playerInsets = if (question) Modifier.navigationBarsPadding() else Modifier
-            Column(playerInsets.imePadding()) {
+            Column(Modifier.navigationBarsPadding().imePadding()) {
                 val editing = question && WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                if (!editing) {
+                if (!editing && (destination != GuideDestination.HOME || s.storyInProgress)) {
                     PersistentPlayer(s.playback, onPlay = {
                         if (s.playback.phase == PlaybackPhase.ERROR && s.selectedNarration == null && s.inferenceBlocker != null)
                             withAccess(guide::resume)
@@ -173,24 +191,42 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
                 if (editing) {
                     Text("${s.playback.title.ifBlank { "Плеер гида" }} · ${s.playback.phase.label}",
                         Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-                } else if (!question) NavigationBar {
-                    listOf(GuideDestination.WALK, GuideDestination.MUSEUM, GuideDestination.SETTINGS).forEachIndexed { i, to ->
-                        NavigationBarItem(selected = destination == to || (to == GuideDestination.WALK && destination.ordinal > 2),
-                            onClick = { navigate(to) }, icon = { Text(listOf("↗", "▣", "☰")[i]) },
-                            label = { Text(listOf("Прогулка", "Музей", "Настройки")[i]) })
-                    }
                 }
             }
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (destination == GuideDestination.WALK) {
-                WalkShortcuts(s.voice.enabled, ::navigate)
-            } else if (destination.ordinal > GuideDestination.SETTINGS.ordinal) {
-                TextButton(onClick = { navigate(GuideDestination.WALK) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("← Прогулка") }
+                WalkShortcuts(s.voice.enabled, ::openChild)
+            } else if (destination != GuideDestination.HOME) {
+                TextButton(onClick = ::goBack, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text(if (parent == GuideDestination.WALK) "← Прогулка" else "← На главную")
+                }
             }
             stateHolder.SaveableStateProvider(destination.name) {
-                if (destination == GuideDestination.LIBRARY) {
+                if (destination == GuideDestination.HOME) {
+                    WalkHome(
+                        active = s.active, next = s.goals.firstOrNull()?.title,
+                        onNearby = {
+                            showRoute = false
+                            if (s.active || s.replay) navigate(GuideDestination.WALK)
+                            else request = AccessRequest.WALK
+                        },
+                        onRoute = {
+                            when {
+                                s.goals.isEmpty() -> openChild(GuideDestination.ROUTE)
+                                s.active -> openChild(GuideDestination.ROUTE)
+                                else -> { showRoute = true; request = AccessRequest.WALK }
+                            }
+                        },
+                        onPhoto = {
+                            captureOnEntry = !s.museumBusy
+                            openChild(GuideDestination.MUSEUM)
+                        },
+                        onSettings = { openChild(GuideDestination.SETTINGS) },
+                        onHistory = { openChild(GuideDestination.LIBRARY) }
+                    )
+                } else if (destination == GuideDestination.LIBRARY) {
                     StoryLibrary(s) { guide.playNarrationItem(it) }
                 } else Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -217,16 +253,26 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
                                 navigate(GuideDestination.WALK)
                             }
                         }, onCancel = { guide.cancelQuestion(); navigate(GuideDestination.WALK) })
-                        GuideDestination.ROUTE -> RouteScreen(guide, s, ::open)
+                        GuideDestination.ROUTE -> {
+                            RouteScreen(guide, s, ::open)
+                            if (!s.active) {
+                                Button(onClick = { request = AccessRequest.WALK }) {
+                                    Text(if (s.goals.isEmpty()) "Найти места рядом" else "Начать маршрут")
+                                }
+                            } else if (s.goals.isEmpty()) {
+                                Button(onClick = { navigate(GuideDestination.WALK) }) { Text("К местам рядом") }
+                            }
+                        }
                         GuideDestination.VOICE -> VoiceSessionPanel(guide, s, onSettings = { navigate(GuideDestination.SETTINGS) })
-                        GuideDestination.MUSEUM -> MuseumScreen(guide, s, ::withAccess, ::narrate)
+                        GuideDestination.MUSEUM -> MuseumScreen(guide, s, ::withAccess, ::narrate,
+                            capturePhoto = capturePhoto, captureOnEntry = captureOnEntry, accessPending = request != null, onCaptureStarted = { captureOnEntry = false })
                         GuideDestination.SETTINGS -> {
                             val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
                             GuideSettings(guide, s, version, ::open, ::voiceSettings,
                                 onNew = { newConfirm = true }, onClear = { clearConfirm = true },
                                 onReplay = { stopWalk(); guide.replay(); navigate(GuideDestination.WALK) })
                         }
-                        GuideDestination.LIBRARY -> Unit
+                        GuideDestination.HOME, GuideDestination.LIBRARY -> Unit
                     }
                 }
             }
@@ -234,7 +280,7 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
     }
 
     request?.let { current ->
-        AccessDialog(s, current, guide.searchConsent(), onDismiss = { request = null; pendingAction = null },
+        AccessDialog(s, current, guide.searchConsent(), onDismiss = { request = null; pendingAction = null; showRoute = false },
             onExitReplay = guide::exitReplay, onAuth = { guide.beginAuth(::open, it) }, onCancelAuth = guide::cancelAuth,
             onModels = guide::loadModels, onVoice = ::voiceSettings, onUsage = { open("https://chatgpt.com/settings/usage") },
             onConfirm = { acknowledgeCredits, gpsOnly ->
@@ -260,24 +306,23 @@ internal fun GuideHome(guide: TourController, s: GuideState) {
     if(newConfirm) AlertDialog(onDismissRequest={newConfirm=false},title={Text("Новая экскурсия?")},text={Text("Текущая прогулка остановится. В новой экскурсии места могут быть рассказаны заново.")},confirmButton={TextButton(onClick={context.stopService(Intent(context,GuideService::class.java));guide.newSession();newConfirm=false}){Text("Начать новую")}},dismissButton={TextButton(onClick={newConfirm=false}){Text("Отмена")}})
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WalkShortcuts(microphoneEnabled: Boolean, navigate: (GuideDestination) -> Unit) {
-    val shortcuts = listOf(
-        GuideDestination.QUESTION to "Спросить",
-        GuideDestination.LIBRARY to "Истории",
-        GuideDestination.ROUTE to "Маршрут",
-        GuideDestination.VOICE to if (microphoneEnabled) "Микрофон вкл." else "Микрофон"
-    )
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-        val fontScale = LocalDensity.current.fontScale
-        val columns = if (maxWidth >= 344.dp * fontScale) 4 else 2
-        Column {
-            shortcuts.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { (target, label) ->
-                        TextButton(onClick = { navigate(target) }, modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label) }
-                    }
+    var expanded by remember { mutableStateOf(false) }
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(onClick = { navigate(GuideDestination.QUESTION) }) { Text("Спросить") }
+        TextButton(onClick = { navigate(GuideDestination.MUSEUM) }) { Text("Фото") }
+        Box {
+            TextButton(onClick = { expanded = true }) { Text(if (microphoneEnabled) "Ещё · Микр. вкл." else "Ещё") }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                listOf(
+                    GuideDestination.LIBRARY to "Истории",
+                    GuideDestination.ROUTE to "Маршрут",
+                    GuideDestination.VOICE to if (microphoneEnabled) "Микрофон вкл." else "Микрофон",
+                    GuideDestination.SETTINGS to "Настройки"
+                ).forEach { (target, label) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { expanded = false; navigate(target) })
                 }
             }
         }
@@ -337,29 +382,78 @@ private fun GuideSettings(
 }
 
 @Composable
-private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> Unit) -> Unit,onNarrate: (Poi) -> Unit) {
+private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> Unit) -> Unit,onNarrate: (Poi) -> Unit,
+    capturePhoto: ((Uri) -> Unit)?, captureOnEntry: Boolean, accessPending: Boolean, onCaptureStarted: () -> Unit) {
     val context=LocalContext.current
     var museum by rememberSaveable{mutableStateOf("")}
     var pending by rememberSaveable{mutableStateOf<String?>(null)}
     var camera by rememberSaveable{mutableStateOf<String?>(null)}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->pending=uri?.toString()}
-    val capture=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->pending=if(ok)camera else null;if(!ok)File(context.cacheDir,"museum").listFiles()?.forEach{it.delete()} }
-    Text("Музейный режим",style=MaterialTheme.typography.headlineMedium)
-    Text("Сфотографируйте произведение или этикетку. Гид использует доступный контекст музея и предложит гипотезу. Сверяйте атрибуцию с этикеткой.")
-    OutlinedTextField(value=museum,onValueChange={museum=it.take(300)},label={Text("Название музея или зала")},modifier=Modifier.fillMaxWidth())
-    Button(onClick={withAccess{picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}},enabled=!s.museumBusy,modifier=Modifier.fillMaxWidth()) { Text("Выбрать фотографию") }
-    OutlinedButton(onClick={withAccess {
-        val file=File(File(context.cacheDir,"museum").apply{mkdirs()},"capture-${System.currentTimeMillis()}.jpg")
-        val uri=FileProvider.getUriForFile(context,"${context.packageName}.photos",file);camera=uri.toString()
-        try { capture.launch(uri) } catch(_: Exception) { file.delete();guide.notice("Камера недоступна. Выберите готовую фотографию.") }
-    }},enabled=!s.museumBusy,modifier=Modifier.fillMaxWidth()) { Text("Сфотографировать") }
+    val capture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        pending = if (ok) camera else null
+        if (!ok) {
+            camera?.let { uri -> runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) } }
+            camera = null
+        }
+    }
+    fun takePicture() {
+        val dir = File(context.cacheDir, "museum")
+        var image: File? = null
+        try {
+            dir.mkdirs()
+            val file = File.createTempFile("capture-", ".jpg", dir)
+            image = file
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.photos", file)
+            camera = uri.toString()
+            if (capturePhoto == null) capture.launch(uri) else capturePhoto(uri)
+        } catch (_: Exception) {
+            image?.delete()
+            camera = null
+            guide.notice("Камера недоступна. Выберите готовую фотографию.")
+        }
+    }
+    LaunchedEffect(captureOnEntry) {
+        if (captureOnEntry) {
+            onCaptureStarted()
+            if (pending == null && !s.museumBusy) takePicture()
+        }
+    }
+    Text("Что на фото?",style=MaterialTheme.typography.headlineMedium)
+    Text("Снимите здание, деталь или экспонат. Гид предложит версию, которую стоит проверить.")
+    Button(onClick = ::takePicture, enabled = !s.museumBusy, modifier = Modifier.fillMaxWidth()) { Text("Сфотографировать") }
+    OutlinedButton(onClick = {
+        picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }, enabled = !s.museumBusy, modifier = Modifier.fillMaxWidth()) { Text("Выбрать фотографию") }
+    OutlinedTextField(value=museum,onValueChange={museum=it.take(300)},label={Text("Место или музей (необязательно)")},modifier=Modifier.fillMaxWidth())
     if(s.museumBusy) { LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={guide.cancelMuseum()}) { Text("Отменить распознавание") } }
     if(s.museumAnswer.isNotBlank()) {
         Card { Text(s.museumAnswer,Modifier.padding(16.dp)) }
         s.museumCandidate?.let { p -> Button(onClick={onNarrate(p)},enabled=!s.replay) {
-            Text(if(s.storyInProgress)"Этикетка совпадает — переключить рассказ" else "Подтверждаю по этикетке — рассказать")
+            Text(if(s.storyInProgress)"Подтверждаю — переключить рассказ" else "Подтверждаю — рассказать")
         } }
         TextButton(onClick={guide.cancelMuseum()}) { Text("Не подтверждаю — очистить") }
     }
-    if(pending!=null) AlertDialog(onDismissRequest={pending=null},title={Text("Отправить фото в ChatGPT?")},text={Text("Фото будет уменьшено, метаданные EXIF удалены. Изображение, название музея и названия ближайших объектов отправятся OpenAI с использованием выбранной модели и лимита подписки. Не отправляйте фотографии людей и документов без необходимости. После обработки локальная копия снимка камеры удаляется.")},confirmButton={TextButton(onClick={val uri=Uri.parse(pending);pending=null;guide.museum(uri,museum)}){Text("Отправить")}},dismissButton={TextButton(onClick={pending=null;File(context.cacheDir,"museum").listFiles()?.forEach{it.delete()}}){Text("Отмена")}})
+    fun discardPhoto() {
+        if (pending != null && pending == camera) {
+            runCatching { context.contentResolver.delete(Uri.parse(pending), null, null) }
+            camera = null
+        }
+        pending = null
+    }
+    if (pending != null && !accessPending) AlertDialog(
+        onDismissRequest = ::discardPhoto,
+        title = { Text("Отправить фото в ChatGPT?") },
+        text = { Text("Фото будет уменьшено, метаданные EXIF удалены. Изображение, указанное место и названия ближайших объектов отправятся OpenAI с использованием выбранной модели и лимита подписки. Не отправляйте фотографии людей и документов без необходимости. После обработки локальная копия снимка камеры удаляется.") },
+        confirmButton = {
+            TextButton(onClick = {
+                withAccess {
+                    pending?.let { uri ->
+                        pending = null
+                        guide.museum(Uri.parse(uri), museum)
+                    }
+                }
+            }) { Text("Отправить") }
+        },
+        dismissButton = { TextButton(onClick = ::discardPhoto) { Text("Отмена") } }
+    )
 }

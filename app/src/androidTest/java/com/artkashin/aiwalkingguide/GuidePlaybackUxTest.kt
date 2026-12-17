@@ -19,6 +19,38 @@ import org.junit.Test
 class GuidePlaybackUxTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun standalonePhotoLaunchesOnceWithoutWalkOrUpload() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = "home-photo-fixture.db"
+        context.deleteDatabase(database)
+        lateinit var guide: TourController
+        var captures = 0
+        compose.runOnUiThread { guide = TourController(context, TourStore(context, database), ::Audio) }
+        try {
+            compose.setContent {
+                val state by guide.state.collectAsState()
+                GuideTheme {
+                    GuideHome(guide, state) { uri ->
+                        captures++
+                        context.contentResolver.delete(uri, null, null)
+                    }
+                }
+            }
+            screenshot("three-actions")
+            compose.onNodeWithText("Что на фото?").performClick()
+            compose.onNodeWithText("Выбрать фотографию").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Отправить фото в ChatGPT?").assertDoesNotExist()
+            compose.onNodeWithText("← На главную").performClick()
+            compose.runOnIdle {
+                assertEquals(1, captures)
+                assertTrue(!guide.state.value.active && !guide.state.value.museumBusy)
+            }
+        } finally {
+            compose.runOnUiThread { guide.release() }
+            context.deleteDatabase(database)
+        }
+    }
+
     @Test fun playerQuestionLibraryAndMuseumSharePlayback() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = "guide-ux-playback-fixture.db"
@@ -45,6 +77,7 @@ class GuidePlaybackUxTest {
                         museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."))
                 }
             }
+            compose.onNodeWithText("Ещё").performClick()
             compose.onNodeWithText("Истории").assertIsDisplayed().performClick()
             compose.onNodeWithText("Место · Прослушано").assertIsDisplayed()
             compose.onNodeWithText("Повторить рассказ").performClick()
@@ -67,8 +100,8 @@ class GuidePlaybackUxTest {
             }
             screenshot("after-resumed")
             compose.onNodeWithContentDescription("Пауза рассказа").performClick()
-            compose.onNodeWithText("Музей", useUnmergedTree = true).performClick()
-            compose.onNodeWithText("Этикетка совпадает — переключить рассказ").performScrollTo().performClick()
+            compose.onNodeWithText("Фото").performClick()
+            compose.onNodeWithText("Подтверждаю — переключить рассказ").performScrollTo().performClick()
             compose.runOnIdle {
                 assertEquals("Музейный экспонат", guide.state.value.playback.title)
                 assertTrue(guide.state.value.automatic)
