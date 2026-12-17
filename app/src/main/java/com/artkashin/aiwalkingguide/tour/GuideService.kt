@@ -54,7 +54,7 @@ class GuideService: Service() {
     }
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
         val action=intent?.action.orEmpty()
-        if(action=="stop") { guide.stop();stopSelf();return START_NOT_STICKY }
+        if(action=="stop") { guide.finishWalk();stopSelf();return START_NOT_STICKY }
         if(action=="voice_off")guide.stopHandsFree()
         if(action=="pause")guide.pause()
         if(action=="resume")guide.resume()

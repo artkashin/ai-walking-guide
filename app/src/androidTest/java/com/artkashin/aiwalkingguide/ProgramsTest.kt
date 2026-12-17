@@ -45,19 +45,21 @@ class ProgramsTest {
 
     @Test fun migrateV3WithoutInventingPlan() {
         context.deleteDatabase(name)
-        TourStore(context,name).use { db ->
+        TourStore(context,name).let { db ->
             val id=db.session()
             db.goal(id,b,true)
             db.reserve(id,a)
             db.state(id,a,NarrationState.COMPLETED)
             listOf("journal","media","version","walk","visit").forEach { db.writableDatabase.execSQL("DROP TABLE $it") }
             db.writableDatabase.version=3
+            db.close()
         }
-        TourStore(context,name).use { db ->
+        TourStore(context,name).let { db ->
             val id=db.session()
             assertNull(db.source(id))
             assertEquals(listOf(b),db.goals(id))
             assertFalse(db.reserve(id,db.resolve(a.copy(id="wd:1",aliases=setOf("a")))))
+            db.close()
         }
     }
 }

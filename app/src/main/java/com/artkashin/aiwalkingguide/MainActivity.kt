@@ -115,9 +115,9 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         }
         navigate(target)
     }
-    fun stopWalk() {
+    fun stopWalk(finish: Boolean=false) {
         automaticApproved = false
-        guide.stop()
+        if(finish)guide.finishWalk() else guide.stop()
         navigate(GuideDestination.HOME)
         context.stopService(Intent(context, GuideService::class.java))
     }
@@ -248,7 +248,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                                 else request = AccessRequest.AUTOMATIC
                             },
                             onRecover = { request = AccessRequest.AUTOMATIC },
-                            onStop = ::stopWalk,
+                            onStop = { stopWalk(true) },
                             onNarrate = ::narrate, onDetails = { placeDetails = it },
                             onRetry = guide::searchAgain, onCancelQuestion = guide::cancelQuestion, onVoiceSettings = { openChild(GuideDestination.SETTINGS) },
                             onPermissionSettings = if (!permissionsDenied) null else { {
