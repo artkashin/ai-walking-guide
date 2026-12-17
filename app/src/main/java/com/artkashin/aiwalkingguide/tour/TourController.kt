@@ -109,6 +109,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         mutable.update{it.copy(model=value)}
         maybeNarrate()
     }
+    internal val speechSettings get() = speaker as? RussianSpeaker
     fun refreshVoice() {
         voiceCheck?.cancel()
         voiceCheck=scope.launch {

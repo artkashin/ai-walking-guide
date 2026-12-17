@@ -29,6 +29,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artkashin.aiwalkingguide.tour.*
 import com.artkashin.aiwalkingguide.audio.PersistentPlayer
+import com.artkashin.aiwalkingguide.audio.SpeechSettings
 import com.artkashin.aiwalkingguide.voice.VoiceSettingsPanel
 import com.artkashin.aiwalkingguide.voice.VoiceSessionPanel
 import com.artkashin.aiwalkingguide.audio.PlaybackPhase
@@ -243,7 +244,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             onRecover = { request = AccessRequest.AUTOMATIC },
                             onStop = ::stopWalk,
                             onNarrate = ::narrate, onDetails = { placeDetails = it },
-                            onRetry = guide::searchAgain, onCancelQuestion = guide::cancelQuestion, onVoiceSettings = ::voiceSettings,
+                            onRetry = guide::searchAgain, onCancelQuestion = guide::cancelQuestion, onVoiceSettings = { openChild(GuideDestination.SETTINGS) },
                             onPermissionSettings = if (!permissionsDenied) null else { {
                                 locationSettings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                             } })
@@ -279,10 +280,19 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         }
     }
 
-    request?.let { current ->
+    var showSpeech by remember { mutableStateOf(false) }
+    if (showSpeech) AlertDialog(
+        onDismissRequest = { showSpeech = false },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            SpeechSettings(guide, s)
+            TextButton(onClick = ::voiceSettings) { Text("Настройки Android") }
+        } },
+        confirmButton = { TextButton(onClick = { showSpeech = false }) { Text("Готово") } }
+    )
+    else request?.let { current ->
         AccessDialog(s, current, guide.searchConsent(), onDismiss = { request = null; pendingAction = null; showRoute = false },
             onExitReplay = guide::exitReplay, onAuth = { guide.beginAuth(::open, it) }, onCancelAuth = guide::cancelAuth,
-            onModels = guide::loadModels, onVoice = ::voiceSettings, onUsage = { open("https://chatgpt.com/settings/usage") },
+            onModels = guide::loadModels, onVoice = { showSpeech = true }, onUsage = { open("https://chatgpt.com/settings/usage") },
             onConfirm = { acknowledgeCredits, gpsOnly ->
                 if (acknowledgeCredits) guide.billingConfirmed(true)
                 if (current != AccessRequest.ACTION) {
@@ -365,7 +375,7 @@ private fun GuideSettings(
     }
     HorizontalDivider()
     Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
-    Text("Используется установленный офлайн-голос телефона. Звук создан ИИ. Если голоса нет, установите русский язык в настройках синтеза речи. Облачная платная озвучка не подключена.")
+    SpeechSettings(guide, s)
     OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }
     Text("Объём рассказа: ${s.detail}. Длительность зависит от содержания.")
     FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Краткий","Обычный","Подробный").forEach { detail -> FilterChip(selected=s.detail==detail,onClick={guide.detail(detail)},label={Text(detail)}) } }

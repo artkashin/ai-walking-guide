@@ -1,9 +1,7 @@
 package com.artkashin.aiwalkingguide.audio
 
 import android.content.Context
-import android.os.Bundle
 import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -18,23 +16,18 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.artkashin.aiwalkingguide.tour.SpeechChunks
 import com.artkashin.aiwalkingguide.net.ServiceFailure
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class RussianSpeaker(private val context: Context, private val onState: (PlaybackState)->Unit, private val onComplete: (String)->Unit,private val onError: (String)->Unit,transport: PlaybackTransport?=null): NarrationAudio {
-    private val ready=CompletableDeferred<Unit>()
-    private val jobs=ConcurrentHashMap<String,CompletableDeferred<Unit>>()
-    private val directory=File(context.cacheDir,"speech").apply{mkdirs()}
-    private val tts=TextToSpeech(context.applicationContext) { status ->
-        if(status==TextToSpeech.SUCCESS) ready.complete(Unit) else ready.completeExceptionally(ServiceFailure("Синтез речи недоступен. Установите русский голос в настройках телефона."))
-    }
+    internal val local = AndroidSpeech(context.applicationContext)
+    private val providers = SpeechProviders(local)
+    private val preview = Preview()
+    private val directory = File(context.cacheDir, "speech").apply { mkdirs() }
     private var itemId=""
     private var title=""
     private var explicitlyStopped=false
@@ -79,42 +72,34 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
         val s=snapshot();onState(s)
         if(s.phase==PlaybackPhase.COMPLETED && !endedReported) { endedReported=true;onComplete(s.id) }
     }
-    init {
-        handler.post(ticker)
-        tts.setOnUtteranceProgressListener(object: UtteranceProgressListener() {
-            override fun onStart(id: String?) = Unit
-            override fun onDone(id: String?) { jobs.remove(id)?.complete(Unit) }
-            @Deprecated("Android compatibility") override fun onError(id: String?) { jobs.remove(id)?.completeExceptionally(ServiceFailure("Не удалось создать звук.")) }
-            override fun onStop(id: String?,interrupted: Boolean) { jobs.remove(id)?.cancel() }
-        })
+    init { handler.post(ticker) }
+
+    override suspend fun hasOfflineVoice() = local.selected() != null
+
+    internal suspend fun preview(text: String) {
+        preview.start({ prepare(text) }) { play(it, "preview", "Пример озвучки") }
     }
-    private fun offlineVoice() = tts.voices?.filter {
-        it.locale.language=="ru" && !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-    }?.maxByOrNull{it.quality}
-    override suspend fun hasOfflineVoice(): Boolean {
-        return try { withTimeout(15000) { ready.await();offlineVoice()!=null } }
-        catch(_: ServiceFailure) { false }
-        catch(_: kotlinx.coroutines.TimeoutCancellationException) { false }
+
+    internal fun cancelPreview() {
+        preview.cancel()
+        if (itemId == "preview") stop(true)
     }
+
     override suspend fun prepare(text: String): List<File> = withContext(Dispatchers.Main) {
-        withTimeout(15000) { ready.await() }
-        val voice=offlineVoice()
-            ?:throw ServiceFailure("Нет установленного офлайн-голоса для русского языка. Откройте настройки синтеза речи и установите его.")
-        tts.language=Locale.forLanguageTag("ru-RU");tts.voice=voice;tts.setSpeechRate(1f);tts.setPitch(1f)
-        if(tts.voice?.isNetworkConnectionRequired!=false)throw ServiceFailure("Выбранный голос требует сети. Установите офлайн-голос.")
-        val engineVersion=try { context.packageManager.getPackageInfo(tts.defaultEngine,0).versionCode } catch(_: Exception) { 0 }
+        val choice = local.selected() ?: throw ServiceFailure("Выберите установленный русский голос в настройках гида.")
+        val provider = providers.select(choice)
+        val engineVersion = local.version(choice.model)
         val chunks=SpeechChunks.split(text,minOf(1800,TextToSpeech.getMaxSpeechInputLength()-1))
         val files=mutableListOf<File>()
         for(chunk in chunks) {
-            val key=MessageDigest.getInstance("SHA-256").digest("${tts.defaultEngine}|$engineVersion|${voice.name}|$chunk|rate1-pitch1-v1".toByteArray()).joinToString(""){"%02x".format(it)}
+            val key=MessageDigest.getInstance("SHA-256").digest("$choice|$engineVersion|$chunk|pitch1-v1".toByteArray()).joinToString(""){"%02x".format(it)}
             val file=File(directory,"$key.wav")
             if(!file.exists() || file.length()<64) {
-                val temp=File(directory,"$key.part");val done=CompletableDeferred<Unit>();jobs[key]=done
+                val temp = File.createTempFile("tts-", ".part", directory)
                 try {
-                    if(tts.synthesizeToFile(chunk,Bundle(),temp,key)!=TextToSpeech.SUCCESS) throw ServiceFailure("Синтез речи не запустился.")
-                    withTimeout(90000){done.await()}
-                    check(temp.length()>=64 && temp.renameTo(file))
-                } finally { jobs.remove(key);temp.delete() }
+                    provider.synthesize(choice, chunk, temp)
+                    check(temp.length() >= 64 && temp.renameTo(file))
+                } finally { temp.delete() }
             }
             file.setLastModified(System.currentTimeMillis());files.add(file)
         }
@@ -156,12 +141,12 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
         player.playWhenReady=playing;publish()
     }
     override fun stop(clear: Boolean) {
-        tts.stop();jobs.values.forEach{it.cancel()};jobs.clear()
+        preview.cancel();local.cancel()
         explicitlyStopped=true;player.pause();player.stop()
         if(player.mediaItemCount>0)player.seekToDefaultPosition(0)
         if(clear){itemId="";title="";durations=emptyList();player.clearMediaItems()}
         publish()
     }
     override fun clearCache() { stop(true);directory.listFiles()?.forEach{it.delete()} }
-    override fun release() { handler.removeCallbacks(ticker);stop(true);tts.shutdown();mediaSession.release();player.release() }
+    override fun release() { handler.removeCallbacks(ticker);stop(true);local.release();mediaSession.release();player.release() }
 }
