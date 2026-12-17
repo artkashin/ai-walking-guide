@@ -77,7 +77,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
                 else if(snapshot.phase==PlaybackPhase.PAUSED)db.state(session,it,NarrationState.PAUSED)
             }
         }
-    },{ id -> if(id==state.value.playback.id)complete() },{ id -> if(id==state.value.playback.id){notice("Ошибка воспроизведения. Повторите рассказ в плеере или проверьте русский голос.");skip(true)} },
+    },{ id -> if(id=="$session:$generation" && id==state.value.playback.id)complete() },{ id -> if(id=="$session:$generation" && id==state.value.playback.id){notice("Ошибка воспроизведения. Повторите рассказ в плеере или проверьте русский голос.");skip(true)} },
         PlaybackTransport({ pause() },{ resume() },{ stopPlayback() })))
     init {
         db.running(session,false);db.recover(session);refreshMemory();loadGoals()
@@ -173,11 +173,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
     private fun maybeNarrate() {
-        val s=state.value
-        if(!s.canAutoNarrate || voiceEngine.handlingCommand)return
-        val p=s.position?:return
-        if(android.os.SystemClock.elapsedRealtime()-lastFix>30000)return
-        GuidePolicy.candidate(p,s.pois,s.excluded)?.let{narrate(it,false)}
+        state.value.dispatchNearby(android.os.SystemClock.elapsedRealtime(),lastFix,voiceEngine.handlingCommand) {
+            narrate(it,false)
+        }
     }
     fun addGoal(p: Poi,add: Boolean) { if(state.value.replay)return;db.goal(session,p,add);loadGoals() }
     private fun loadGoals() {
@@ -197,8 +195,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             notice("Для нового рассказа войдите в ChatGPT, подтвердите отключение платных кредитов и выберите модель. Сохранённые рассказы доступны без нового запроса.");return
         }
         if(s.current!=null || s.questionBusy || s.playback.phase in setOf(PlaybackPhase.GENERATING,PlaybackPhase.BUFFERING,PlaybackPhase.PLAYING,PlaybackPhase.PAUSED)) { if(!manual)return;skip() }
-        if(archived==null && !alreadyKnown && !db.reserve(session,p))return
-        manualPlayback=archived!=null || alreadyKnown
+        if((archived==null || !manual) && !alreadyKnown && !db.reserve(session,p))return
+        manualPlayback=(manual && archived!=null) || alreadyKnown
         lastRequestedPoi=p
         refreshMemory();val epoch=++generation;val playbackId="$session:$epoch"
         speaker.stop(true)
@@ -249,7 +247,50 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     fun release() { stop();authGeneration++;authJob?.cancel();account.cancel();modelJob?.cancel();voiceEngine.release();scope.cancel();speaker.release();db.close() }
     private fun trimTextCache(dir: File) { dir.listFiles()?.sortedByDescending{it.lastModified()}?.drop(200)?.forEach{it.delete()} }
+    private val questions=Interruptions()
+    private var answering=false
+    private fun detach() {
+        generation++
+        storyJob?.cancel()
+        mutable.update { it.copy(current=null,playback=PlaybackState(),playing=false,questionBusy=false) }
+        speaker.stop(true)
+        voiceEngine.setOutputBusy(false)
+    }
+
+    private fun restore(bookmark: Bookmark) {
+        detach()
+        val item=bookmark.item
+        manualPlayback=bookmark.manual
+        lastRequestedPoi=item.poi
+        val epoch=++generation
+        val id="$session:$epoch"
+        mutable.update { it.copy(current=item.poi,selectedNarration=item,text=item.text,
+            playback=PlaybackState(id,item.title,PlaybackPhase.BUFFERING,bookmark.position)) }
+        voiceEngine.setOutputBusy(true)
+        storyJob=scope.launch {
+            try {
+                val files=speaker.prepare(item.text)
+                if(epoch!=generation)return@launch
+                speaker.play(files,id,item.title)
+                speaker.seekTo(bookmark.position)
+                if(bookmark.paused)speaker.pause()
+            } catch(e: CancellationException) { throw e }
+            catch(e: Exception) { if(epoch==generation)skip(true) }
+        }
+    }
+
+    private fun returnFromQuestion() {
+        val replaced=answering
+        answering=false
+        voiceEngine.responseDone()
+        val saved=questions.take()
+        if(replaced && saved!=null)restore(saved)
+        else if(!replaced && saved?.paused==false)speaker.resume()
+        else scheduleAutomatic()
+    }
+
     fun pause() {
+        questions.hold()
         if(state.value.playback.phase==PlaybackPhase.PLAYING ||
             (state.value.playback.phase==PlaybackPhase.BUFFERING && state.value.playback.durationMs>0))speaker.pause()
     }
@@ -274,16 +315,25 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         skip()
     }
     fun cancelQuestion() {
-        if(state.value.questionBusy)skip()
+        if(answering)detach()
         mutable.update{it.copy(questionOpen=false,questionDraft="")}
-        scheduleAutomatic()
+        returnFromQuestion()
     }
-    fun openQuestion() { mutable.update{it.copy(questionOpen=true)} }
+    fun openQuestion() {
+        questions.capture(state.value,manualPlayback)
+        if(questions.saved!=null)speaker.pause()
+        mutable.update{it.copy(questionOpen=true)}
+    }
     fun closeQuestion() {
         mutable.update{it.copy(questionOpen=false)}
-        scheduleAutomatic()
+        if(!answering)returnFromQuestion()
     }
     fun skip(error: Boolean=false) {
+        if(error && answering) { detach();returnFromQuestion();return }
+        answering=false
+        questions.take()?.let { saved ->
+            if(!saved.manual)saved.item.poi?.let { db.state(session,it,NarrationState.SKIPPED) }
+        }
         generation++;storyJob?.cancel();storyJob=null
         voiceEngine.responseDone()
         if(!error && !manualPlayback && state.value.active) state.value.current?.let { note(Observation(Evidence.SKIP,it.title,"Player",it,key="skip:${it.id}")) }
@@ -303,7 +353,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         s.selectedNarration?.let{db.markListened(session,it.id)}
         mutable.update{it.copy(current=null,playing=false,resumable=true,selectedNarration=it.selectedNarration?.copy(listened=true),playback=it.playback.copy(phase=PlaybackPhase.COMPLETED,listened=true))}
         refreshMemory()
-        scheduleAutomatic()
+        if(answering)returnFromQuestion() else scheduleAutomatic()
     }
     private fun scheduleAutomatic() {
         val epoch=generation
@@ -356,14 +406,17 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
         val prompt=GuideQuestionContext.prompt(text,s.heardTopics,s.selectedNarration,s.playback,s.voiceTurns,s.position,lastFix,
             android.os.SystemClock.elapsedRealtime(),s.goals,s.pois,shareLocation)
-        skip();manualPlayback=true;lastRequestedPoi=null
+        questions.capture(s,manualPlayback)
+        answering=true
+        detach()
+        manualPlayback=true;lastRequestedPoi=null
         val epoch=++generation;val id="$session:$epoch";val answerId="answer:${UUID.randomUUID()}"
         voiceEngine.beginResponse()
         mutable.update{it.copy(current=null,selectedNarration=null,text="",questionBusy=true,questionOpen=false,questionDraft=text,playback=PlaybackState(id,"Ответ гида",PlaybackPhase.GENERATING),message="Отправляем вопрос с контекстом прогулки…")}
         storyJob=scope.launch {
             try {
                 if(s.active) note(Observation(Evidence.QUESTION,text,"User",s.current,key=answerId))
-                val answer=account.generate(s.model,prompt)
+                val answer=withTimeoutOrNull(60000){account.generate(s.model,prompt)} ?: error("Question timeout")
                 if(epoch!=generation)return@launch
                 val item=NarrationItem(answerId,null,answer,"FOLLOW_UP",title="Ответ гида")
                 db.saveNarration(session,item);db.addVoiceTurn(session,VoiceTurn(text,answerId,answer))
