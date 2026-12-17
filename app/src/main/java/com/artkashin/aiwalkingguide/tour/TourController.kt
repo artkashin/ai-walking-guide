@@ -80,7 +80,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     },{ id -> if(id==state.value.playback.id)complete() },{ id -> if(id==state.value.playback.id){notice("Ошибка воспроизведения. Повторите рассказ в плеере или проверьте русский голос.");skip(true)} },
         PlaybackTransport({ pause() },{ resume() },{ stopPlayback() })))
     init {
-        db.recover(session);refreshMemory();loadGoals()
+        db.running(session,false);db.recover(session);refreshMemory();loadGoals()
         mutable.update{it.copy(voiceModelReady=offlineModel.ready(),voice=it.voice.copy(phrase=prefs.getString("wake-phrase","окей гид")?:"окей гид"))}
         db.lastNarration(session)?.let { item ->
             lastRequestedPoi=item.poi
@@ -123,20 +123,27 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         lastFix=0
         mutable.update{it.copy(active=true,automatic=automatic && it.inferenceBlocker==null,automaticHeld=false,replay=false,position=null,pois=emptyList(),message="Ждём свежую позицию GPS…")}
         searchPosition=null
+        db.running(session,true)
         location.start()
     }
     fun stop() {
+        db.running(session,false)
         mutable.update{it.copy(active=false,automatic=false,automaticHeld=false,questionOpen=false,questionDraft="",busy=false,museumBusy=false)}
         stopHandsFree();location.stop();searchJob?.cancel();museumJob?.cancel();skip()
     }
-    fun newSession() { stop();session=db.newSession();refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
+    fun confirmVisit(place: Poi) {
+        if(state.value.replay)return
+        db.visit(session,place)
+        loadGoals()
+    }
+    fun newSession() = selectProgram(null)
+    fun selectProgram(version: String?) { stop();session=db.beginWalk(version);refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
     fun clearData() { stop();db.clear();speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
     private fun onPosition(position: Position) {
         if(!state.value.active || state.value.replay)return
         lastFix=position.fixElapsedRealtimeMs?:android.os.SystemClock.elapsedRealtime()
         mutable.update{it.copy(position=position)}
         if(position.accuracy>60) { mutable.update{it.copy(message="Точность GPS ±${position.accuracy.toInt()} м. Автоматические рассказы ждут более точной позиции.")};return }
-        state.value.goals.filter{position.accuracy<=30 && position.distance(it.position)<40}.forEach{db.goal(session,it,false)}
         loadGoals();maybeNarrate()
         if(searchJob?.isActive==true)return
         val now=android.os.SystemClock.elapsedRealtime()
@@ -172,8 +179,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun addGoal(p: Poi,add: Boolean) { if(state.value.replay)return;db.goal(session,p,add);loadGoals() }
     private fun loadGoals() {
         val p=state.value.position
-        val goals=db.goals(session)
-        mutable.update{it.copy(goals=if(p!=null) GuidePolicy.route(p,goals,emptySet()) else goals)}
+        val goals=db.remaining(session,p)
+        mutable.update{it.copy(goals=goals)}
     }
     fun narrate(raw: Poi,manual: Boolean=true) {
         val s=state.value

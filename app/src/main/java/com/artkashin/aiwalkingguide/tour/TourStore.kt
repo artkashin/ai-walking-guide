@@ -11,7 +11,7 @@ import com.artkashin.aiwalkingguide.audio.NarrationItem
 import com.artkashin.aiwalkingguide.voice.VoiceTurn
 
 /** SQLite transactions keep reservations and alias resolution atomic across process restart. */
-class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(context, name, null, 3) {
+class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(context, name, null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE session(id TEXT PRIMARY KEY, active INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE memory(session TEXT NOT NULL, poi TEXT NOT NULL, state TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(session,poi))")
@@ -20,10 +20,11 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
         db.execSQL("CREATE TABLE goal(session TEXT NOT NULL, poi TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(session,poi))")
         createNarrations(db)
         createVoiceTurns(db)
+        db.installPrograms()
     }
     private fun createNarrations(db: SQLiteDatabase) { db.execSQL("CREATE TABLE narration(session TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, listened INTEGER NOT NULL DEFAULT 0, touched INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session,id))") }
     private fun createVoiceTurns(db: SQLiteDatabase){db.execSQL("CREATE TABLE voice_turns(session TEXT PRIMARY KEY,payload TEXT NOT NULL)")}
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if(old<2)createNarrations(db);if(old<3)createVoiceTurns(db) }
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if(old<2)createNarrations(db);if(old<3)createVoiceTurns(db);if(old<4)db.installPrograms() }
     @Synchronized fun saveNarration(session: String,item: NarrationItem) {
         val payload=JSONObject().put("id",item.id).put("poi",item.poi?.let{JSONObject(encode(it))}?:JSONObject.NULL).put("text",item.text).put("kind",item.kind).put("title",item.title).toString()
         writableDatabase.execSQL("INSERT OR IGNORE INTO narration(session,id,payload,listened) VALUES(?,?,?,?)",arrayOf(session,item.id,payload,if(item.listened)1 else 0))
@@ -63,13 +64,15 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
     }
     @Synchronized fun session(): String {
         readableDatabase.rawQuery("SELECT id FROM session WHERE active=1 LIMIT 1", null).use { if(it.moveToFirst()) return it.getString(0) }
-        return UUID.randomUUID().toString().also { writableDatabase.execSQL("INSERT INTO session VALUES(?,1)", arrayOf(it)) }
+        return writableDatabase.atomic {
+            val id=UUID.randomUUID().toString()
+            execSQL("INSERT INTO session VALUES(?,1)",arrayOf(id))
+            execSQL("INSERT INTO walk VALUES(?,NULL,'SUSPENDED',NULL)",arrayOf(id))
+            id
+        }
     }
-    @Synchronized fun newSession(): String {
-        writableDatabase.execSQL("UPDATE session SET active=0")
-        return session()
-    }
-    private fun canonical(id: String): String = readableDatabase.rawQuery("SELECT canonical FROM alias WHERE name=?", arrayOf(id)).use {
+    @Synchronized fun newSession(): String = beginWalk()
+    internal fun canonical(id: String): String = readableDatabase.rawQuery("SELECT canonical FROM alias WHERE name=?", arrayOf(id)).use {
         if(it.moveToFirst()) it.getString(0) else id
     }
     @Synchronized fun resolve(poi: Poi): Poi {
@@ -121,7 +124,7 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
     @Synchronized fun cached(position: Position): List<Poi> = readableDatabase.rawQuery("SELECT payload FROM cache",null).use {
         buildList { while(it.moveToNext()) { val p=decode(it.getString(0));if(position.distance(p.position)<2000) add(p) } }
     }
-    @Synchronized fun goals(session: String): List<Poi> = readableDatabase.rawQuery("SELECT payload FROM goal WHERE session=?",arrayOf(session)).use {
+    @Synchronized fun goals(session: String): List<Poi> = readableDatabase.rawQuery("SELECT payload FROM goal WHERE session=? ORDER BY rowid",arrayOf(session)).use {
         buildList { while(it.moveToNext()) add(decode(it.getString(0))) }
     }
     @Synchronized fun goal(session: String,p: Poi,add: Boolean) {
@@ -129,7 +132,7 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
         else writableDatabase.execSQL("DELETE FROM goal WHERE session=? AND poi=?",arrayOf(session,p.id))
     }
     @Synchronized fun clear() { writableDatabase.beginTransaction();try {
-        listOf("memory","alias","cache","goal","narration","voice_turns","session").forEach { writableDatabase.delete(it,null,null) }
+        listOf("version","walk","visit","memory","alias","cache","goal","narration","voice_turns","session").forEach { writableDatabase.delete(it,null,null) }
         writableDatabase.setTransactionSuccessful()
     } finally { writableDatabase.endTransaction() } }
 }
