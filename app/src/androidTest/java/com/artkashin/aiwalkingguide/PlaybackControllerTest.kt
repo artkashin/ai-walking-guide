@@ -44,8 +44,51 @@ class PlaybackControllerTest {
         override fun stop(clear: Boolean){state=if(clear)PlaybackState() else state.copy(phase=PlaybackPhase.STOPPED,positionMs=0);events.state(state)}
         override fun clearCache()=stop(true)
         override fun release()=Unit
+        fun lateFinish(id:String)=events.complete(id)
         fun finish(){state=state.copy(phase=PlaybackPhase.COMPLETED,positionMs=5000);events.state(state);events.complete(state.id)}
     }
+    @Test fun nestedPhotoAndQuestionRestorePausedCityAndIgnoreStaleCompletion() {
+        val runner=InstrumentationRegistry.getInstrumentation()
+        runner.runOnMainSync {
+            val store=TourStore(runner.targetContext,"detour-replay.db")
+            store.clear()
+            val place=Poi("city","City",Position(55.4,10.4),"facts","local")
+            val version=store.saveVersion("Odense","History",listOf(place))
+            val walk=store.beginWalk(version.id)
+            lateinit var audio:Audio
+            val guide=TourController(runner.targetContext,store) { events -> Audio(events).also { audio=it } }
+            try {
+                @Suppress("UNCHECKED_CAST")
+                val state=TourController::class.java.getDeclaredField("mutable").apply { isAccessible=true }
+                    .get(guide) as kotlinx.coroutines.flow.MutableStateFlow<GuideState>
+                state.value=state.value.copy(active=true,automatic=true)
+                guide.playNarrationItem(NarrationItem("city",place,"city story"))
+                guide.seekTo(2400)
+                guide.pause()
+                val old=audio.state.id
+                guide.beginPhoto()
+                guide.playNarrationItem(NarrationItem("museum",null,"painting","MUSEUM"))
+                guide.openQuestion()
+                guide.cancelQuestion()
+                guide.leavePhoto()
+                audio.lateFinish(old)
+                assertEquals(PlaybackPhase.PAUSED,guide.state.value.playback.phase)
+                assertEquals(2400L,guide.state.value.playback.positionMs)
+                assertEquals("city",guide.state.value.selectedNarration?.id)
+                assertEquals(walk,guide.review().id)
+                assertEquals(version,guide.review().plan)
+                assertEquals(listOf(place),guide.state.value.goals)
+                assertTrue(guide.state.value.automatic)
+                assertTrue(store.listened(walk).isEmpty())
+                assertTrue(store.visits(walk).isEmpty())
+                guide.finishWalk()
+                assertFalse(guide.state.value.active)
+                assertNull(guide.review().plan)
+                assertEquals(version,store.source(walk))
+            } finally { guide.release() }
+        }
+    }
+
     @Test fun completedAndSkippedNarrationsReplayOfflineWithoutResettingAutomaticMemory() {
         val instrumentation=InstrumentationRegistry.getInstrumentation();val context=instrumentation.targetContext
         val name="player-replay-fixture.db";context.deleteDatabase(name)
