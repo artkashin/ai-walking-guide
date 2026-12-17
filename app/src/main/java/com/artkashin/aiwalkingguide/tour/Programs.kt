@@ -87,6 +87,7 @@ fun TourStore.visit(id: String, place: Poi) = writableDatabase.atomic {
     val key = canonical(place.id)
     if(visits(id).none { canonical(it.id)==key })
         execSQL("INSERT INTO visit VALUES(?,?,?)",arrayOf(id,key,encode(place)))
+    record(id,Observation(Evidence.VISIT,place.title,"User",place,confirmed=true,key="visit:$key"))
     goals(id).filter { canonical(it.id)==key }.forEach { goal(id,it,false) }
 }
 

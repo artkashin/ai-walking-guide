@@ -46,7 +46,7 @@ class ProgramsTest {
             db.goal(id,b,true)
             db.reserve(id,a)
             db.state(id,a,NarrationState.COMPLETED)
-            listOf("version","walk","visit").forEach { db.writableDatabase.execSQL("DROP TABLE $it") }
+            listOf("journal","media","version","walk","visit").forEach { db.writableDatabase.execSQL("DROP TABLE $it") }
             db.writableDatabase.version=3
         }
         TourStore(context,name).use { db ->

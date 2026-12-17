@@ -131,6 +131,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         mutable.update{it.copy(active=false,automatic=false,automaticHeld=false,questionOpen=false,questionDraft="",busy=false,museumBusy=false)}
         stopHandsFree();location.stop();searchJob?.cancel();museumJob?.cancel();skip()
     }
+    fun review() = db.review(session)
+    fun note(event: Observation) = db.record(session,event)
+    fun removeNote(key: String, merge: String? = null) = db.removeEvent(session,key,merge)
     fun confirmVisit(place: Poi) {
         if(state.value.replay)return
         db.visit(session,place)
@@ -186,6 +189,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val s=state.value
         if(s.replay) { notice("Реплей проверяет память и маршрут; сетевые запросы отключены.");return }
         val p=db.resolve(raw)
+        if(manual && state.value.active) note(Observation(Evidence.REQUEST,p.title,"User",p))
         val archived=db.narration(session,p.id)
         val alreadyKnown=p.id in db.excluded(session)
         if(!manual && alreadyKnown)return
@@ -282,6 +286,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun skip(error: Boolean=false) {
         generation++;storyJob?.cancel();storyJob=null
         voiceEngine.responseDone()
+        if(!error && !manualPlayback && state.value.active) state.value.current?.let { note(Observation(Evidence.SKIP,it.title,"Player",it,key="skip:${it.id}")) }
         if(!manualPlayback)state.value.current?.let{db.state(session,it,NarrationState.SKIPPED)}
         speaker.stop()
         voiceEngine.setOutputBusy(false)
@@ -294,6 +299,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val s=state.value
         if(s.selectedNarration==null)return
         if(!manualPlayback && s.current!=null)db.state(session,s.current,NarrationState.COMPLETED)
+        if(s.active) s.selectedNarration?.let { note(Observation(Evidence.HEARD,it.title,"Player",it.poi,key="heard:${it.id}")) }
         s.selectedNarration?.let{db.markListened(session,it.id)}
         mutable.update{it.copy(current=null,playing=false,resumable=true,selectedNarration=it.selectedNarration?.copy(listened=true),playback=it.playback.copy(phase=PlaybackPhase.COMPLETED,listened=true))}
         refreshMemory()
@@ -356,6 +362,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         mutable.update{it.copy(current=null,selectedNarration=null,text="",questionBusy=true,questionOpen=false,questionDraft=text,playback=PlaybackState(id,"Ответ гида",PlaybackPhase.GENERATING),message="Отправляем вопрос с контекстом прогулки…")}
         storyJob=scope.launch {
             try {
+                if(s.active) note(Observation(Evidence.QUESTION,text,"User",s.current,key=answerId))
                 val answer=account.generate(s.model,prompt)
                 if(epoch!=generation)return@launch
                 val item=NarrationItem(answerId,null,answer,"FOLLOW_UP",title="Ответ гида")
