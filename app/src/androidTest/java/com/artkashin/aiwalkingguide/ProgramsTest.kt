@@ -31,6 +31,10 @@ class ProgramsTest {
         assertEquals(v1.stops,db.goals(second))
         val v2 = db.saveVersion("Odense","History",listOf(b),v1.id)
         assertEquals(v1.program,v2.program)
+        assertThrows(IllegalStateException::class.java) { db.saveVersion("Conflict","",listOf(a),v1.id) }
+        val fork=db.saveVersion("Separate","",listOf(a),v1.id,true)
+        assertNotEquals(v1.program,fork.program)
+        assertEquals(v1.id,fork.parent)
         assertEquals(v2,db.source(db.beginWalk(v2.id)))
         assertEquals(v1,db.source(first))
         assertEquals(v1,db.source(second))

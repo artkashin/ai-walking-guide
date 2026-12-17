@@ -113,10 +113,10 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
         writableDatabase.execSQL("UPDATE memory SET state='SKIPPED' WHERE session=? AND state NOT IN ('COMPLETED','SKIPPED')", arrayOf(session))
     }
     fun encode(p: Poi) = JSONObject().put("id",p.id).put("title",p.title).put("lat",p.position.lat).put("lon",p.position.lon)
-        .put("extract",p.extract).put("source",p.source).put("aliases",JSONArray(p.aliases.toList())).toString()
+        .put("extract",p.extract).put("source",p.source).put("note",p.note).put("aliases",JSONArray(p.aliases.toList())).toString()
     fun decode(s: String): Poi {
         val j=JSONObject(s);val a=j.optJSONArray("aliases")?:JSONArray()
-        return Poi(j.getString("id"),j.getString("title"),Position(j.getDouble("lat"),j.getDouble("lon")),j.getString("extract"),j.getString("source"),(0 until a.length()).map{a.getString(it)}.toSet())
+        return Poi(j.getString("id"),j.getString("title"),Position(j.getDouble("lat"),j.getDouble("lon")),j.getString("extract"),j.getString("source"),(0 until a.length()).map{a.getString(it)}.toSet(),j.optString("note"))
     }
     @Synchronized fun cache(pois: List<Poi>) {
         pois.forEach { writableDatabase.execSQL("INSERT OR REPLACE INTO cache VALUES(?,?)",arrayOf(it.id,encode(it))) }
