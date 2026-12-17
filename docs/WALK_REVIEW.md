@@ -2,7 +2,7 @@
 
 [Package status](https://github.com/artkashin/ai-walking-guide/issues/15#issuecomment-7790987487) · [Integrated source](https://github.com/artkashin/ai-walking-guide/tree/78e6971bd6b7069b2b8673989a66e83349ba3299) · [Issue scope](https://github.com/artkashin/ai-walking-guide/issues/15)
 
-The verification tree includes all ten implementation branches and the unchanged #26 head (3448f0f) with #13. It is not a release. No changes were made to main or the source branches for #13, #16 and #24. Preserve the autonomous walk requirement in #24. The controller resolutions are in [9cb9ec1](https://github.com/artkashin/ai-walking-guide/commit/9cb9ec1) and the artwork integration in [977af9d](https://github.com/artkashin/ai-walking-guide/commit/977af9d). Use the combined tree to resolve overlapping changes when reviewing the independent stacks.
+The verification tree includes all ten implementation branches and the unchanged #26 head (3448f0f) with #13. It is not a release. The integration includes the autonomous walk requirement in #24. The source branches for #13, #16 and #24 were left unchanged. The controller resolutions are in [9cb9ec1](https://github.com/artkashin/ai-walking-guide/commit/9cb9ec1) and the artwork integration in [977af9d](https://github.com/artkashin/ai-walking-guide/commit/977af9d). Use the combined tree to resolve overlapping changes when reviewing the independent stacks.
 
 ## Integrated APK
 
