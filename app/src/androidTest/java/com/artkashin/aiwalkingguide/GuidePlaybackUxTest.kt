@@ -1,6 +1,10 @@
 package com.artkashin.aiwalkingguide
 
 import android.graphics.Bitmap
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -18,6 +22,22 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class GuidePlaybackUxTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun enlargedHomeActionsDispatchOnceEach() {
+        val actions=mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,1.5f)) {
+                GuideTheme {
+                    WalkHome(false,null,{actions.add("nearby")},{actions.add("route")},{actions.add("photo")},{},{})
+                }
+            }
+        }
+        screenshot("large-text")
+        listOf("Что рядом?", "По маршруту", "Что на фото?").forEach {
+            compose.onNodeWithText(it).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        }
+        compose.runOnIdle { assertEquals(listOf("nearby","route","photo"),actions) }
+    }
 
     @Test fun standalonePhotoLaunchesOnceWithoutWalkOrUpload() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -40,6 +60,7 @@ class GuidePlaybackUxTest {
             compose.onNodeWithText("Что на фото?").performClick()
             compose.onNodeWithText("Выбрать фотографию").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Отправить фото в ChatGPT?").assertDoesNotExist()
+            screenshot("camera-cancel")
             compose.onNodeWithText("← На главную").performClick()
             compose.runOnIdle {
                 assertEquals(1, captures)
