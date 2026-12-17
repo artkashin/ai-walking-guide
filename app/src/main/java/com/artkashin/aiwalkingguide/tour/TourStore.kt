@@ -105,6 +105,13 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
             put("session",session);put("poi",c);put("state","RESERVED");put("title",poi.title)
         },SQLiteDatabase.CONFLICT_IGNORE) != -1L
     }
+    @Synchronized fun releaseReservation(session: String, poi: Poi) {
+        writableDatabase.delete("memory", "session=? AND poi=? AND state='RESERVED'", arrayOf(session, canonical(poi.id)))
+    }
+    @Synchronized fun reserved(session: String, poi: Poi): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM memory WHERE session=? AND poi=? AND state='RESERVED'",
+            arrayOf(session, canonical(poi.id))).use { it.moveToFirst() }
+
     @Synchronized fun state(session: String, poi: Poi, state: NarrationState) {
         writableDatabase.execSQL("UPDATE memory SET state=? WHERE session=? AND poi=? AND state NOT IN ('COMPLETED','SKIPPED')", arrayOf(state.name,session,canonical(poi.id)))
     }

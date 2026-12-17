@@ -34,7 +34,7 @@ internal fun AccessDialog(
     val message = when {
         s.authenticating -> "Завершите вход в браузере и вернитесь в приложение."
         checkVoice && s.voiceReady == null -> "Проверяем установленный русский голос…"
-        checkVoice -> "Для автоматических рассказов установите офлайн-голос русского языка в настройках синтеза речи Android."
+        checkVoice -> "Для автоматических рассказов выберите русский офлайн-голос Android."
         blocker == InferenceBlocker.REPLAY -> "Сетевые действия недоступны в тестовом GPS-реплее."
         blocker == InferenceBlocker.ACCOUNT -> if (s.accountNeedsLogin) "Доступ ChatGPT больше не действует. Войдите снова через ChatGPT."
             else "Подключите аккаунт через официальный вход ChatGPT."
