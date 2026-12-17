@@ -33,3 +33,11 @@ internal val GuideState.canAutoNarrate: Boolean
     get() = active && automatic && !automaticHeld && !questionOpen && !questionBusy &&
         current == null && inferenceBlocker == null && voiceReady != false &&
         playback.phase !in setOf(PlaybackPhase.GENERATING, PlaybackPhase.BUFFERING, PlaybackPhase.PLAYING, PlaybackPhase.PAUSED)
+
+internal fun GuideState.canStartPrepared(poi: Poi, ageMs: Long): Boolean {
+    val fix = position ?: return false
+    return active && automatic && !automaticHeld && !questionOpen && !questionBusy &&
+        inferenceBlocker == null && voiceReady == true && ageMs in 0L..30_000L &&
+        current?.id == poi.id && playback.phase == PlaybackPhase.BUFFERING &&
+        GuidePolicy.candidate(fix, listOf(poi), excluded - poi.id) != null
+}

@@ -38,3 +38,11 @@ At 50% speaking time double all three usage columns. Bursts, short answers, chun
 ### Listening protocol (unperformed)
 
 Before starting a walk, open Settings → Russian speech. Record phone, engine/version, headphones and installed voices. In airplane mode select five different installed voices when available, at normal pace and identical volume. Play both built-in Odense samples (SAMPLE and EXTENDED in SpeechProvider.kt) for each without edits. Repeat in shuffled order at relaxed pace. Time tap to first sound, cancel midway and confirm silence, then reopen to check selection. For each voice record stress on Оденсе, Фюн and Sankt Knuds Kirke, date and architectural terms, omissions, pacing, voice drift and fatigue after repeated long passages. Record unavailable voices explicitly. No phone, listening scores, live-generation latency or measured quota results are available from fixtures.
+
+## Local preparation and recovery (#17)
+
+During POI playback the controller may predict one nearby eligible object using a fresh fix. It only synthesizes matching previously authorized text on disk with the chosen local voice. A cold walk has no speculative network usage. Repeated fixes for the same prediction do not retry failed preparation. Questions and manual requests cancel predictions. Only an eligible reserved object in the same excursion can start automatic playback. A stale prediction creates no history entry. Text remains available on preparation failure. Check the selected voice, then retry from the player when ready. Discovery can continue while automatic playback is held.
+
+The writer serializes synthesis and validates duration before atomic publication and again on reuse. Keys cover provider, engine and version, exact voice, locale, delivery, speed, pitch, format revision and text. The 100 MiB cap protects the playing playlist. Clearing history also clears speech files. Settings diagnostics show in-process counters only, including preparation latency, generated duration, cache hits, failures and the absence of service-reported tokens.
+
+JVM fixtures simulate concurrent requests, stale results, changed voices, corrupt files, offline replay, network failure and 429. Phone checks remain for focus changes, notification controls, latency, disk pressure and engine-specific cancellation. No live cloud performance or quota is inferred.

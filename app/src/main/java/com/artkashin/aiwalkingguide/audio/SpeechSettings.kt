@@ -71,4 +71,13 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
             if (error.isNotBlank()) Text(error)
         }
     }
+    var diagnostics by remember { mutableStateOf(false) }
+    TextButton(onClick = { diagnostics = !diagnostics }) { Text("Диагностика озвучки") }
+    if (diagnostics) {
+        val d = speaker.diagnostics
+        Text("Последняя подготовка: ${d.preparationMs} мс. Фрагментов из кэша: ${d.hits}. " +
+            "Ошибок: ${d.failures}, из них лимитов: ${d.quotaFailures}. " +
+            "Создано: ${d.generatedMs} мс, ${d.inputCharacters} знаков. " +
+            "Оценка облачного расхода для Android: 0. Отчёт сервиса: ${d.reportedTokens ?: "нет"}.")
+    }
 }

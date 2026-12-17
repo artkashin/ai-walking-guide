@@ -14,12 +14,10 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import com.artkashin.aiwalkingguide.tour.SpeechChunks
 import com.artkashin.aiwalkingguide.net.ServiceFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
@@ -28,6 +26,8 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
     private val providers = SpeechProviders(local)
     private val preview = Preview()
     private val directory = File(context.cacheDir, "speech").apply { mkdirs() }
+    private val preparation = SpeechPreparation(directory, ::duration)
+    internal val diagnostics get() = preparation.diagnostics
     private var itemId=""
     private var title=""
     private var explicitlyStopped=false
@@ -89,27 +89,11 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
         val choice = local.selected() ?: throw ServiceFailure("Выберите установленный русский голос в настройках гида.")
         val provider = providers.select(choice)
         val engineVersion = local.version(choice.model)
-        val chunks=SpeechChunks.split(text,minOf(1800,TextToSpeech.getMaxSpeechInputLength()-1))
-        val files=mutableListOf<File>()
-        for(chunk in chunks) {
-            val key=MessageDigest.getInstance("SHA-256").digest("$choice|$engineVersion|$chunk|pitch1-v1".toByteArray()).joinToString(""){"%02x".format(it)}
-            val file=File(directory,"$key.wav")
-            if(!file.exists() || file.length()<64) {
-                val temp = File.createTempFile("tts-", ".part", directory)
-                try {
-                    provider.synthesize(choice, chunk, temp)
-                    check(temp.length() >= 64 && temp.renameTo(file))
-                } finally { temp.delete() }
-            }
-            file.setLastModified(System.currentTimeMillis());files.add(file)
-        }
-        // Retain at most 100 MiB, never evict files prepared for the current playlist.
-        var total=directory.listFiles()?.sumOf{it.length()}?:0
-        directory.listFiles()?.filter{it !in files}?.sortedBy{it.lastModified()}?.forEach {
-            if(total>100L*1024*1024) { val size=it.length();if(it.delete())total-=size }
-        }
-        withContext(Dispatchers.IO) { files.forEach{fileDurations[it.path]=duration(it)} }
-        files
+        val prepared = preparation.prepare(choice, engineVersion, text, provider,
+            minOf(1800, TextToSpeech.getMaxSpeechInputLength() - 1))
+        if (choice != local.selected()) throw ServiceFailure("Голос изменён. Повторите озвучку.")
+        fileDurations.clear()
+        prepared.map { (file, ms) -> fileDurations[file.path] = ms; file }
     }
     private fun duration(file: File): Long {
         val reader=MediaMetadataRetriever()
@@ -118,6 +102,7 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
     }
     override fun play(files: List<File>,id: String,title: String) {
         require(files.isNotEmpty())
+        preparation.pinned = files.toSet()
         itemId=id;this.title=title;explicitlyStopped=false;endedReported=false
         durations=files.map{fileDurations[it.path]?:duration(it)}
         player.setMediaItems(files.map { MediaItem.Builder().setUri(Uri.fromFile(it)).setMediaId(id).setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build() })
@@ -144,7 +129,7 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
         preview.cancel();local.cancel()
         explicitlyStopped=true;player.pause();player.stop()
         if(player.mediaItemCount>0)player.seekToDefaultPosition(0)
-        if(clear){itemId="";title="";durations=emptyList();player.clearMediaItems()}
+        if(clear){preparation.pinned = emptySet();itemId="";title="";durations=emptyList();player.clearMediaItems()}
         publish()
     }
     override fun clearCache() { stop(true);directory.listFiles()?.forEach{it.delete()} }
