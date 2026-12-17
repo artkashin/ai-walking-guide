@@ -26,6 +26,36 @@ class DetourTest {
         assertNull(parent.take())
     }
 
+    @Test fun processRestoresStoppedParentWithoutInventingSkip() {
+        val ctx=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val db=TourStore(ctx,"photo-restart.db")
+        db.clear()
+        val p=Poi("city","Hall",Position(55.4,10.4),"","")
+        val version=db.saveVersion("Odense","History",listOf(p))
+        val id=db.beginWalk(version.id)
+        db.reserve(id,p)
+        db.state(id,p,NarrationState.PLAYING)
+        db.saveNarration(id,NarrationItem(p.id,p,"City"))
+        db.saveNarration(id,NarrationItem("museum",null,"Museum"))
+        db.close()
+        ctx.getSharedPreferences("guide-settings",0).edit().putString("photo-walk",id)
+            .putString("photo-item",p.id).putLong("photo-position",2400L).apply()
+        compose.runOnIdle {
+            val reopened=TourStore(ctx,"photo-restart.db")
+            val guide=TourController(ctx,reopened)
+            try {
+                assertFalse(guide.state.value.active)
+                assertFalse(guide.state.value.voice.enabled)
+                assertEquals(PlaybackPhase.STOPPED,guide.state.value.playback.phase)
+                assertEquals(2400L,guide.state.value.playback.positionMs)
+                assertEquals(p,guide.state.value.selectedNarration?.poi)
+                assertEquals(listOf("Hall" to "PAUSED"),reopened.history(id))
+                assertEquals(version,guide.review().plan)
+                assertEquals(listOf(p),guide.state.value.goals)
+            } finally { guide.release() }
+        }
+    }
+
     @Test fun walkOffersReturnAndDistance() {
         val p=Poi("1","Hall",Position(55.4,10.4),"","")
         compose.setContent {

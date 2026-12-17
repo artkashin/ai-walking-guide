@@ -84,10 +84,10 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     },{ id -> if(id=="$session:$generation" && id==state.value.playback.id)complete() },{ id -> if(id=="$session:$generation" && id==state.value.playback.id){notice("Ошибка воспроизведения. Повторите рассказ в плеере или проверьте русский голос.");skip(true)} },
         PlaybackTransport({ pause() },{ resume() },{ stopPlayback() })))
     init {
-        db.running(session,false);db.recover(session);refreshMemory();loadGoals()
-        mutable.update{it.copy(voiceModelReady=offlineModel.ready(),voice=it.voice.copy(phrase=prefs.getString("wake-phrase","окей гид")?:"окей гид"))}
         val interrupted=prefs.getString("photo-walk",null)==session
         val saved=if(interrupted)db.narration(session,prefs.getString("photo-item","").orEmpty()) else null
+        db.running(session,false);db.recover(session,saved?.poi);refreshMemory();loadGoals()
+        mutable.update{it.copy(voiceModelReady=offlineModel.ready(),voice=it.voice.copy(phrase=prefs.getString("wake-phrase","окей гид")?:"окей гид"))}
         (saved?:db.lastNarration(session))?.let { item ->
             lastRequestedPoi=item.poi
             mutable.update{it.copy(selectedNarration=item,text=item.text,playback=PlaybackState("restored:${item.id}",item.title,PlaybackPhase.STOPPED,positionMs=if(saved!=null)prefs.getLong("photo-position",0) else 0,listened=item.listened))}
@@ -309,8 +309,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val s=state.value
         if(s.replay)return
         if(s.playback.phase in setOf(PlaybackPhase.PLAYING,PlaybackPhase.PAUSED,PlaybackPhase.BUFFERING) && s.playback.durationMs>0) { speaker.resume();return }
-        if(s.selectedNarration!=null && s.playback.phase==PlaybackPhase.STOPPED && s.playback.positionMs>0)
-            restore(Bookmark(s.selectedNarration,s.playback.positionMs,true,false))
+        if(s.selectedNarration!=null && s.playback.phase==PlaybackPhase.STOPPED &&
+            prefs.getString("photo-walk",null)==session && prefs.getString("photo-item",null)==s.selectedNarration.id) {
+            val manual=prefs.getBoolean("photo-manual",true)
+            clearPhotoBookmark()
+            restore(Bookmark(s.selectedNarration,s.playback.positionMs,manual,false))
+        }
         else if(s.selectedNarration!=null)playNarrationItem(s.selectedNarration)
         else lastRequestedPoi?.let{narrate(it,true)}
     }
@@ -531,7 +535,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         } catch(e: Exception) { if(e is CancellationException)throw e;requestFailed(e) }
     } }
     private fun clearPhotoBookmark() {
-        prefs.edit().remove("photo-walk").remove("photo-item").remove("photo-position").apply()
+        prefs.edit().remove("photo-walk").remove("photo-item").remove("photo-position").remove("photo-manual").apply()
     }
     fun beginPhoto() {
         val s=state.value
@@ -539,7 +543,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         photos.capture(s,manualPlayback)
         photos.saved?.let {
             prefs.edit().putString("photo-walk",session).putString("photo-item",it.item.id)
-                .putLong("photo-position",it.position).apply()
+                .putLong("photo-position",it.position).putBoolean("photo-manual",it.manual).apply()
         }
         detach()
         mutable.update { it.copy(detour=true,selectedNarration=null,text="") }
