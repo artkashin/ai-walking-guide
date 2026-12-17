@@ -25,6 +25,7 @@ import java.util.Locale
 data class GuideFeedback(val id: Long, val message: String)
 
 data class GuideState(
+    val replayResult: String="",
     val detour: Boolean=false,
     val active: Boolean=false,val position: Position?=null,val pois: List<Poi> = emptyList(),val goals: List<Poi> = emptyList(),
     val excluded: Set<String> = emptySet(),val history: List<Pair<String,String>> = emptyList(),
@@ -140,6 +141,30 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         db.running(session,false)
         mutable.update{it.copy(active=false,automatic=false,automaticHeld=false,questionOpen=false,questionDraft="",busy=false,museumBusy=false)}
         stopHandsFree();location.stop();searchJob?.cancel();museumJob?.cancel();skip()
+    }
+    fun programs()=db.versions()
+    fun knownPlaces()=db.readableDatabase.rawQuery("SELECT payload FROM cache ORDER BY rowid DESC LIMIT 50",null).use {
+        buildList { while(it.moveToNext()) add(db.decode(it.getString(0))) }
+    }
+    fun reviews()=db.readableDatabase.rawQuery("SELECT id FROM session ORDER BY rowid DESC",null).use {
+        buildList { while(it.moveToNext()) add(db.review(it.getString(0))) }
+    }
+    fun stories(id: String)=db.narrations(id)
+    fun photo(id: String,key: String)=db.photo(id,key)
+    fun deleteEvidence(id: String,key: String)=db.removeEvent(id,key)
+    fun correct(id: String,event: Observation,text: String) =
+        db.record(id,Observation(Evidence.CORRECTION,text,"User",event.place,confirmed=true,related=event.key))
+    fun savePlan(name: String,theme: String,stops: List<Poi>,parent: String?,branch: Boolean=false): Boolean {
+        return try {
+            db.saveVersion(name,theme,stops,parent,branch)
+            true
+        } catch(e: IllegalStateException) {
+            notice("Версия изменилась. Откройте новую версию или сохраните отдельно.")
+            false
+        } catch(e: IllegalArgumentException) {
+            notice("Проверьте название и повторяющиеся остановки.")
+            false
+        }
     }
     fun review() = db.review(session)
     fun note(event: Observation) = db.record(session,event)
@@ -609,7 +634,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val before=GuidePolicy.candidate(center,listOf(sample),emptySet())!=null
         val after=GuidePolicy.candidate(center,listOf(sample),setOf(sample.id))==null
         val off=GuidePolicy.candidate(center.copy(lon=center.lon+0.0003),listOf(sample),emptySet())!=null
-        mutable.update{it.copy(replay=true,position=center,pois=listOf(sample),message="GPS-реплей (не реальная позиция): найден=$before, после завершения молчание=$after, при отклонении найден=$off. Выйти: начните обычную прогулку.")}
+        mutable.update{it.copy(replay=true,position=center,pois=listOf(sample),replayResult="GPS-реплей (не реальная позиция): найден=$before, после завершения молчание=$after, при отклонении найден=$off. Выйти: начните обычную прогулку.")}
     }
     fun exitReplay() { mutable.update{it.copy(replay=false,position=null,pois=emptyList())};notice("GPS-реплей завершён.") }
     private fun safe(e: Exception): String = if(e is ServiceFailure)e.safeMessage else "Операция не завершена. Проверьте интернет, голосовой движок и доступ аккаунта. Рассказ не будет запущен повторно автоматически."

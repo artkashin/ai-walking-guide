@@ -97,7 +97,7 @@ internal fun WalkScreen(
     onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?
 ) {
     Text("Гид рядом", style = MaterialTheme.typography.headlineMedium)
-    if (s.replay) Text(s.message, color = MaterialTheme.colorScheme.error)
+    if (s.replay) Text(s.replayResult, color = MaterialTheme.colorScheme.error)
     if (!s.active) {
         Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("Начать прогулку") }
         if (onPermissionSettings != null) TextButton(onClick = onPermissionSettings) { Text("Разрешить геолокацию в Android") }
@@ -199,6 +199,7 @@ internal fun RouteScreen(guide: TourController, s: GuideState, open: (String) ->
         Text(place.title, style = MaterialTheme.typography.titleMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { open(GuidePolicy.mapsUrl(place)) }) { Text("Идти в Google Maps") }
+            TextButton(onClick = { guide.confirmVisit(place) },enabled=!s.replay) { Text("Отметить посещение") }
             TextButton(onClick = { guide.addGoal(place, false) }, enabled = !s.replay) { Text("Убрать") }
         }
     }

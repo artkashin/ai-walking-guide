@@ -219,8 +219,9 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         },
                         onRoute = {
                             when {
-                                s.goals.isEmpty() -> openChild(GuideDestination.ROUTE)
                                 s.active -> openChild(GuideDestination.ROUTE)
+                                guide.review().plan!=null && guide.searchConsent() && hasLocation() -> beginWalk(false)
+                                s.goals.isEmpty() -> openChild(GuideDestination.ROUTE)
                                 else -> { showRoute = true; request = AccessRequest.WALK }
                             }
                         },
@@ -260,6 +261,10 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         }, onCancel = { guide.cancelQuestion(); goBack() })
                         GuideDestination.ROUTE -> {
                             RouteScreen(guide, s, ::open)
+                            if(!s.replay) ProgramLibrary(guide,s) { version ->
+                                guide.selectProgram(version)
+                                if(guide.searchConsent())beginWalk(false) else request=AccessRequest.WALK
+                            }
                             if (!s.active) {
                                 Button(onClick = { request = AccessRequest.WALK }) {
                                     Text(if (s.goals.isEmpty()) "Найти места рядом" else "Начать маршрут")
