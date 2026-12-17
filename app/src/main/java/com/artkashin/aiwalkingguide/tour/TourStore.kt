@@ -115,7 +115,13 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
     @Synchronized fun state(session: String, poi: Poi, state: NarrationState) {
         writableDatabase.execSQL("UPDATE memory SET state=? WHERE session=? AND poi=? AND state NOT IN ('COMPLETED','SKIPPED')", arrayOf(state.name,session,canonical(poi.id)))
     }
-    @Synchronized fun recover(session: String) {
+    @Synchronized fun recover(session: String, interrupted: Poi? = null) {
+        if(interrupted!=null) {
+            // Preserve a suspended city story without restarting it or inventing a skip.
+            writableDatabase.execSQL("""UPDATE memory SET state=CASE WHEN poi=? THEN 'PAUSED' ELSE 'SKIPPED' END
+                WHERE session=? AND state NOT IN ('COMPLETED','SKIPPED')""",arrayOf(canonical(interrupted.id),session))
+            return
+        }
         // Interrupted narration is never automatically started again after a process death.
         writableDatabase.execSQL("UPDATE memory SET state='SKIPPED' WHERE session=? AND state NOT IN ('COMPLETED','SKIPPED')", arrayOf(session))
     }
