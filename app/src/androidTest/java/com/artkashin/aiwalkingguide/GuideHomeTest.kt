@@ -1,6 +1,8 @@
 package com.artkashin.aiwalkingguide
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Rule
 import org.junit.Test
@@ -9,6 +11,9 @@ class GuideHomeTest {
     @get:Rule val compose=createAndroidComposeRule<MainActivity>()
     @Test fun homeAndMuseumRequireExplicitActions() {
         compose.onNodeWithText("Гид рядом").assertIsDisplayed()
+        val dir=requireNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir"))
+        val image=compose.onRoot().captureToImage().asAndroidBitmap()
+        java.io.File(dir,"walk-before.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
         compose.onNodeWithText("Начать прогулку").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Музей",useUnmergedTree=true).performClick()
         compose.onNodeWithTag("persistent-player").assertIsDisplayed()

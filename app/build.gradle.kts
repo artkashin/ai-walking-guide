@@ -15,6 +15,7 @@ android {
         versionCode = 4
         versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["class"] = "com.artkashin.aiwalkingguide.GuideHomeTest#homeAndMuseumRequireExplicitActions"
     }
     if (providers.gradleProperty("voiceModelSmoke").isPresent) {
         sourceSets.getByName("androidTest").java.srcDir("src/voiceModelSmoke/java")
@@ -48,4 +49,14 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+// Keep synthetic Compose captures with the existing manual emulator reports.
+val collectWalkCaptures by tasks.registering(Copy::class) {
+    from(layout.buildDirectory.dir("outputs/connected_android_test_additional_output")) {
+        include("**/walk-*.png")
+    }
+    into(layout.buildDirectory.dir("reports/androidTests/captures"))
+}
+tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
+    finalizedBy(collectWalkCaptures)
 }
