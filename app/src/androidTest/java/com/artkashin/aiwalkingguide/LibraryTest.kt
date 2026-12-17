@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,6 +26,12 @@ class LibraryTest {
             compose.setContent {
                 MaterialTheme {
                     ProgramLibrary(guide,GuideState()) { starts++;guide.selectProgram(it) }
+                }
+            }
+            InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { path ->
+                val bitmap=compose.onRoot().captureToImage().asAndroidBitmap()
+                java.io.File(path,"walk-program.png").outputStream().use {
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
                 }
             }
             compose.onNodeWithText("Начать").performClick()

@@ -74,7 +74,7 @@ class GuidePlaybackUxTest {
                 GuideTheme {
                     GuideHome(guide, state.copy(active = true, connected = true, planEnabled = true, creditsDisabled = true,
                         model = "fixture", voiceReady = true, museumCandidate = museum,
-                        museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."))
+                        museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."), capturePhoto = { uri -> context.contentResolver.delete(uri,null,null) })
                 }
             }
             compose.onNodeWithText("Ещё").performClick()
@@ -116,7 +116,9 @@ class GuidePlaybackUxTest {
     private fun screenshot(name: String) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val image = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(context.filesDir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val dir = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { File(it) } ?: context.filesDir
+        dir.mkdirs()
+        File(dir, "walk-$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private class Audio(private val events: PlaybackCallbacks): NarrationAudio {

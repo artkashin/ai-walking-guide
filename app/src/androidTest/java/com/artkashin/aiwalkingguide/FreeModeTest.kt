@@ -40,12 +40,19 @@ class FreeModeTest {
                 assertFalse(guide.state.value.voice.enabled)
                 val authorized=GuideState(active=true,automatic=true,connected=true,planEnabled=true,
                     creditsDisabled=true,model="fixture",voiceReady=true)
+                // Inject consent and fixes in the test APK only. No account or sensor is started.
+                @Suppress("UNCHECKED_CAST")
+                val state=TourController::class.java.getDeclaredField("mutable").apply { isAccessible=true }
+                    .get(guide) as kotlinx.coroutines.flow.MutableStateFlow<GuideState>
+                val fix=TourController::class.java.getDeclaredField("lastFix").apply { isAccessible=true }
+                state.value=authorized
                 for(minute in 0..120) {
                     now=minute*60000L
                     val places=when(minute) { 2,90 -> listOf(a); 118 -> listOf(b); else -> emptyList() }
-                    authorized.copy(position=places.firstOrNull()?.position?:Position(55.45,10.4),
+                    fix.setLong(guide,android.os.SystemClock.elapsedRealtime())
+                    state.value=state.value.copy(position=places.firstOrNull()?.position?:Position(55.45,10.4),
                         pois=places,excluded=guide.state.value.excluded)
-                        .dispatchNearby(now,now,false) { guide.narrate(it,false) }
+                    state.value.dispatchNearby(now,now,false) { guide.narrate(it,false) }
                 }
                 assertEquals(listOf(120000L to "Hall",7080000L to "Garden"),audible)
             } finally { guide.release() }
