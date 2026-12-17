@@ -30,6 +30,6 @@ internal val GuideState.inferenceBlocker: InferenceBlocker?
     }
 
 internal val GuideState.canAutoNarrate: Boolean
-    get() = active && automatic && !automaticHeld && !questionOpen && !questionBusy &&
+    get() = active && !detour && automatic && !automaticHeld && !questionOpen && !questionBusy &&
         current == null && inferenceBlocker == null && voiceReady != false &&
         playback.phase !in setOf(PlaybackPhase.GENERATING, PlaybackPhase.BUFFERING, PlaybackPhase.PLAYING, PlaybackPhase.PAUSED)

@@ -94,6 +94,11 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
             pendingAction = null
             guide.closeQuestion()
         }
+        if (to == GuideDestination.MUSEUM) {
+            guide.beginPhoto()
+            if (s.active && destination != GuideDestination.QUESTION) captureOnEntry = true
+        }
+        if (destination == GuideDestination.MUSEUM && to != GuideDestination.QUESTION) guide.leavePhoto()
         destination = to
         if (to == GuideDestination.QUESTION) guide.openQuestion()
     }
@@ -104,7 +109,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     fun goBack() {
         val target = when (destination) {
             GuideDestination.WALK -> GuideDestination.HOME
-            GuideDestination.QUESTION -> GuideDestination.WALK
+            GuideDestination.QUESTION -> if(s.detour) GuideDestination.MUSEUM else GuideDestination.WALK
             else -> parent
         }
         navigate(target)
@@ -197,7 +202,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (destination == GuideDestination.WALK) {
-                WalkShortcuts(s.voice.enabled, ::openChild)
+                WalkShortcuts(s.voice.enabled, s, guide, ::openChild)
             } else if (destination != GuideDestination.HOME) {
                 TextButton(onClick = ::goBack, modifier = Modifier.padding(horizontal = 8.dp)) {
                     Text(if (parent == GuideDestination.WALK) "← Прогулка" else "← На главную")
@@ -250,9 +255,9 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         GuideDestination.QUESTION -> ConversationPanel(guide, s, onAsk = { shareLocation ->
                             withAccess {
                                 guide.askQuestion(shareLocation = shareLocation)
-                                navigate(GuideDestination.WALK)
+                                goBack()
                             }
-                        }, onCancel = { guide.cancelQuestion(); navigate(GuideDestination.WALK) })
+                        }, onCancel = { guide.cancelQuestion(); goBack() })
                         GuideDestination.ROUTE -> {
                             RouteScreen(guide, s, ::open)
                             if (!s.active) {
@@ -264,8 +269,22 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             }
                         }
                         GuideDestination.VOICE -> VoiceSessionPanel(guide, s, onSettings = { navigate(GuideDestination.SETTINGS) })
-                        GuideDestination.MUSEUM -> MuseumScreen(guide, s, ::withAccess, ::narrate,
+                        GuideDestination.MUSEUM -> {
+                            if(s.detour) {
+                                var retain by remember { mutableStateOf(guide.retainPhotos) }
+                                Row {
+                                    Checkbox(retain,{ retain=it;guide.retainPhotos=it })
+                                    Text("Хранить копии прикреплённых фото на устройстве. Отправка разрешается отдельно.")
+                                }
+                                if(s.museumAnswer.isNotBlank()) {
+                                    TextButton({ guide.attachPhoto(false) }) { Text("Прикрепить к прогулке") }
+                                    TextButton({ guide.attachPhoto(true) }) { Text("Предложить для программы") }
+                                    TextButton({ navigate(GuideDestination.QUESTION) }) { Text("Спросить о фото") }
+                                }
+                            }
+                            MuseumScreen(guide, s, ::withAccess, ::narrate,
                             capturePhoto = capturePhoto, captureOnEntry = captureOnEntry, accessPending = request != null, onCaptureStarted = { captureOnEntry = false })
+                        }
                         GuideDestination.SETTINGS -> {
                             val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
                             GuideSettings(guide, s, version, ::open, ::voiceSettings,
@@ -308,10 +327,13 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WalkShortcuts(microphoneEnabled: Boolean, navigate: (GuideDestination) -> Unit) {
+private fun WalkShortcuts(microphoneEnabled: Boolean, s: GuideState, guide: TourController, navigate: (GuideDestination) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         TextButton(onClick = { navigate(GuideDestination.QUESTION) }) { Text("Спросить") }
+        if(s.active && s.storyInProgress) TextButton(onClick={ if(s.playing)guide.pause() else guide.resume() }) {
+            Text(if(s.playing)"Пауза" else "Продолжить")
+        }
         TextButton(onClick = { navigate(GuideDestination.MUSEUM) }) { Text("Фото") }
         Box {
             TextButton(onClick = { expanded = true }) { Text(if (microphoneEnabled) "Ещё · Микр. вкл." else "Ещё") }
