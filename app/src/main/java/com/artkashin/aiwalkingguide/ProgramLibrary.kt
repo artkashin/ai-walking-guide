@@ -57,6 +57,7 @@ internal fun ProgramLibrary(guide: TourController, s: GuideState, start: (String
     }
     TextButton({showJournal=!showJournal}) { Text("Журнал прогулок") }
     if(showJournal) {
+        LocalSuggestions(guide,revision) { revision++ }
         if(s.active) {
             var detail by remember { mutableStateOf("") }
             OutlinedTextField(detail,{detail=it.take(500)},label={Text("Находка или деталь")})
@@ -155,4 +156,45 @@ private fun RevisionEditor(guide: TourController,walk: WalkReview,refresh: ()->U
     },enabled=name.isNotBlank() && preview.isNotEmpty() && changes.isNotEmpty() &&
         changes.none { c -> c.change==Change.DETAIL && preview.none { it.id==c.place?.id } }) { Text("Сохранить выбранное") }
     TextButton({ open=false }) { Text("Отклонить и закрыть") }
+}
+
+@Composable
+private fun LocalSuggestions(guide: TourController, revision: Int, refresh: ()->Unit) {
+    var enabled by remember { mutableStateOf(guide.learning) }
+    Row {
+        Checkbox(enabled,{ enabled=it;guide.learning=it;refresh() })
+        Text("Предлагать места по журналу только на этом устройстве")
+    }
+    if(!enabled)return
+    TextButton({ guide.resetLearning();refresh() }) { Text("Забыть прежние предпочтения") }
+    val ranked=remember(revision) { guide.interestList() }
+    if(ranked.isEmpty()) { Text("Нет подтверждённых сигналов.");return }
+    val options=mixedPlaces(ranked,guide.knownPlaces()).take(12)
+    var selected by remember(revision) { mutableStateOf(emptyList<Poi>()) }
+    var title by remember { mutableStateOf("Необычные места") }
+    var parent by remember(revision) { mutableStateOf<ProgramVersion?>(null) }
+    Text("Выберите места для отдельной программы. Оценка — гипотеза.")
+    for(place in options) {
+        val interest=ranked.find { it.place.id==place.id }
+        Row {
+            Checkbox(place in selected,{ selected=if(it)selected+place else selected-place })
+            Text(place.title)
+        }
+        if(interest==null)Text("Для разнообразия") else {
+            for(signal in interest.signals) {
+                val e=signal.observation
+                Text("${signal.walk.take(6)} · ${signal.version?.take(6)?:"без плана"} · ${e.kind} · +${signal.weight} · ${e.text}")
+            }
+            TextButton({ guide.ignorePlace(place.id);refresh() }) { Text("Не учитывать это место") }
+        }
+    }
+    OutlinedTextField(title,{title=it.take(100)},label={Text("Новая тема")})
+    guide.programs().distinctBy { it.program }.forEach { v ->
+        TextButton({parent=if(parent==v)null else v}) { Text("Основа: ${v.name} v${v.number}") }
+    }
+    val stops=(parent?.stops.orEmpty()+selected).distinctBy { it.id }
+    Text(stops.joinToString(" → ") { it.title })
+    Button({
+        if(guide.savePlan(title,title,stops,parent?.id,true))refresh()
+    },enabled=selected.isNotEmpty() && title.isNotBlank()) { Text("Сохранить отдельную программу") }
 }

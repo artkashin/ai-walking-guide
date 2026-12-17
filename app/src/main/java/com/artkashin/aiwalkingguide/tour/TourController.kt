@@ -142,6 +142,14 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         mutable.update{it.copy(active=false,automatic=false,automaticHeld=false,questionOpen=false,questionDraft="",busy=false,museumBusy=false)}
         stopHandsFree();location.stop();searchJob?.cancel();museumJob?.cancel();skip()
     }
+    var learning: Boolean
+        get()=prefs.getBoolean("local-learning",false)
+        set(value) { prefs.edit().putBoolean("local-learning",value).apply() }
+    fun interestList()=interests(reviews(),learning,prefs.getLong("learn-from",0L),prefs.getStringSet("ignored",emptySet()).orEmpty())
+    fun ignorePlace(id: String) {
+        prefs.edit().putStringSet("ignored",prefs.getStringSet("ignored",emptySet()).orEmpty()+id).apply()
+    }
+    fun resetLearning() { prefs.edit().remove("ignored").putLong("learn-from",System.currentTimeMillis()+1).apply() }
     fun programs()=db.versions()
     fun knownPlaces()=db.readableDatabase.rawQuery("SELECT payload FROM cache ORDER BY rowid DESC LIMIT 50",null).use {
         buildList { while(it.moveToNext()) add(db.decode(it.getString(0))) }
@@ -176,7 +184,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     fun newSession() = selectProgram(null)
     fun selectProgram(version: String?) { stop();session=db.beginWalk(version);refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
-    fun clearData() { stop();db.clear();speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
+    fun clearData() { stop();learning=false;resetLearning();retainPhotos=false;db.clear();speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
     private fun onPosition(position: Position) {
         if(!state.value.active || state.value.replay)return
         lastFix=position.fixElapsedRealtimeMs?:android.os.SystemClock.elapsedRealtime()
