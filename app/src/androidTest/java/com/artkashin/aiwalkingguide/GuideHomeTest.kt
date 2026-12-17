@@ -43,7 +43,10 @@ class GuideHomeTest {
     @Test fun replayRunsWithoutLocationOrAccount() {
         compose.onNodeWithContentDescription("Ещё").performClick()
         compose.onNodeWithText("Настройки").performClick()
-        compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo().performClick()
+        compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        val guide = (compose.activity.application as GuideApp).guide
+        compose.waitUntil(5000) { guide.state.value.replay }
+        compose.waitForIdle()
         compose.onNodeWithText("GPS-реплей (не реальная позиция): найден=true, после завершения молчание=true, при отклонении найден=true. Выйти: начните обычную прогулку.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Спросить").performClick()
         compose.onNodeWithText("Вопрос гиду").performTextInput("Где мы?")
