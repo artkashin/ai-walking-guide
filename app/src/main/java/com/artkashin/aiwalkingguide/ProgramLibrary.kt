@@ -68,7 +68,7 @@ internal fun ProgramLibrary(guide: TourController, s: GuideState, start: (String
                 },enabled=detail.isNotBlank()) { Text("Отметить посещение здесь по GPS") }
             }
         }
-        guide.reviews().forEach { walk ->
+        guide.reviews().filter { it.plan!=null || it.events.isNotEmpty() || it.actual.isNotEmpty() || guide.stories(it.id).isNotEmpty() }.forEach { walk ->
             WalkSummary(guide,walk) { revision++ }
         }
     }
@@ -104,7 +104,7 @@ private fun WalkSummary(guide: TourController, walk: WalkReview, refresh: ()->Un
     guide.stories(walk.id).forEach { item ->
         Text(item.title)
         item.poi?.let { Text(it.source) }
-        if(guide.review().id==walk.id)TextButton({ guide.playNarrationItem(item) }) { Text("Прослушать") }
+        if(!guide.state.value.active || guide.review().id==walk.id)TextButton({ guide.replayFromJournal(walk.id,item) }) { Text("Прослушать") }
     }
 }
 

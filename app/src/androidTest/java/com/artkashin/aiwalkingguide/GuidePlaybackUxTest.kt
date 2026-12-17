@@ -74,7 +74,7 @@ class GuidePlaybackUxTest {
                 GuideTheme {
                     GuideHome(guide, state.copy(active = true, connected = true, planEnabled = true, creditsDisabled = true,
                         model = "fixture", voiceReady = true, museumCandidate = museum,
-                        museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."))
+                        museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."), capturePhoto = { uri -> context.contentResolver.delete(uri,null,null) })
                 }
             }
             compose.onNodeWithText("Ещё").performClick()

@@ -150,6 +150,24 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         buildList { while(it.moveToNext()) add(db.review(it.getString(0))) }
     }
     fun stories(id: String)=db.narrations(id)
+    fun replayFromJournal(id: String,item: NarrationItem) {
+        if(id==session) { playNarrationItem(item);return }
+        if(state.value.active || state.value.replay)return
+        skip()
+        manualPlayback=true
+        val epoch=++generation
+        val playbackId="$session:$epoch"
+        // Archive replay must not copy content or mark an item in the selected walk.
+        mutable.update { it.copy(selectedNarration=null,current=null,text=item.text,
+            playback=PlaybackState(playbackId,item.title,PlaybackPhase.BUFFERING)) }
+        storyJob=scope.launch {
+            try {
+                val files=speaker.prepare(item.text)
+                if(epoch==generation)speaker.play(files,playbackId,item.title)
+            } catch(e: CancellationException) { throw e }
+            catch(e: Exception) { if(epoch==generation)skip(true) }
+        }
+    }
     fun photo(id: String,key: String)=db.photo(id,key)
     fun deleteEvidence(id: String,key: String)=db.removeEvent(id,key)
     fun correct(id: String,event: Observation,text: String) =
@@ -174,8 +192,13 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         db.visit(session,place)
         loadGoals()
     }
+    fun finishWalk() {
+        if(!state.value.active)return
+        selectProgram(null)
+        notice("Прогулка завершена. Итоги доступны в журнале.")
+    }
     fun newSession() = selectProgram(null)
-    fun selectProgram(version: String?) { stop();session=db.beginWalk(version);refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
+    fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
     fun clearData() { stop();db.clear();speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
     private fun onPosition(position: Position) {
         if(!state.value.active || state.value.replay)return
@@ -434,7 +457,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             LocalVoiceCommand.PAUSE->{pause();notice("Рассказ на паузе. Продолжите его, когда будете готовы.");voiceEngine.responseDone();scheduleAutomatic()}
             LocalVoiceCommand.STOP_AUDIO->{stopPlayback();notice("Звук остановлен.");voiceEngine.responseDone();scheduleAutomatic()}
             LocalVoiceCommand.RESUME->{resume();voiceEngine.responseDone();scheduleAutomatic()}
-            LocalVoiceCommand.END_TOUR->{stop();context.stopService(android.content.Intent(context,GuideService::class.java));notice("Прогулка и микрофон остановлены.")}
+            LocalVoiceCommand.END_TOUR->{finishWalk();context.stopService(android.content.Intent(context,GuideService::class.java));notice("Прогулка и микрофон остановлены.")}
             LocalVoiceCommand.QUESTION->askQuestion(text,true)
         }
     }
