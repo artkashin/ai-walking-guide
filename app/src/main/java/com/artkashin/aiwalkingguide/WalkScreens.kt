@@ -137,6 +137,7 @@ internal fun WalkScreen(
     if (s.playback.phase == PlaybackPhase.ERROR) TextButton(onClick = onVoiceSettings) { Text("Проверить настройки голоса") }
     if (s.questionBusy) TextButton(onClick = onCancelQuestion) { Text("Отменить ответ") }
     s.goals.firstOrNull()?.let { Text("Следующая цель · ${it.title}", style = MaterialTheme.typography.titleSmall) }
+    if (s.active) com.artkashin.aiwalkingguide.art.WalkIllustration(s)
     val places = s.pois.sortedBy { s.position?.distance(it.position) ?: 0.0 }
     if (s.active || places.isNotEmpty()) Text("Рядом", style = MaterialTheme.typography.titleLarge)
     if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
