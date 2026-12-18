@@ -63,6 +63,37 @@ class GuideHomeTest {
         compose.onNodeWithText("Ключ Gemini API").assertDoesNotExist()
     }
 
+    @Test fun comparingVoicesDoesNotSwitchNarratorOrForgetGemini() {
+        val guide = (compose.activity.application as GuideApp).guide
+        val speaker = requireNotNull(guide.speechSettings)
+        val saved = speaker.cloud
+        val trial = if (saved.voice == "Puck") "Kore" else "Puck"
+        // No synthesis or network call. Only visit the selector with a synthetic session.
+        try {
+            compose.runOnIdle { speaker.gemini.enable("fixture".repeat(4), true, true) }
+            compose.onNodeWithContentDescription("Ещё").performClick()
+            compose.onNodeWithText("Настройки").performClick()
+            compose.onNodeWithText("Голос · ${saved.voice} ▾").performScrollTo().performClick()
+            compose.onNodeWithText(trial).performClick()
+            compose.onNodeWithText("Применить голос").performScrollTo().assertIsEnabled()
+            compose.onNodeWithText("Офлайн").performScrollTo().performClick()
+            compose.runOnIdle { check(speaker.gemini.enabled && speaker.cloud == saved) }
+            compose.onNodeWithText("Gemini").performScrollTo().performClick()
+            compose.onNodeWithText("Голос · $trial ▾").assertExists()
+            compose.onNodeWithText("Применить голос").performScrollTo().performClick()
+            compose.runOnIdle { check(speaker.cloud.voice == trial) }
+            compose.onNodeWithText("Отключить Gemini и вернуться к офлайн-голосу").performScrollTo().performClick()
+            compose.onNodeWithText("Подключить Gemini TTS").assertExists()
+            compose.runOnIdle { check(!speaker.gemini.enabled) }
+        } finally {
+            compose.runOnIdle {
+                speaker.cloud = saved
+                speaker.gemini.disable()
+                guide.refreshVoice()
+            }
+        }
+    }
+
     @Test fun replayRunsWithoutLocationOrAccount() {
         compose.onNodeWithContentDescription("Ещё").performClick()
         compose.onNodeWithText("Настройки").performClick()
