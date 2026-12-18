@@ -68,8 +68,8 @@ internal class ExperimentalGemini : SpeechProvider {
     val authorization = authorized.asStateFlow()
     val enabled get() = authorized.value
 
-    fun enable(key: String, freeProject: Boolean, consent: Boolean) {
-        require(freeProject && consent && GeminiSpeech.keyFormat.matches(key))
+    fun enable(key: String, consent: Boolean) {
+        require(consent && GeminiSpeech.keyFormat.matches(key))
         credential = key
         authorized.value = true
     }

@@ -58,27 +58,26 @@ class GuideHomeTest {
         compose.onNodeWithText("Настройки").performClick()
         compose.onNodeWithText("Подключить Gemini TTS").performScrollTo().performClick()
         compose.onNodeWithText("Ключ Gemini API").performScrollTo().assertIsDisplayed()
-        val enable = compose.onNodeWithText("Включить на этот сеанс")
+        val enable = compose.onNodeWithText("Согласен, включить Gemini")
         enable.performScrollTo().assertIsNotEnabled()
         val key = compose.onNodeWithText("Ключ Gemini API")
         key.performTextReplacement("short")
         compose.onNodeWithText("Проверьте ключ.", substring = true).assertExists()
         enable.assertIsNotEnabled()
         key.performTextReplacement("  " + "fixture".repeat(4) + "  ")
-        compose.onNodeWithText("Отметьте оба флажка", substring = true).assertExists()
-        val free = compose.onNodeWithText("Я проверил Free Tier", substring = true)
-        val allow = compose.onNodeWithText("Разрешаю отправлять в Google", substring = true)
-        free.assertIsOff().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        free.assertIsOn()
-        compose.onNodeWithText("Для озвучки нужно разрешить", substring = true).assertExists()
-        enable.assertIsNotEnabled()
-        allow.assertIsOff().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        enable.assertIsEnabled()
-        free.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        compose.onNodeWithText("Подтвердите бесплатный тариф", substring = true).assertExists()
-        enable.assertIsNotEnabled()
-        compose.onNodeWithText("Скрыть настройки Gemini TTS").performScrollTo().performClick()
-        compose.onNodeWithText("Ключ Gemini API").assertDoesNotExist()
+        val speaker = requireNotNull((compose.activity.application as GuideApp).guide.speechSettings)
+        try {
+            compose.runOnIdle { check(!speaker.gemini.enabled) }
+            enable.performScrollTo().assertIsEnabled().performClick()
+            compose.onNodeWithText("Ключ Gemini API").assertDoesNotExist()
+            compose.onNodeWithText("Gemini включён на этот сеанс.", substring = true).assertExists()
+            compose.runOnIdle { check(speaker.gemini.enabled) }
+            compose.onNodeWithText("Отключить Gemini и вернуться к офлайн-голосу")
+                .performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.runOnIdle { check(!speaker.gemini.enabled) }
+        } finally {
+            compose.runOnIdle { speaker.gemini.disable() }
+        }
     }
 
     @Test fun comparingVoicesDoesNotSwitchNarratorOrForgetGemini() {
@@ -88,7 +87,7 @@ class GuideHomeTest {
         val trial = if (saved.voice == "Puck") "Kore" else "Puck"
         // No synthesis or network call. Only visit the selector with a synthetic session.
         try {
-            compose.runOnIdle { speaker.gemini.enable("fixture".repeat(4), true, true) }
+            compose.runOnIdle { speaker.gemini.enable("fixture".repeat(4), true) }
             compose.onNodeWithContentDescription("Ещё").performClick()
             compose.onNodeWithText("Настройки").performClick()
             compose.onNodeWithText(saved.voice).assertIsSelected()

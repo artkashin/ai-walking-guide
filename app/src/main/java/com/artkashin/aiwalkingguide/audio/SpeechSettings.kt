@@ -1,14 +1,8 @@
 package com.artkashin.aiwalkingguide.audio
 
 import androidx.compose.material3.*
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -78,40 +72,33 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
         OutlinedButton(onClick = { expand = !expand }) { Text(if (expand) "Скрыть настройки Gemini TTS" else "Подключить Gemini TTS") }
         if (expand) {
             var key by remember { mutableStateOf("") }
-            var free by remember { mutableStateOf(false) }
-            var allow by remember { mutableStateOf(false) }
             val validKey = GeminiSpeech.keyFormat.matches(key)
             val hint = when {
                 key.isEmpty() -> "Вставьте ключ из Google AI Studio."
                 !validKey -> "Проверьте ключ. Нужно от 20 до 256 латинских букв, цифр или знаков «-» и «_», без пробелов и кавычек."
-                !free && !allow -> "Отметьте оба флажка, если согласны с условиями."
-                !free -> "Подтвердите бесплатный тариф и право использования."
-                !allow -> "Для озвучки нужно разрешить отправку текста в Google."
                 state.current != null -> "Завершите воспроизведение, чтобы включить Gemini."
                 !idle -> "Дождитесь ответа гида, чтобы включить Gemini."
                 else -> null
             }
-            Text("1. Ключ Google AI Studio", style = MaterialTheme.typography.titleSmall)
             Text("Ключ хранится в памяти до отключения Gemini или завершения процесса приложения.")
             OutlinedTextField(value = key, onValueChange = { key = it.trim() }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(), isError = key.isNotEmpty() && !validKey,
                 label = { Text("Ключ Gemini API") }, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            Text("2. Подтвердите оба условия", style = MaterialTheme.typography.titleSmall)
-            Text("Только для личного тестирования разработчиком 18+. Проверьте квоту в AI Studio. Приложение не видит ваш тариф.")
-            GeminiConsent(free, "Я проверил Free Tier без биллинга и имею право использовать Gemini.") { free = it }
-            GeminiConsent(allow, "Разрешаю отправлять в Google тексты озвучки, включая ответы и названия мест, и параметры голоса.") { allow = it }
-            Text(hint ?: "Можно включить Gemini. Чтобы проверить ключ, затем нажмите «Проверить звук».",
+            if (hint != null) Text(hint,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = if (key.isNotEmpty() && !validKey) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            Text("Для тестирования разработчиком 18+. Чтобы избежать расходов, используйте проект без биллинга. Гид не видит ваш тариф.",
+                style = MaterialTheme.typography.bodySmall)
+            Text("При озвучке Google получит текст, включая ответы и названия мест, и параметры голоса.")
             Button(enabled = hint == null, onClick = {
                 cancel()
-                speaker.gemini.enable(key, free, allow)
+                speaker.gemini.enable(key, consent = true)
                 key = ""
                 expand = false
                 error = ""
                 guide.refreshVoice()
-            }) { Text("Включить на этот сеанс") }
+            }) { Text("Согласен, включить Gemini") }
         }
     }
     if (cloud) {
@@ -266,16 +253,5 @@ private fun VoiceMenu(label: String, current: String, values: List<String>, enab
                     onClick = { expanded = false; pick(value) })
             }
         }
-    }
-}
-
-@Composable
-private fun GeminiConsent(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp))
-        Text(label, modifier = Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
