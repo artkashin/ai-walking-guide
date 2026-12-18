@@ -24,7 +24,8 @@ internal class PiperSpeech(private val context: Context) : SpeechProvider {
         if (choice.model == activeModel) engine?.let { return it }
         release()
         val root = "vits-piper-ru_RU-dmitri-medium-int8"
-        val target = File(context.noBackupFilesDir, dmitri.model)
+        val target = File(context.noBackupFilesDir, "piper-v1/espeak-ng-data")
+        target.parentFile!!.mkdirs()
         if (!target.isDirectory) {
             val temp = File(context.noBackupFilesDir, "piper-install")
             temp.deleteRecursively()
