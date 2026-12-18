@@ -10,10 +10,10 @@ class GeminiSpeechTest {
     @Test fun noKeyOrConsentByDefault() {
         val provider = ExperimentalGemini()
         assertFalse(provider.enabled)
-        assertThrows(IllegalArgumentException::class.java) { provider.enable("a".repeat(32), true, false) }
-        assertThrows(IllegalArgumentException::class.java) { provider.enable("a".repeat(32), false, true) }
+        assertThrows(IllegalArgumentException::class.java) { provider.enable("a".repeat(32), false) }
+        assertThrows(IllegalArgumentException::class.java) { provider.enable("short", true) }
         assertFalse(provider.enabled)
-        provider.enable("a".repeat(32), true, true)
+        provider.enable("a".repeat(32), true)
         assertTrue(provider.enabled)
         provider.disable()
         assertFalse(provider.enabled)

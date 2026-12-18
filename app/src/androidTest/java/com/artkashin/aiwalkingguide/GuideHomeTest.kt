@@ -58,9 +58,29 @@ class GuideHomeTest {
         compose.onNodeWithText("Настройки").performClick()
         compose.onNodeWithText("Подключить Gemini TTS").performScrollTo().performClick()
         compose.onNodeWithText("Ключ Gemini API").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Включить на этот сеанс").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithText("Скрыть настройки Gemini TTS").performScrollTo().performClick()
-        compose.onNodeWithText("Ключ Gemini API").assertDoesNotExist()
+        val enable = compose.onNodeWithText("Согласен, включить Gemini")
+        enable.performScrollTo().assertIsNotEnabled()
+        val key = compose.onNodeWithText("Ключ Gemini API")
+        key.performTextReplacement("short")
+        compose.onNodeWithText("Проверьте ключ.", substring = true).assertExists()
+        enable.assertIsNotEnabled()
+        key.performTextReplacement("  " + "fixture".repeat(4) + "  ")
+        val speaker = requireNotNull((compose.activity.application as GuideApp).guide.speechSettings)
+        try {
+            compose.runOnIdle { check(!speaker.gemini.enabled) }
+            // Keep the tap clear of the temporary snackbar at the bottom of the screen.
+            compose.onNodeWithText("Обновить список голосов").performScrollTo()
+            enable.performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+            compose.waitUntil(5000) { speaker.gemini.enabled }
+            compose.onNodeWithText("Ключ Gemini API").assertDoesNotExist()
+            compose.onNodeWithText("Gemini включён на этот сеанс.", substring = true).assertExists()
+            compose.runOnIdle { check(speaker.gemini.enabled) }
+            compose.onNodeWithText("Отключить Gemini и вернуться к офлайн-голосу")
+                .performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.runOnIdle { check(!speaker.gemini.enabled) }
+        } finally {
+            compose.runOnIdle { speaker.gemini.disable() }
+        }
     }
 
     @Test fun comparingVoicesDoesNotSwitchNarratorOrForgetGemini() {
@@ -70,7 +90,7 @@ class GuideHomeTest {
         val trial = if (saved.voice == "Puck") "Kore" else "Puck"
         // No synthesis or network call. Only visit the selector with a synthetic session.
         try {
-            compose.runOnIdle { speaker.gemini.enable("fixture".repeat(4), true, true) }
+            compose.runOnIdle { speaker.gemini.enable("fixture".repeat(4), true) }
             compose.onNodeWithContentDescription("Ещё").performClick()
             compose.onNodeWithText("Настройки").performClick()
             compose.onNodeWithText(saved.voice).assertIsSelected()

@@ -1,6 +1,11 @@
 package com.artkashin.aiwalkingguide.audio
 
 import androidx.compose.material3.*
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -67,28 +72,37 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
         OutlinedButton(onClick = { expand = !expand }) { Text(if (expand) "Скрыть настройки Gemini TTS" else "Подключить Gemini TTS") }
         if (expand) {
             var key by remember { mutableStateOf("") }
-            var free by remember { mutableStateOf(false) }
-            var allow by remember { mutableStateOf(false) }
-            Text("Только для личного тестирования разработчиком 18+. Проверьте квоту в AI Studio. Приложение не видит тариф. Ключ остаётся в памяти до отключения или завершения процесса.")
+            val validKey = GeminiSpeech.keyFormat.matches(key)
+            val hint = when {
+                key.isEmpty() -> "Вставьте ключ из Google AI Studio."
+                !validKey -> "Проверьте ключ. Нужно от 20 до 256 латинских букв, цифр или знаков «-» и «_», без пробелов и кавычек."
+                state.current != null -> "Завершите воспроизведение, чтобы включить Gemini."
+                !idle -> "Дождитесь ответа гида, чтобы включить Gemini."
+                else -> null
+            }
+            Text("Ключ хранится в памяти до отключения Gemini или завершения процесса приложения.")
             OutlinedTextField(value = key, onValueChange = { key = it.trim() }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), isError = key.isNotEmpty() && !validKey,
                 label = { Text("Ключ Gemini API") }, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            FilterChip(selected = free, onClick = { free = !free },
-                label = { Text("Проверил Free Tier без биллинга и право использования") })
-            FilterChip(selected = allow, onClick = { allow = !allow },
-                label = { Text("Разрешаю отправлять Google тексты озвучки, включая ответы и названия мест, и параметры голоса") })
-            Button(enabled = idle && free && allow && key.matches(Regex("[A-Za-z0-9_-]{20,256}")), onClick = {
+            if (hint != null) Text(hint,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = if (key.isNotEmpty() && !validKey) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            Text("Для тестирования разработчиком 18+. Чтобы избежать расходов, используйте проект без биллинга. Гид не видит ваш тариф.",
+                style = MaterialTheme.typography.bodySmall)
+            Text("При озвучке Google получит текст, включая ответы и названия мест, и параметры голоса.")
+            Button(enabled = hint == null, onClick = {
                 cancel()
-                speaker.gemini.enable(key, free, allow)
+                speaker.gemini.enable(key, consent = true)
                 key = ""
                 expand = false
                 error = ""
                 guide.refreshVoice()
-            }) { Text("Включить на этот сеанс") }
+            }) { Text("Согласен, включить Gemini") }
         }
     }
     if (cloud) {
-        Text("Gemini включён до завершения процесса. Для новых записей нужен интернет.")
+        Text("Gemini включён на этот сеанс. Нажмите «Проверить звук». Для новых записей нужен интернет.")
         TextButton(onClick = {
             cancel()
             speaker.gemini.disable()

@@ -23,6 +23,7 @@ internal object GeminiSpeech {
         else -> ServiceFailure("Ошибка Gemini TTS (HTTP $status).")
     }
 
+    val keyFormat = Regex("[A-Za-z0-9_-]{20,256}")
     val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
     val voices = listOf("Kore", "Puck", "Zephyr", "Charon", "Fenrir")
 
@@ -67,8 +68,8 @@ internal class ExperimentalGemini : SpeechProvider {
     val authorization = authorized.asStateFlow()
     val enabled get() = authorized.value
 
-    fun enable(key: String, freeProject: Boolean, consent: Boolean) {
-        require(freeProject && consent && key.matches(Regex("[A-Za-z0-9_-]{20,256}")))
+    fun enable(key: String, consent: Boolean) {
+        require(consent && GeminiSpeech.keyFormat.matches(key))
         credential = key
         authorized.value = true
     }
