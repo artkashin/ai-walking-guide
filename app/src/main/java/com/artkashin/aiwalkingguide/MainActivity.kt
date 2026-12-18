@@ -427,6 +427,8 @@ private fun GuideSettings(
     OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }
     HorizontalDivider()
     Text("ChatGPT и голос",style=MaterialTheme.typography.titleLarge)
+    Text("Имя для нового подключения: ${guide.account.registrationName}", style=MaterialTheme.typography.bodyMedium)
+    Text("У старых подключений в ChatGPT может остаться имя без кода.", style=MaterialTheme.typography.bodySmall)
     Text(if(s.connected)"Аккаунт ChatGPT подключён. ${if(s.planEnabled)"Разрешение использовать подписку подтверждено." else "Разрешение использовать подписку пока не предоставлено."}" else "Вход через официальный OAuth с PKCE. Пароли, cookie и API-ключи не запрашиваются.")
     if(s.authStatus.isNotBlank())Text("Статус входа: ${s.authStatus}",style=MaterialTheme.typography.bodyMedium)
     if(s.authenticating) {

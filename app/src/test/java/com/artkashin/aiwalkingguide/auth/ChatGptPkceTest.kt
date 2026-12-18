@@ -9,6 +9,12 @@ class ChatGptPkceTest {
     @Test fun rfc7636ChallengeVector() {
         assertEquals("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", ChatGptPkce.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
     }
+    @Test fun installationNameIsStableAndDistinct() {
+        val expected = "agent_name_hint=AI+Walking+Guide+-+EC0AEB5D"
+        repeat(2) { assertTrue(attempt().authorizationUri.contains(expected)) }
+        val other = ChatGptPkce.newRegistration("urn:uuid:11111111-ec6b-4420-a63d-515ed79ab52d",1455)
+        assertFalse(other.authorizationUri.contains(expected))
+    }
     @Test fun freshSecretsAndOfficialEndpoint() {
         val a = attempt()
         val b = attempt()

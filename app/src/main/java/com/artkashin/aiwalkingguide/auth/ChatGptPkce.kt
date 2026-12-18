@@ -24,6 +24,9 @@ object ChatGptPkce {
         val issuedClient: String? = null
     )
 
+    fun registrationName(hostId: String): String =
+        "AI Walking Guide - " + hostId.removePrefix("urn:uuid:").take(8).uppercase(java.util.Locale.ROOT)
+
     fun newRegistration(hostId: String, port: Int, issuedClient: String? = null, idTokenHint: String? = null, requestPlanConsent: Boolean = false): Attempt {
         require(hostId.startsWith("urn:uuid:"))
         val hostUuid = java.util.UUID.fromString(hostId.removePrefix("urn:uuid:"))
@@ -35,7 +38,7 @@ object ChatGptPkce {
         val verifier = randomValue()
         val params = linkedMapOf(
             "client_id" to (issuedClient ?: "dynamic_agent_client"),
-            "agent_name_hint" to "AI Walking Guide",
+            "agent_name_hint" to registrationName(hostId),
             "ext_agent_host_id" to hostId,
             "response_type" to "code",
             "redirect_uri" to redirect,
