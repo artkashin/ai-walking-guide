@@ -55,3 +55,9 @@ During POI playback the controller may predict one nearby eligible object using 
 The writer serializes synthesis and validates duration before atomic publication and again on reuse. Keys cover provider, engine and version, exact voice, locale, delivery, speed, pitch, format revision and text. The 100 MiB cap protects the playing playlist. Clearing history also clears speech files. Settings diagnostics show in-process counters only, including preparation latency, generated duration, cache hits, failures and the absence of service-reported tokens.
 
 JVM fixtures simulate concurrent requests, stale results, changed voices, corrupt files, offline replay, network failure and 429. Phone checks remain for focus changes, notification controls, latency, disk pressure and engine-specific cancellation. No live cloud performance or quota is inferred.
+
+## Сравнение голосов на телефоне
+
+В «Ещё → Настройки → Русская озвучка» верхняя строка показывает действующего рассказчика. Завершите прогулку перед прослушиванием. Установите одинаковую громкость. Для короткого отрывка нажмите «Проверить звук», затем «Длинный пример». При смене голоса или темпа пример останавливается. «Применить голос» сохраняет выбор. Выход из настроек без применения отменяет пробный выбор.
+
+После явного включения Gemini он активен на этот сеанс. Сравните Kore, Puck, Zephyr, Charon и Fenrir на одном темпе и одной модели. Нажмите «Офлайн» для сравнения с установленным голосом Android без потери сеанса. Только применение офлайн-голоса или отключение Gemini очищает ключ при таком сравнении. Не путайте готовый пример из кэша с проверкой доступности сети. Синтетические проверки не подтверждают произношение или доступность квоты.
