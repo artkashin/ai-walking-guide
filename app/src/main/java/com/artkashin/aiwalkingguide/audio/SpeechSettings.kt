@@ -24,6 +24,7 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
     var error by remember { mutableStateOf("") }
     val idle = state.current == null && !state.questionBusy && !state.museumBusy
     fun cancel() {
+        if (preview?.isActive == true) speaker.gemini.cancel()
         preview?.cancel()
         speaker.cancelPreview()
         preview = null

@@ -85,7 +85,7 @@ internal class ExperimentalGemini : SpeechProvider {
                 if (credential !== key) throw CancellationException()
                 c.outputStream.use { it.write(payload) }
                 val status = c.responseCode
-                if (status !in 200..299) throw ServiceFailure("Gemini TTS недоступен (HTTP $status). Проверьте проект и квоту.", status)
+                if (status !in 200..299) throw ServiceFailure("Gemini TTS недоступен (HTTP $status). Проверьте проект и квоту.", status.takeIf { it == 429 })
                 val bytes = ByteArrayOutputStream()
                 c.inputStream.use { input ->
                     val buffer = ByteArray(16384)
