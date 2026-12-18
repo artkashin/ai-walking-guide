@@ -22,8 +22,9 @@ internal object StoryLengths {
 internal val NarrationItem.lengthChoice: String?
     get() = poi?.let { place -> StoryLengths.all.firstOrNull { id == StoryLengths.id(place.id, it) } }
 
+internal fun Poi.matchesPlace(other: Poi) = id == other.id || id in other.aliases ||
+    other.id in aliases || aliases.any(other.aliases::contains)
+
 internal fun List<NarrationItem>.forPlace(place: Poi) = filter { item ->
-    val prior = item.poi
-    item.kind != "FOLLOW_UP" && prior != null && (prior.id == place.id || prior.id in place.aliases ||
-        place.id in prior.aliases || prior.aliases.any(place.aliases::contains))
+    item.kind != "FOLLOW_UP" && item.poi?.matchesPlace(place) == true
 }

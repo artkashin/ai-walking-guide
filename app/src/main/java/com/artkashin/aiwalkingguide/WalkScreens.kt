@@ -8,6 +8,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected as isSelected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.artkashin.aiwalkingguide.audio.NarrationItem
@@ -248,8 +250,15 @@ internal fun ReadingDialog(title: String, text: String, close: () -> Unit, actio
 @Composable
 internal fun StoryButtons(place: Poi, s: GuideState, selected: String? = null, onChoose: (Poi, String) -> Unit) {
     val versions = s.savedNarrations.forPlace(place)
-    val current = selected ?: versions.firstOrNull()?.lengthChoice ?: s.detail
-    val action = if (selected == null) "Слушать" else "Длина рассказа"
+    val generating = s.playback.phase == PlaybackPhase.GENERATING && s.current?.matchesPlace(place) == true
+    val playing = s.selectedNarration?.takeIf { it.poi?.matchesPlace(place) == true }?.lengthChoice
+    val current = selected ?: (if (generating) s.requestedLength else playing)
+        ?: versions.firstOrNull()?.lengthChoice ?: s.detail
+    val action = when {
+        selected != null -> "Длина рассказа"
+        generating -> "Готовим рассказ"
+        else -> "Слушать"
+    }
     Text("$action · ${StoryLengths.label(current)} · ${StoryLengths.target(current)}",
         style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -261,8 +270,13 @@ internal fun StoryButtons(place: Poi, s: GuideState, selected: String? = null, o
                 FilterChip(selected = selected == length, enabled = !s.replay, onClick = choose, label = { Text(label) })
             } else {
                 val padding = PaddingValues(horizontal = 10.dp)
-                if (current == length) Button(onClick = choose, enabled = !s.replay, contentPadding = padding) { Text(label) }
-                else OutlinedButton(onClick = choose, enabled = !s.replay, contentPadding = padding) { Text(label) }
+                val marker = Modifier.semantics { isSelected = current == length }
+                if (current == length) Button(onClick = choose, modifier = marker,
+                    colors = ButtonDefaults.buttonColors(disabledContainerColor = MaterialTheme.colorScheme.primary,
+                        disabledContentColor = MaterialTheme.colorScheme.onPrimary),
+                    enabled = !s.replay && !generating, contentPadding = padding) { Text(label) }
+                else OutlinedButton(onClick = choose, modifier = marker,
+                    enabled = !s.replay, contentPadding = padding) { Text(label) }
             }
         }
     }

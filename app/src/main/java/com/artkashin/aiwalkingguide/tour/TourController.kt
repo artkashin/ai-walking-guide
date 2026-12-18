@@ -38,6 +38,7 @@ data class GuideState(
     val connected: Boolean=false,val planEnabled: Boolean=false,val authStatus: String="",val authenticating: Boolean=false,val models: List<Pair<String,String>> = emptyList(),val model: String="",
     val automatic: Boolean=false,val automaticHeld: Boolean=false,val questionOpen: Boolean=false,
     val modelsLoading: Boolean=false,val modelError: String="",val accountNeedsLogin: Boolean=false,val voiceReady: Boolean?=null,
+    val requestedLength: String? = null,
     val autoMetres: Int = GuidePolicy.AUTO_METRES, val detail: String="Обычный",val creditsDisabled: Boolean=false,
     val museumBusy: Boolean=false,val museumCandidate: Poi?=null,val museumAnswer: String="",val replay: Boolean=false
 )
@@ -79,7 +80,6 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private var fixes = WalkingFixes()
     private val location=PhoneLocation(context,{onPosition(it)},{notice(it)})
     private var manualPlayback=false
-    private var requestedLength: String? = null
     private var lastRequestedPoi: Poi?=null
     private val photos=Interruptions()
     private var retained: ByteArray?=null
@@ -369,11 +369,10 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if((archived==null || !manual) && !alreadyKnown && !db.reserve(session,p))return
         manualPlayback=(manual && archived!=null) || alreadyKnown
         lastRequestedPoi=p
-        requestedLength=s.detail
         nextStory.cancel()
         refreshMemory();val epoch=++generation;val playbackId="$session:$epoch"
         speaker.stop(true)
-        mutable.update{it.copy(current=p,text=archived?.text.orEmpty(),selectedNarration=archived,
+        mutable.update{it.copy(current=p,requestedLength=s.detail,text=archived?.text.orEmpty(),selectedNarration=archived,
             playback=PlaybackState(playbackId,p.title,if(archived==null)PlaybackPhase.GENERATING else PlaybackPhase.BUFFERING,listened=archived?.listened==true),
             message=if(archived==null)"Готовим рассказ на русском…" else "Повторяем сохранённый рассказ; автоматическая память не меняется.")}
         voiceEngine.setOutputBusy(true)
@@ -518,7 +517,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             restore(Bookmark(s.selectedNarration,s.playback.positionMs,manual,false))
         }
         else if(s.selectedNarration!=null)playNarrationItem(s.selectedNarration)
-        else lastRequestedPoi?.let{narrate(it,true,requestedLength)}
+        else lastRequestedPoi?.let{narrate(it,true,s.requestedLength)}
     }
     fun seekTo(positionMs: Long) {
         val s=state.value
