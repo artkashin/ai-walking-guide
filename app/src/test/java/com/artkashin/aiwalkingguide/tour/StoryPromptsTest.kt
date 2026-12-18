@@ -29,6 +29,17 @@ class StoryPromptsTest {
         }
     }
 
+    @Test fun visualEvidenceSurvivesButSpeculativeContextIsDropped() {
+        val notes = StoryPrompts.evidence("Фрагмент", "Две группы движутся в разные стороны", "История заказа", "medium")
+        assertTrue(notes.contains("Две группы"))
+        assertFalse(notes.contains("История заказа"))
+        val full = StoryPrompts.evidence("Описание", "Наблюдения", "История заказа", "high")
+        val story = StoryPrompts.story(place.copy(id="art:2", extract=full), "Обычный")
+        assertTrue(story.contains("История заказа"))
+        assertTrue(story.contains("200–300"))
+        assertTrue(StoryPrompts.evidence("Этикетка", "", "", "low").contains("Этикетка"))
+    }
+
     @Test fun detailChangesDepthAndSourceIsBounded() {
         val source = place.copy(extract = "x".repeat(5500) + "outside")
         val prompts = listOf("Краткий", "Обычный", "Подробный").map { StoryPrompts.story(source, it) }

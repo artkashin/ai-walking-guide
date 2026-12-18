@@ -720,7 +720,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
                 val j=JSONObject(cleaned);val title=j.getString("title");val artist=j.optString("artist","неизвестно");val confidence=j.optString("confidence","low")
                 val facts=j.getString("facts");val identity="$museum|$title|$artist".lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
                 val id="art:"+MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString(""){"%02x".format(it)}
-                val p=Poi(id,"$title — $artist",s.position?:Position(0.0,0.0),"Пользователь подтвердил предполагаемую идентификацию. Уверенность модели: $confidence. $facts","Фото пользователя; гипотеза ChatGPT, требуется сверка с музейной этикеткой")
+                val evidence = StoryPrompts.evidence(facts, j.optString("observations"), j.optString("context"), confidence)
+                val p=Poi(id,"$title — $artist",s.position?:Position(0.0,0.0),evidence,"Фото пользователя; гипотеза ChatGPT, требуется сверка с музейной этикеткой")
                 mutable.update{it.copy(museumCandidate=if(confidence in listOf("high","medium"))p else null,museumAnswer="$title — $artist\nУверенность: $confidence\n$facts")}
                 notice("Проверьте версию гида. Рассказ начнётся только после подтверждения.")
             } catch(e: Exception) { if(e is CancellationException)throw e;requestFailed(e) }
