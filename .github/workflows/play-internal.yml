@@ -1,0 +1,76 @@
+name: Play internal AAB
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - app/**
+      - .github/workflows/play-internal.yml
+      - scripts/*aab.sh
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon testReleaseUnitTest lintRelease bundleRelease
+      - name: Validate release bundle and native alignment
+        run: |
+          curl -fsSL --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o bundletool.jar
+          echo 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  bundletool.jar' | sha256sum -c
+          scripts/check-aab.sh app/build/outputs/bundle/release/app-release.aab bundletool.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-check-only
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+  sign:
+    needs: bundle
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-check-only
+          path: input
+      - name: Sign and pin certificate to APK 78
+        env:
+          GUIDE_SIGNING_BUNDLE: ${{ secrets.GUIDE_SIGNING_BUNDLE }}
+        run: scripts/sign-aab.sh input/app-release.aab dist 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116
+      - uses: actions/upload-artifact@v4
+        with:
+          name: play-internal-signed-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
