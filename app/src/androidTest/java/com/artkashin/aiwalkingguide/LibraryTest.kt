@@ -15,7 +15,7 @@ import org.junit.Test
 
 class LibraryTest {
     @get:Rule val compose=createComposeRule()
-    @Test fun startFromListInOneTap() {
+    @Test fun previewThenStartFromList() {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val db=TourStore(ctx,"program-list.db")
         db.clear()
@@ -41,7 +41,9 @@ class LibraryTest {
                     bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
                 }
             }
-            compose.onNodeWithText("Начать").performClick()
+            compose.onNodeWithText("Посмотреть").performClick()
+            compose.runOnIdle { assertEquals(0,starts) }
+            compose.onNodeWithText("Начать прогулку").performClick()
             compose.runOnIdle {
                 assertEquals(1,starts)
                 assertEquals(plan,guide.review().plan)

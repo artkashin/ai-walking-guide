@@ -6,7 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -193,15 +193,32 @@ internal fun StoryLibrary(s: GuideState, play: (NarrationItem) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RouteScreen(guide: TourController, s: GuideState, open: (String) -> Unit) {
-    Text("Цели маршрута", style = MaterialTheme.typography.headlineMedium)
-    Text("Порядок обновляется по текущей позиции. Пешеходный путь рассчитывает Google Maps.")
-    if (s.goals.isEmpty()) Text("Добавьте цель из карточки «Подробнее» у ближайшего места.")
-    s.goals.forEach { place ->
-        Text(place.title, style = MaterialTheme.typography.titleMedium)
+    val plan = remember(s.goals) { guide.review().plan }
+    var expanded by remember { mutableStateOf(false) }
+    Text(plan?.name ?: "Текущая прогулка",style=MaterialTheme.typography.titleLarge)
+    if (s.goals.isEmpty()) Text("Все точки пройдены или пропущены.")
+    else {
+        val next=s.goals.first()
+        val left=s.goals.map { it.id }.toSet()
+        plan?.let { Text("По плану осталось ${it.stops.count { stop -> stop.id in left }} из ${it.stops.size}") }
+        Text("Дальше · ${next.title}", style=MaterialTheme.typography.titleMedium)
+        if (s.active) s.position?.let { fix ->
+            if (fix.fixElapsedRealtimeMs?.let { android.os.SystemClock.elapsedRealtime()-it in 0L..30000L } == true)
+                Text("По прямой около ${fix.distance(next.position).toInt()} м")
+        }
+        Text("${next.position.lat}, ${next.position.lon}")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { open(GuidePolicy.mapsUrl(place)) }) { Text("Идти в Google Maps") }
-            TextButton(onClick = { guide.confirmVisit(place) },enabled=!s.replay) { Text("Отметить посещение") }
-            TextButton(onClick = { guide.addGoal(place, false) }, enabled = !s.replay) { Text("Убрать") }
+            Button(onClick = { open(GuidePolicy.mapsUrl(next)) }) { Text("Идти в Google Maps") }
+            OutlinedButton(onClick = { guide.confirmVisit(next) },enabled=!s.replay) { Text("Я здесь") }
+            TextButton(onClick = { guide.addGoal(next,false) },enabled=!s.replay) { Text("Пропустить точку") }
+        }
+        TextButton({expanded=!expanded}) { Text(if(expanded) "Свернуть список" else "Все оставшиеся точки") }
+        if(expanded) {
+            Text("Порядок обновляется по текущей позиции. Исходный план сохранён.")
+            s.goals.forEachIndexed { index,place ->
+                Text("${index+1}. ${place.title}")
+                TextButton({open(GuidePolicy.mapsUrl(place))}) { Text("Идти · ${place.title}") }
+            }
         }
     }
 }
