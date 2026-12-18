@@ -19,6 +19,7 @@ internal fun ProgramLibrary(guide: TourController, s: GuideState, start: (String
     var stops by remember { mutableStateOf(emptyList<Poi>()) }
     var showJournal by remember { mutableStateOf(false) }
     val imported=remember(revision) { guide.importedRoutes() }
+    if (!editing) DayEditor(guide) { revision++ }
     if (!editing) RouteShelf(guide,versions,imported,{revision++},{ v ->
         base=v;name=v.name;theme=v.theme;stops=v.stops;editing=true
     },start)
@@ -97,7 +98,7 @@ private fun WalkSummary(guide: TourController, walk: WalkReview, refresh: ()->Un
 }
 
 @Composable
-private fun JournalPhoto(guide: TourController, id:String,key:String) {
+internal fun JournalPhoto(guide: TourController, id:String,key:String) {
     val bitmap=remember(id,key) { guide.photo(id,key)?.let {
         android.graphics.BitmapFactory.decodeByteArray(it,0,it.size)?.asImageBitmap()
     } }

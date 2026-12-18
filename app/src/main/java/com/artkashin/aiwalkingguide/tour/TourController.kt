@@ -46,6 +46,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     audioFactory: (PlaybackCallbacks)->NarrationAudio={RussianSpeaker(context,it.state,it.complete,it.error,it.transport)}) {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val prefs=context.getSharedPreferences("guide-settings",Context.MODE_PRIVATE)
+    private val ratings = context.getSharedPreferences("place-ratings", Context.MODE_PRIVATE)
+    internal fun stars(place: Poi) = ratings.getInt(place.id, 0)
+    internal fun rate(place: Poi, stars: Int) {
+        require(stars in 0..5)
+        ratings.edit().putInt(place.id, stars).apply()
+    }
     private val preferences=GuidePreferences(prefs)
     private var session=db.session()
     val account=ChatGptAccount(context)
@@ -234,6 +240,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun newSession() = selectProgram(null)
     fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
     fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();retainPhotos=false;com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
+        ratings.edit().clear().apply()
         context.getSharedPreferences("route-catalog",0).edit().clear().apply()
         File(context.cacheDir,"catalogs").deleteRecursively()
         File(context.cacheDir,"shared-routes").deleteRecursively()
@@ -755,7 +762,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun attachPhoto(propose: Boolean) {
         val s=state.value
         if(!s.detour || s.museumAnswer.isBlank())return
-        db.record(session,Observation(Evidence.PHOTO,s.museumAnswer,"ChatGPT",uncertain=true,key=photoKey),retained,retainPhotos)
+        db.record(session,Observation(Evidence.PHOTO,s.museumAnswer,"ChatGPT",s.museumCandidate,uncertain=true,key=photoKey),retained,retainPhotos)
         if(propose) note(Observation(Evidence.PROPOSAL,s.museumAnswer,"User",uncertain=true,key="proposal:$photoKey",related=photoKey))
         notice("Сохранено в журнале. Маршрут не изменён.")
     }

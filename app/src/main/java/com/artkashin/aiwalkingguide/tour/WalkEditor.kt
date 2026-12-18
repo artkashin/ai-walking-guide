@@ -3,7 +3,7 @@ package com.artkashin.aiwalkingguide.tour
 /** A cheap veto for statistical summaries, never used for explicit user questions. */
 internal object WalkEditor {
     private val administrative = Regex(
-        """населени|численност|\d+\s+(тысяч\S*\s+)?жител[ея]|человек на|ваканси|рабочи[ех] мест|трудоустройств|муниципалитет.{0,50}(работ|услуг|предлага)|занятост|работодател|квадратных километр|км²|процент|%|population|inhabitants|employers|jobs|vacancies|unemployment""",
+        """населени|численност|\d+\s+(тысяч\S*\s+)?жител[ея]|человек на|ваканси|рабочи[ех] мест|трудоустройств|муниципалитет.{0,50}(работ|услуг|предлага)|занятост|работодател|квадратных километр|км²|процент|%|indbyggere|befolkning|arbejdspladser|ledige stillinger|population|inhabitants|employers|jobs|vacancies|unemployment""",
         RegexOption.IGNORE_CASE
     )
     private val numbers = Regex("""\d+(?:[.,]\d+)?""")

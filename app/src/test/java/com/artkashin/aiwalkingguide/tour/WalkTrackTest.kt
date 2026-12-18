@@ -2,6 +2,7 @@ package com.artkashin.aiwalkingguide.tour
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.artkashin.aiwalkingguide.net.WalkSource
 
 class WalkTrackTest {
     private fun fix(metres: Int, time: Long) = Position(metres / 111195.0, 0.0, 5f, time)
@@ -39,5 +40,39 @@ class WalkTrackTest {
         assertEquals(24, dense.size)
         assertEquals(listOf(hall, place(1100), town), GuidePolicy.nearby(origin, listOf(town, hall, place(1100), place(2100))))
         assertEquals(hall, GuidePolicy.candidate(origin, listOf(town, hall), emptySet()))
+    }
+
+    @Test fun odensePrefersDanishAndKeepsLanguageAliases() {
+        assertEquals(listOf("da", "ru", "en"), WalkSource.editions(Position(55.4, 10.4), "UTC"))
+        val da = place(2).copy(source="https://da.wikipedia.org/wiki/Kirke", aliases=setOf("wiki:da:3"))
+        val en = da.copy(source="https://en.wikipedia.org/wiki/Church", aliases=setOf("wiki:en:4"))
+        val church = WalkSource.merge(listOf(da, en)).single()
+        assertEquals("da" to "3", WalkSource.pageId(church))
+        assertTrue("wiki:en:4" in church.aliases)
+        val sections = "== Indbyggertal ==\n12345\n== Historie ==\nKirken blev opført"
+        val story = WalkSource.select(sections, "")
+        assertTrue(story.contains("Kirken"))
+        assertFalse(story.contains("12345"))
+    }
+
+    @Test fun dayRouteCombinesWalksAndKeepsPhotosLocal() {
+        val one = place(1)
+        val two = place(2)
+        val events = listOf(
+            Observation(Evidence.HEARD, "Story", "Player", one, time=10),
+            Observation(Evidence.VISIT, "Visit", "User", one, time=20),
+            Observation(Evidence.PHOTO, "Detail", "User", time=30, key="p", hasMedia=true),
+            Observation(Evidence.HEARD, "Tomorrow", "Player", two, time=90000000))
+        val days = dayRoutes(listOf(WalkReview("a", null, emptyList(), events),
+            WalkReview("b", null, emptyList(), listOf(Observation(Evidence.HEARD, "Story", "Player", two, time=15)))),
+            java.time.ZoneOffset.UTC)
+        assertEquals(2, days.size)
+        val day = days.values.first()
+        assertEquals(listOf(one, two), day.stops.map { it.place })
+        assertTrue(day.stops.first().visited)
+        val result = day.preview(day.stops.drop(1), mapOf(LocalPhoto("a","p") to two.id)).single()
+        assertEquals(two.id, result.id)
+        assertEquals(listOf(LocalPhoto("a","p")), result.photos)
+        assertTrue(result.note.contains("Detail"))
     }
 }

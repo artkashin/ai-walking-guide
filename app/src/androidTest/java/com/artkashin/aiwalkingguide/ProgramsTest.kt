@@ -72,7 +72,7 @@ class ProgramsTest {
             db.goal(id,b,true)
             db.reserve(id,a)
             db.state(id,a,NarrationState.COMPLETED)
-            listOf("journal","media","version","walk","visit").forEach { db.writableDatabase.execSQL("DROP TABLE $it") }
+            listOf("track","journal","media","version","walk","visit").forEach { db.writableDatabase.execSQL("DROP TABLE $it") }
             db.writableDatabase.version=3
             db.close()
         }
@@ -83,5 +83,31 @@ class ProgramsTest {
             assertFalse(db.reserve(id,db.resolve(a.copy(id="wd:1",aliases=setOf("a")))))
             db.close()
         }
+    }
+
+    @Test fun upgradeFromSixAndSaveDayWithoutLeakingTrackOrPhotoInExport() {
+        context.deleteDatabase(name)
+        var db = TourStore(context, name)
+        val session = db.session()
+        db.visit(session, a)
+        db.writableDatabase.execSQL("DROP TABLE track")
+        db.writableDatabase.version = 6
+        db.close()
+        db = TourStore(context, name)
+        try {
+            assertEquals(listOf(a), db.visits(session))
+            db.appendFix(session, TrackPoint(a.position, true, 10))
+            db.appendFix(session, TrackPoint(b.position, false, 20))
+            assertEquals(listOf(10L,20L), db.track(session).map { it.time })
+            assertTrue(db.track("other").isEmpty())
+            val place = a.copy(photos = listOf(LocalPhoto(session, "private-photo")), note = "private-note")
+            val plan = db.saveVersion("Walk", "", listOf(place))
+            assertEquals(plan, db.versions().first())
+            val exported = RouteFormat.export(plan, "Odense", plan.stops).decodeToString()
+            assertFalse(exported.contains("private-"))
+            assertFalse(exported.contains(session))
+            db.clear()
+            assertTrue(db.track(session).isEmpty())
+        } finally { db.close() }
     }
 }
