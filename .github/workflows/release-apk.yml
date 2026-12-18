@@ -56,6 +56,7 @@ jobs:
           RELEASE_ARTIFACT_NAME=$(gh api "repos/$GH_REPO/actions/runs/$RELEASE_BUILD_RUN/artifacts" --jq '.artifacts[] | select(.name | startswith("ai-walking-guide-debug-")) | .name')
           [[ "$RELEASE_ARTIFACT_NAME" =~ ^ai-walking-guide-debug-[0-9]+$ ]]
           gh run download "$RELEASE_BUILD_RUN" --name "$RELEASE_ARTIFACT_NAME" --dir package
+          test -s package/CERTIFICATE.txt || { echo "Missing permanent signing certificate report"; exit 1; }
           EXPECTED_APK_SHA=$(awk '{print $1}' package/SHA256SUMS)
           ACTUAL_APK_SHA=$(sha256sum package/app-debug.apk | awk '{print $1}')
           test "$EXPECTED_APK_SHA" = "$ACTUAL_APK_SHA"

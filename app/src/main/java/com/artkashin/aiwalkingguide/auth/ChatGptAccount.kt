@@ -22,6 +22,30 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
     private val returnScheme = if (com.artkashin.aiwalkingguide.BuildConfig.PERSONAL_TTS) "aiwalkingguidelab" else "aiwalkingguide"
     private val store=SecureAccount(context)
     private val prefs=context.getSharedPreferences("auth-host",Context.MODE_PRIVATE)
+    // A public OAuth client identifies this installation even after token revocation.
+    private val host = synchronized(ChatGptAccount::class.java) {
+        prefs.getString("host", null) ?: "urn:uuid:${UUID.randomUUID()}".also {
+            check(prefs.edit().putString("host", it).commit())
+        }
+    }
+    val registrationName get() = ChatGptPkce.registrationName(host)
+
+    private fun rememberClient(tokens: JSONObject?) {
+        val client = tokens?.optString("client_id") ?: return
+        val subject = tokens.optString("subject").takeIf { it.isNotBlank() } ?: return
+        if (client.startsWith("oaiapp_") && client.length > 7 && client != prefs.getString("client", null)) {
+            prefs.edit().putString("client", client).putString("identity", identityHash(subject)).apply()
+        }
+    }
+    fun hasRegistration() = prefs.contains("client")
+
+    @Synchronized fun forgetRegistration() {
+        if (pending == null && !connected()) prefs.edit().remove("client").remove("identity").apply()
+    }
+
+    // Migrate authenticated installations before logout can clear the encrypted file.
+    init { rememberClient(store.load()) }
+
     private val lock=Mutex()
     @Volatile private var accountVersion=0L
     @Volatile private var listener: ServerSocket?=null
@@ -29,9 +53,9 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
     @Volatile private var pending: ChatGptPkce.Attempt?=null
 
     fun connected(): Boolean = store.load()?.let { it.optString("subject").isNotBlank() && it.optString("id_token").isNotBlank() }==true
-    internal fun preferenceIdentity(): String? = store.load()?.optString("subject")?.takeIf(String::isNotBlank)?.let { subject ->
+    internal fun preferenceIdentity(): String? = store.load()?.optString("subject")?.takeIf(String::isNotBlank)?.let(::identityHash)
+    private fun identityHash(subject: String) =
         java.security.MessageDigest.getInstance("SHA-256").digest(subject.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
     fun planEnabled(): Boolean = store.load()?.let(::hasPlan)==true
     private fun hasPlan(t: JSONObject)=t.optString("scope").split(Regex("\\s+")).contains("chatgpt.tokens.use.direct") &&
         t.optString("access_token").isNotBlank() && t.optString("token_type").equals("Bearer",true)
@@ -71,11 +95,10 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
     }
     @Synchronized fun begin(requestPlanConsent: Boolean=false): String {
         cancel()
-        val host=prefs.getString("host",null)?:"urn:uuid:${UUID.randomUUID()}".also{prefs.edit().putString("host",it).commit()}
         val socket=ServerSocket(0,4,InetAddress.getByName("127.0.0.1")).apply { soTimeout=180000 }
         listener=socket
         val saved=store.load()
-        val a=ChatGptPkce.newRegistration(host,socket.localPort,saved?.optString("client_id"),saved?.optString("id_token"),requestPlanConsent)
+        val a=ChatGptPkce.newRegistration(host,socket.localPort,saved?.optString("client_id") ?: prefs.getString("client", null),saved?.optString("id_token"),requestPlanConsent)
         pending=a;record(AuthStage.WAITING)
         return a.authorizationUri
     }
@@ -141,8 +164,10 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
                 "redirect_uri" to a.redirectUri,"resource" to "https://api.openai.com/v1")),form=true)
             progress(AuthStage.VERIFY)
             val subject=validateId(tokens.getString("id_token"),issuedClient,a.nonce)
-            val saved=store.load()
-            if(a.issuedClient!=null && saved?.optString("subject")!=subject)throw IdentityCheckFailure(AuthError.ID_SUBJECT)
+            if (a.issuedClient != null) {
+                val expected = preferenceIdentity() ?: prefs.getString("identity", null)
+                if (expected != identityHash(subject)) throw IdentityCheckFailure(AuthError.ID_SUBJECT)
+            }
             tokens.put("client_id",issuedClient).put("subject",subject)
                 .put("expires_at",System.currentTimeMillis()+tokens.optLong("expires_in",3600).coerceAtLeast(0)*1000)
             // Identity and plan permission are separate. A verified identity must survive declined plan use.
@@ -178,6 +203,7 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
     @Synchronized private fun publishAccount(attempt: ChatGptPkce.Attempt,tokens: JSONObject) {
         if(pending!==attempt)throw CancellationException("Authorization cancelled")
         store.save(tokens)
+        rememberClient(tokens)
     }
     @Synchronized private fun publishRefresh(version: Long,tokens: JSONObject) {
         if(version!=accountVersion)throw CancellationException("Account changed")

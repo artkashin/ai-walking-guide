@@ -38,14 +38,27 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_personalTts: ${{ inputs.personal_tts && 'true' || 'false' }}
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - name: Sign phone APK on main only
+        id: phone
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GUIDE_SIGNING_BUNDLE: ${{ secrets.GUIDE_SIGNING_BUNDLE }}
+        run: |
+          if [[ -z "$GUIDE_SIGNING_BUNDLE" ]]; then
+            echo "::warning::No GUIDE_SIGNING_BUNDLE. Producing a test-only APK."
+            exit 0
+          fi
+          scripts/sign-apk.sh app/build/outputs/apk/debug/app-debug.apk
+          echo "stable=true" >> "$GITHUB_OUTPUT"
       - name: APK checksum
         run: sha256sum app/build/outputs/apk/debug/app-debug.apk > app/build/outputs/apk/debug/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.personal_tts && 'personal-tts' || 'ai-walking-guide-debug' }}-${{ github.run_number }}
+          name: ${{ steps.phone.outputs.stable != 'true' && 'test-only-' || '' }}${{ inputs.personal_tts && 'personal-tts' || 'ai-walking-guide-debug' }}-${{ github.run_number }}
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/SHA256SUMS
+            app/build/outputs/apk/debug/CERTIFICATE.txt
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4

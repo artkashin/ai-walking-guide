@@ -48,3 +48,5 @@ Push в main или pull request запускает **Android debug APK**: JVM-�
 ### Проверка 0.3.1
 
 [Офлайн-звук и личный эксперимент Gemini TTS](docs/USER_GUIDE_RU.md#как-проверить-звук-в-031) · [Каталог и обмен маршрутами](docs/ROUTES_RU.md)
+
+[Постоянная подпись APK, обновления и регистрации ChatGPT](docs/SIGNING_RU.md)

@@ -73,6 +73,24 @@ class AuthFlowTest {
                 guide.refreshConnection()
                 assertTrue(guide.state.value.connected);assertTrue(guide.state.value.planEnabled)
             }
+            account.disconnectLocal()
+            val restarted = ChatGptAccount(context, network)
+            assertFalse(restarted.connected())
+            try {
+                val again = query(URI(restarted.begin()).rawQuery)
+                assertEquals("oaiapp_native_fixture", again["client_id"])
+                assertEquals(params["ext_agent_host_id"], again["ext_agent_host_id"])
+                assertFalse(again.containsKey("id_token_hint"))
+                assertFalse(again.containsKey("agent_name_hint"))
+                network.nonce = again.getValue("nonce")
+                val login = async(Dispatchers.IO) { restarted.finish() }
+                val result = async(Dispatchers.IO) { callback(again) }
+                withTimeout(15000) { login.await(); result.await() }
+                assertTrue(restarted.connected())
+                restarted.disconnectLocal()
+                restarted.forgetRegistration()
+                assertEquals("dynamic_agent_client", query(URI(restarted.begin()).rawQuery)["client_id"])
+            } finally { restarted.disconnectLocal() }
         } finally {
             account.disconnectLocal()
             InstrumentationRegistry.getInstrumentation().runOnMainSync{(context.applicationContext as GuideApp).guide.refreshConnection()}
