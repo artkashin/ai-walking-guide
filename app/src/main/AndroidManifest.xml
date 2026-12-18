@@ -9,9 +9,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
     <application android:name=".GuideApp" android:allowBackup="false" android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:icon="@drawable/ic_guide" android:label="AI Walking Guide"
+        android:icon="@drawable/ic_guide" android:label="${guideLabel}"
         android:supportsRtl="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <service android:name=".tour.GuideService" android:exported="false" android:foregroundServiceType="location|mediaPlayback|microphone" />
         <provider android:name="androidx.core.content.FileProvider"
@@ -27,7 +30,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="aiwalkingguide" android:host="auth-complete" />
+                <data android:scheme="${returnScheme}" android:host="auth-complete" />
             </intent-filter>
         </activity>
     </application>

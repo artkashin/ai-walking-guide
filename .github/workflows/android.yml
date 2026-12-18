@@ -4,12 +4,17 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      personal_tts:
+        type: boolean
+        description: Personal developer experiment with optional Gemini TTS
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.ref }}-${{ inputs.personal_tts || false }}
   cancel-in-progress: true
 
 jobs:
@@ -30,12 +35,14 @@ jobs:
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
       - name: Build, unit tests and lint
+        env:
+          ORG_GRADLE_PROJECT_personalTts: ${{ inputs.personal_tts && 'true' || 'false' }}
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
       - name: APK checksum
         run: sha256sum app/build/outputs/apk/debug/app-debug.apk > app/build/outputs/apk/debug/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: ai-walking-guide-debug-${{ github.run_number }}
+          name: ${{ inputs.personal_tts && 'personal-tts' || 'ai-walking-guide-debug' }}-${{ github.run_number }}
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/SHA256SUMS

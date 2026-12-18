@@ -1,0 +1,18 @@
+{
+  "format": "ai-walking-guide.catalog",
+  "schemaVersion": 1,
+  "routes": [
+    {
+      "id": "688e768e-a3bb-45be-b132-370460b3462f",
+      "revision": 1,
+      "title": "Париж от башни до Трокадеро",
+      "city": "Париж",
+      "language": "ru",
+      "minutes": 35,
+      "distanceM": 1200,
+      "stopCount": 2,
+      "href": "paris.walk.json",
+      "sha256": "be51fe73e7f8402d2c20ac3c3d51a2e58aff0339d2d0ee87d074a23aff2e3492"
+    }
+  ]
+}

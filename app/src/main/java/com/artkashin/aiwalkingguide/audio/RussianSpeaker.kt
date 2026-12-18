@@ -23,7 +23,19 @@ import java.util.concurrent.ConcurrentHashMap
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class RussianSpeaker(private val context: Context, private val onState: (PlaybackState)->Unit, private val onComplete: (String)->Unit,private val onError: (String)->Unit,transport: PlaybackTransport?=null): NarrationAudio {
     internal val local = AndroidSpeech(context.applicationContext)
-    private val providers = SpeechProviders(local)
+    internal val gemini = ExperimentalGemini()
+    private val providers = SpeechProviders(local, gemini)
+    private val preferences = context.getSharedPreferences("speech-settings", Context.MODE_PRIVATE)
+    internal var cloud = SpeechChoice(SpeechSource.GEMINI,
+        GeminiSpeech.models.find { it == preferences.getString("cloudModel", null) } ?: GeminiSpeech.models.first(),
+        GeminiSpeech.voices.find { it == preferences.getString("cloudVoice", null) } ?: GeminiSpeech.voices.first(),
+        Delivery.entries.find { it.name == preferences.getString("cloudStyle", null) } ?: Delivery.NORMAL)
+        set(value) {
+            field = value
+            preferences.edit().putString("cloudModel", value.model).putString("cloudVoice", value.voice)
+                .putString("cloudStyle", value.delivery.name).apply()
+        }
+    private suspend fun selected() = if (gemini.enabled) cloud else local.selected()
     private val preview = Preview()
     private val directory = File(context.cacheDir, "speech").apply { mkdirs() }
     private val preparation = SpeechPreparation(directory, ::duration)
@@ -74,7 +86,7 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
     }
     init { handler.post(ticker) }
 
-    override suspend fun hasOfflineVoice() = local.selected() != null
+    override suspend fun voiceAvailable() = selected() != null
 
     internal suspend fun preview(text: String) {
         preview.start({ prepare(text) }) { play(it, "preview", "Пример озвучки") }
@@ -86,12 +98,12 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
     }
 
     override suspend fun prepare(text: String): List<File> = withContext(Dispatchers.Main) {
-        val choice = local.selected() ?: throw ServiceFailure("Выберите установленный русский голос в настройках гида.")
-        val provider = providers.select(choice)
-        val engineVersion = local.version(choice.model)
+        val choice = selected() ?: throw ServiceFailure("Выберите установленный русский голос в настройках гида.")
+        val provider = providers.select(choice, gemini.enabled)
+        val engineVersion = if (choice.source == SpeechSource.ANDROID) local.version(choice.model) else 1
         val prepared = preparation.prepare(choice, engineVersion, text, provider,
             minOf(1800, TextToSpeech.getMaxSpeechInputLength() - 1))
-        if (choice != local.selected()) throw ServiceFailure("Голос изменён. Повторите озвучку.")
+        if (choice != selected()) throw ServiceFailure("Голос изменён. Повторите озвучку.")
         fileDurations.clear()
         prepared.map { (file, ms) -> fileDurations[file.path] = ms; file }
     }
@@ -126,12 +138,12 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
         player.playWhenReady=playing;publish()
     }
     override fun stop(clear: Boolean) {
-        preview.cancel();local.cancel()
+        preview.cancel();local.cancel();gemini.cancel()
         explicitlyStopped=true;player.pause();player.stop()
         if(player.mediaItemCount>0)player.seekToDefaultPosition(0)
         if(clear){preparation.pinned = emptySet();itemId="";title="";durations=emptyList();player.clearMediaItems()}
         publish()
     }
     override fun clearCache() { stop(true);directory.listFiles()?.forEach{it.delete()} }
-    override fun release() { handler.removeCallbacks(ticker);stop(true);local.release();mediaSession.release();player.release() }
+    override fun release() { handler.removeCallbacks(ticker);stop(true);gemini.disable();local.release();mediaSession.release();player.release() }
 }

@@ -40,6 +40,14 @@ class GuideHomeTest {
         compose.onNodeWithText("Что на фото?").assertIsDisplayed()
     }
 
+    @Test fun soundSetupIsReachableWithoutAccountOrInstalledVoice() {
+        compose.onNodeWithContentDescription("Ещё").performClick()
+        compose.onNodeWithText("Настройки").performClick()
+        compose.onNodeWithText("Русская озвучка").assertIsDisplayed()
+        compose.onNodeWithText("Обновить список голосов").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("Настроить русский голос").performScrollTo().assertHasClickAction()
+    }
+
     @Test fun replayRunsWithoutLocationOrAccount() {
         compose.onNodeWithContentDescription("Ещё").performClick()
         compose.onNodeWithText("Настройки").performClick()

@@ -6,7 +6,7 @@ These are original vector sketch fixtures with ink outlines and translucent wash
 
 ## Data flow
 
-A canonical Wikipedia/Wikidata match selects a known story subject, otherwise a representative saved goal or an unambiguous nearby locality. No lookup by title, GPS coordinate, camera input or extra permission. Unknown geography leaves the existing neutral screen intact. A known subject starts with ivory paper while idle preparation runs. Compose owns the label and crops the centered subject to 2:1 or 3:2. Never supply these decorative images to identification, navigation or narration.
+A canonical Wikipedia/Wikidata match selects a known story subject, otherwise a representative saved goal or an unambiguous nearby locality. No lookup by title, GPS coordinate, camera input or extra permission. Unknown geography leaves the existing neutral screen intact. Show the image area only after decoding succeeds. An active story without a verified reference suppresses artwork from unrelated stops, including other cities in the same plan. Compose owns the label and crops the centered subject to 2:1 or 3:2. Never supply these decorative images to identification, navigation or narration.
 
 A single conflated request per walk screen cancels prior work, and speech takes priority. The cache uses app-private cache storage, atomic replacement and an 8 MiB oldest-access eviction limit. Clear via IllustrationSlot.clear or Android clear cache. The embedded originals remain available offline. Bump asset filenames when visual inputs change. The replay tests use deterministic fixture bytes and assert one local read across 50 requests and a reopened slot, no remote access under restriction, and no display of late results.
 

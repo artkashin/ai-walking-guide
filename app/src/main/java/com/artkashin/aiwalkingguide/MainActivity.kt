@@ -39,6 +39,7 @@ import java.io.File
 class MainActivity: ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         setContent { GuideTheme { GuideHome() } }
     }
     override fun onResume() {
@@ -83,11 +84,19 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
 
     fun open(url: String) {
         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-        catch (_: Exception) { guide.notice("Нет приложения для открытия ссылки.") }
+        catch (_: Exception) {
+            if (Uri.parse(url).host == "auth.openai.com") {
+                guide.cancelAuth()
+                guide.notice("Не удалось открыть вход. Установите браузер и назначьте его по умолчанию.")
+            } else guide.notice("Нет приложения для открытия ссылки.")
+        }
     }
     fun voiceSettings() {
-        try { context.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-        catch (_: Exception) { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        val opened = listOf("com.android.settings.TTS_SETTINGS", Settings.ACTION_ACCESSIBILITY_SETTINGS,
+            Settings.ACTION_SETTINGS).any { action ->
+            runCatching { context.startActivity(Intent(action)) }.isSuccess
+        }
+        if (!opened) guide.notice("Откройте настройки Android и найдите «Синтез речи».")
     }
     fun navigate(to: GuideDestination) {
         if (destination == GuideDestination.QUESTION && to != destination) {
@@ -373,6 +382,10 @@ private fun GuideSettings(
     open: (String) -> Unit, openVoiceSettings: () -> Unit,
     onNew: () -> Unit, onClear: () -> Unit, onReplay: () -> Unit
 ) {
+    Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
+    SpeechSettings(guide, s)
+    OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }
+    HorizontalDivider()
     Text("ChatGPT и голос",style=MaterialTheme.typography.titleLarge)
     Text(if(s.connected)"Аккаунт ChatGPT подключён. ${if(s.planEnabled)"Разрешение использовать подписку подтверждено." else "Разрешение использовать подписку пока не предоставлено."}" else "Вход через официальный OAuth с PKCE. Пароли, cookie и API-ключи не запрашиваются.")
     if(s.authStatus.isNotBlank())Text("Статус входа: ${s.authStatus}",style=MaterialTheme.typography.bodyMedium)
@@ -401,9 +414,6 @@ private fun GuideSettings(
         Button(onClick={guide.testSubscription()},enabled=s.creditsDisabled && s.model.isNotBlank()) { Text("Проверить связь по подписке") }
     }
     HorizontalDivider()
-    Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
-    SpeechSettings(guide, s)
-    OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }
     Text("Объём рассказа: ${s.detail}. Длительность зависит от содержания.")
     FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Краткий","Обычный","Подробный").forEach { detail -> FilterChip(selected=s.detail==detail,onClick={guide.detail(detail)},label={Text(detail)}) } }
     HorizontalDivider()
@@ -422,6 +432,7 @@ private fun GuideSettings(
 private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> Unit) -> Unit,onNarrate: (Poi) -> Unit,
     capturePhoto: ((Uri) -> Unit)?, captureOnEntry: Boolean, accessPending: Boolean, onCaptureStarted: () -> Unit) {
     val context=LocalContext.current
+    var includeRoute by remember { mutableStateOf(false) }
     var museum by rememberSaveable{mutableStateOf("")}
     var pending by rememberSaveable{mutableStateOf<String?>(null)}
     var camera by rememberSaveable{mutableStateOf<String?>(null)}
@@ -462,6 +473,10 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
         picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }, enabled = !s.museumBusy, modifier = Modifier.fillMaxWidth()) { Text("Выбрать фотографию") }
     OutlinedTextField(value=museum,onValueChange={museum=it.take(300)},label={Text("Место или музей (необязательно)")},modifier=Modifier.fillMaxWidth())
+    if (s.active && s.goals.isNotEmpty()) {
+        FilterChip(selected = includeRoute, onClick = { includeRoute = !includeRoute },
+            label = { Text("Добавить к фото названия первых трёх оставшихся целей") })
+    }
     if(s.museumBusy) { LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={guide.cancelMuseum()}) { Text("Отменить распознавание") } }
     if(s.museumAnswer.isNotBlank()) {
         Card { Text(s.museumAnswer,Modifier.padding(16.dp)) }
@@ -480,13 +495,13 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
     if (pending != null && !accessPending) AlertDialog(
         onDismissRequest = ::discardPhoto,
         title = { Text("Отправить фото в ChatGPT?") },
-        text = { Text("Фото будет уменьшено, метаданные EXIF удалены. Изображение, указанное место и названия ближайших объектов отправятся OpenAI с использованием выбранной модели и лимита подписки. Не отправляйте фотографии людей и документов без необходимости. После обработки локальная копия снимка камеры удаляется.") },
+        text = { Text("Фото будет уменьшено, метаданные EXIF удалены. Изображение, указанное место, названия ближайших объектов и выбранный контекст маршрута отправятся OpenAI с использованием выбранной модели и лимита подписки. Не отправляйте фотографии людей и документов без необходимости. После обработки локальная копия снимка камеры удаляется.") },
         confirmButton = {
             TextButton(onClick = {
                 withAccess {
                     pending?.let { uri ->
                         pending = null
-                        guide.museum(Uri.parse(uri), museum)
+                        guide.museum(Uri.parse(uri), museum, includeRoute)
                     }
                 }
             }) { Text("Отправить") }

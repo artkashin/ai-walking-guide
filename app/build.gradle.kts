@@ -10,17 +10,34 @@ android {
     buildToolsVersion = "35.0.0"
     defaultConfig {
         applicationId = "com.artkashin.aiwalkingguide"
+        manifestPlaceholders["guideLabel"] = "AI Walking Guide"
+        manifestPlaceholders["returnScheme"] = "aiwalkingguide"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     if (providers.gradleProperty("voiceModelSmoke").isPresent) {
         sourceSets.getByName("androidTest").java.srcDir("src/voiceModelSmoke/java")
         sourceSets.getByName("androidTest").assets.srcDir(rootProject.file(".voice-model"))
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    buildTypes {
+        debug {
+            val personal = providers.gradleProperty("personalTts").orNull == "true"
+            buildConfigField("boolean", "PERSONAL_TTS", personal.toString())
+            if (personal) {
+                applicationIdSuffix = ".lab"
+                manifestPlaceholders["guideLabel"] = "Гид рядом · Тест"
+                manifestPlaceholders["returnScheme"] = "aiwalkingguidelab"
+            }
+        }
+        release { buildConfigField("boolean", "PERSONAL_TTS", "false") }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
