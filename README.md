@@ -44,3 +44,7 @@ Push в main или pull request запускает **Android debug APK**: JVM-�
 [Конституция](docs/CONSTITUTION.md) · [Архитектура](docs/ARCHITECTURE.md) · [План W01–W08](docs/IMPLEMENTATION_PLAN.md) · [Решения](docs/DECISIONS.md) · [Прогресс и результаты проверок](docs/PROGRESS.md) · [Рекомендация речи](docs/SPEECH_PROVIDER.md)
 
 Спецификации задач — planning/issues.json. scripts/create_issues.py создаёт отсутствующие задачи в указанном репозитории через авторизованный gh, сохраняя зависимости. Не публикуйте токены, точные треки, фотографии или ключи подписи в issues/артефактах.
+
+### Проверка 0.3.1
+
+[Офлайн-звук и личный эксперимент Gemini TTS](docs/USER_GUIDE_RU.md#как-проверить-звук-в-031) · [Проект каталога и обмена маршрутами](docs/ROUTES_RU.md)
