@@ -125,10 +125,6 @@ class GuideHomeTest {
         compose.waitUntil(5000) { guide.state.value.replay }
         compose.waitForIdle()
         compose.onNodeWithText("GPS-реплей (не реальная позиция): найден=true, после завершения молчание=true, при отклонении найден=true. Выйти: начните обычную прогулку.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Спросить").performClick()
-        compose.onNodeWithText("Вопрос гиду").performTextInput("Где мы?")
-        compose.onNodeWithText("Отменить вопрос").performScrollTo().performClick()
-        compose.onNodeWithText("Спросить").performClick()
-        compose.onNodeWithText("Где мы?").assertDoesNotExist()
+        compose.onNodeWithText("Спросить").assertIsNotEnabled()
     }
 }

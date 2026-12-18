@@ -166,4 +166,36 @@ class PlaybackControllerTest {
             }
         } finally { prefs.edit().clear().commit();context.deleteDatabase(dbName) }
     }
+
+    @Test fun changingLengthReplaysOnlyThatVersionWithoutChangingDefaultOrForgettingPlace() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        runner.runOnMainSync {
+            val store = TourStore(runner.targetContext, "length-fixture.db")
+            store.clear()
+            val place = Poi("art:one", "Картина", Position(0.0, 0.0), "описание", "фото")
+            val session = store.session()
+            store.reserve(session, place)
+            store.state(session, place, NarrationState.COMPLETED)
+            store.saveNarration(session, NarrationItem(place.id, place, "До обновления", "MUSEUM"))
+            for (length in StoryLengths.all) {
+                store.saveNarration(session, NarrationItem(StoryLengths.id(place.id, length), place, length, "MUSEUM"))
+            }
+            lateinit var audio: Audio
+            val guide = TourController(runner.targetContext, store) { Audio(it).also { a -> audio = a } }
+            try {
+                val default = guide.state.value.detail
+                for (length in listOf("Краткий", "Подробный", "Обычный", "Краткий")) {
+                    guide.narrate(place, length = length)
+                    assertEquals(length, guide.state.value.text)
+                    assertEquals(default, guide.state.value.detail)
+                    audio.finish()
+                    assertTrue(place.id in guide.state.value.excluded)
+                }
+                guide.narrate(place, manual = false)
+                assertEquals(4, audio.plays)
+                assertEquals(3, store.narrations(session).count { it.listened })
+                assertEquals("До обновления", store.narration(session, place.id)?.text)
+            } finally { guide.release() }
+        }
+    }
 }

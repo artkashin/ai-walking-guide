@@ -51,7 +51,7 @@ class FreeModeTest {
                     val places=when(minute) { 2,90 -> listOf(a); 118 -> listOf(b); else -> emptyList() }
                     fix.setLong(guide,android.os.SystemClock.elapsedRealtime())
                     state.value=state.value.copy(position=places.firstOrNull()?.position?:Position(55.45,10.4),
-                        pois=places,excluded=guide.state.value.excluded)
+                        previousFix=places.firstOrNull()?.position,pois=places,excluded=guide.state.value.excluded)
                     state.value.dispatchNearby(now,now,false) { guide.narrate(it,false) }
                 }
                 assertEquals(listOf(120000L to "Hall",7080000L to "Garden"),audible)

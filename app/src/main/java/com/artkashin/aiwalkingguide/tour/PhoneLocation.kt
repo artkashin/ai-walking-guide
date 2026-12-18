@@ -22,7 +22,7 @@ class PhoneLocation(context: Context,private val update: (Position)->Unit,privat
         try {
             val providers=manager.getProviders(true).filter{it==LocationManager.NETWORK_PROVIDER || (fine && it==LocationManager.GPS_PROVIDER)}
             if(providers.isEmpty()) { problem("Включите геолокацию в настройках телефона.");return }
-            providers.forEach{manager.requestLocationUpdates(it,5000,8f,this,Looper.getMainLooper())}
+            providers.forEach{manager.requestLocationUpdates(it,3000,0f,this,Looper.getMainLooper())}
         } catch(_: SecurityException) { problem("Разрешение геолокации отозвано.") }
     }
     fun stop() { manager.removeUpdates(this) }

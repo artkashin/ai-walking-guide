@@ -13,15 +13,30 @@ data class Position(val lat: Double, val lon: Double, val accuracy: Float = 10f,
 }
 
 data class Poi(val id: String, val title: String, val position: Position, val extract: String,
-    val source: String, val aliases: Set<String> = emptySet(), val note: String = "")
+    val source: String, val aliases: Set<String> = emptySet(), val note: String = "", val photos: List<LocalPhoto> = emptyList())
 
 enum class NarrationState { RESERVED, PLAYING, PAUSED, COMPLETED, SKIPPED }
 
 /** Navigation is intentionally absent from eligibility. */
 object GuidePolicy {
-    fun candidate(position: Position, pois: List<Poi>, excluded: Set<String>, radius: Double = 160.0): Poi? {
-        if (!position.accuracy.isFinite() || position.accuracy > 60 || position.accuracy <= 0) return null
-        return pois.filter { it.id !in excluded && it.aliases.none(excluded::contains) &&
+    const val AUTO_METRES = 20
+    private val administrativeArea = Regex("""(?i)\b(municipality|kommune|муниципалитет|коммуна)\b""")
+    fun administrative(p: Poi) = administrativeArea.containsMatchIn(p.title)
+
+    fun nearby(position: Position, places: List<Poi>): List<Poi> {
+        val candidates = places.distinctBy { it.id }.map { it to position.distance(it.position) }
+        val radius = listOf(500, 1000, 2000).firstOrNull { r ->
+            candidates.count { it.second <= r && !administrative(it.first) } >= 20
+        } ?: 2000
+        return candidates.filter { it.second <= radius }
+            .sortedWith(compareBy<Pair<Poi, Double>> { administrative(it.first) }.thenBy { it.second })
+            .map { it.first }
+    }
+
+    fun candidate(position: Position, pois: List<Poi>, excluded: Set<String>, radius: Double = AUTO_METRES.toDouble(), previous: Position? = position): Poi? {
+        if (!position.accuracy.isFinite() || position.accuracy > 15 || position.accuracy <= 0) return null
+        if (previous == null || previous.accuracy > 15) return null
+        return pois.filter { !administrative(it) && previous.distance(it.position) <= radius && it.id !in excluded && it.aliases.none(excluded::contains) &&
             it.extract.length >= 100 && position.distance(it.position) <= radius }
             .minByOrNull { position.distance(it.position) }
     }

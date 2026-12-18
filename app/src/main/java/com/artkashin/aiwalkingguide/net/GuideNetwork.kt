@@ -2,6 +2,8 @@ package com.artkashin.aiwalkingguide.net
 
 import com.artkashin.aiwalkingguide.tour.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
@@ -17,7 +19,7 @@ class ServiceFailure(val safeMessage: String,val httpStatus: Int?=null): Excepti
 object GuideHttp {
     fun query(params: Map<String,String>) = params.entries.joinToString("&") { (k,v)->"$k=${URLEncoder.encode(v,"UTF-8")}" }
     fun connection(url: String, token: String?=null): HttpsURLConnection {
-        require(URL(url).host in setOf("ru.wikipedia.org","en.wikipedia.org","auth.openai.com","api.openai.com"))
+        require(URL(url).host in WalkSource.hosts || URL(url).host in setOf("auth.openai.com","api.openai.com"))
         return (URL(url).openConnection() as HttpsURLConnection).apply {
             connectTimeout=15000;readTimeout=90000;instanceFollowRedirects=false
             setRequestProperty("User-Agent","AIWalkingGuide/0.2 (https://github.com/artkashin/ai-walking-guide)")
@@ -102,7 +104,7 @@ class WikipediaPois {
     private suspend fun article(lang: String, key: String, value: String): JSONObject {
         val params = mapOf("action" to "query", "format" to "json", "formatversion" to "2",
             "prop" to "extracts|langlinks|info", key to value, "explaintext" to "1", "exsectionformat" to "wiki",
-            "lllang" to if (lang == "ru") "en" else "ru", "inprop" to "url")
+            "lllimit" to "100", "inprop" to "url")
         val data = GuideHttp.json("https://$lang.wikipedia.org/w/api.php?${GuideHttp.query(params)}", timeoutMs = 2500)
         return data.getJSONObject("query").getJSONArray("pages").getJSONObject(0)
     }
@@ -111,9 +113,11 @@ class WikipediaPois {
         val (lang, id) = WalkSource.pageId(p) ?: return null
         val page = article(lang, "pageids", id)
         if (page.optString("pageid") != id || page.optString("title") != p.title) return null
-        val other = if (lang == "ru") "en" else "ru"
-        val link = page.optJSONArray("langlinks")?.optJSONObject(0)
-        val title = link?.takeIf { it.optString("lang") == other }?.optString("title").orEmpty()
+        val links = page.optJSONArray("langlinks") ?: JSONArray()
+        val byLanguage = (0 until links.length()).mapNotNull { links.optJSONObject(it) }
+            .associate { it.optString("lang") to it.optString("title") }
+        val other = WalkSource.editions(p.position).firstOrNull { it != lang && !byLanguage[it].isNullOrBlank() } ?: "en"
+        val title = byLanguage[other].orEmpty()
         return Article(p.copy(extract = WalkSource.select(page.optString("extract"), p.extract)), other, title)
     }
 
@@ -127,19 +131,23 @@ class WikipediaPois {
         return a.primary.copy(source = url, extract = WalkSource.select(body, lead))
     }
 
-    suspend fun nearby(position: Position): List<Poi> {
-        val ru=try { search(position,"ru") } catch(e: CancellationException) { throw e } catch(_: Exception) { emptyList() }
-        if(ru.size>=4)return ru
-        val en=try { search(position,"en") } catch(e: CancellationException) { throw e } catch(e: Exception) {
-            if(ru.isEmpty())throw e else emptyList()
+    suspend fun nearby(position: Position): List<Poi> = coroutineScope {
+        val searches = WalkSource.editions(position).map { lang ->
+            async {
+                try { search(position, lang) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            }
         }
-        return (ru+en).distinctBy{it.id}
+        val available = searches.mapNotNull { it.await() }
+        if (available.isEmpty()) throw ServiceFailure("Поиск Wikipedia временно недоступен.")
+        WalkSource.merge(available.flatten())
     }
     private suspend fun search(p: Position,lang: String): List<Poi> {
         val params=mapOf("action" to "query","format" to "json","formatversion" to "2","generator" to "geosearch",
-            "ggscoord" to "${p.lat}|${p.lon}","ggsradius" to "1200","ggslimit" to "20","ggsnamespace" to "0",
-            "prop" to "extracts|coordinates|pageprops|info","exintro" to "1","explaintext" to "1","exchars" to "1200","inprop" to "url")
-        val result=GuideHttp.json("https://$lang.wikipedia.org/w/api.php?${GuideHttp.query(params)}")
+            "ggscoord" to "${p.lat}|${p.lon}","ggsradius" to "2000","ggslimit" to "20","ggsnamespace" to "0",
+            "prop" to "extracts|coordinates|pageprops|info","exintro" to "1","exlimit" to "20","explaintext" to "1","exchars" to "1200","inprop" to "url")
+        val result=GuideHttp.json("https://$lang.wikipedia.org/w/api.php?${GuideHttp.query(params)}", timeoutMs = 6000)
         if(result.has("error")) throw ServiceFailure("Поиск Wikipedia временно недоступен.")
         val pages=result.optJSONObject("query")?.optJSONArray("pages")?:return emptyList()
         return (0 until pages.length()).mapNotNull { i ->

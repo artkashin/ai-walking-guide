@@ -261,6 +261,8 @@ internal fun RouteShelf(guide: TourController, versions: List<ProgramVersion>, i
             if (detailError.isNotEmpty()) Text(detailError)
             stops.forEachIndexed { index,p ->
                 Text("${index+1}. ${p.title}")
+                if (p.note.isNotBlank()) Text(p.note)
+                p.photos.forEach { JournalPhoto(guide, it.walk, it.key) }
                 Text("${p.position.lat}, ${p.position.lon}",style=MaterialTheme.typography.bodySmall)
             }
             if (plan!=null) {

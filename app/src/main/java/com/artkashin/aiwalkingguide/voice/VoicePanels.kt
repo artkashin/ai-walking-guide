@@ -1,6 +1,9 @@
 package com.artkashin.aiwalkingguide.voice
 
 import android.Manifest
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.*
+import com.artkashin.aiwalkingguide.audio.PlaybackPhase
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,21 +72,99 @@ fun VoiceSessionPanel(guide: TourController,s: GuideState,onSettings: () -> Unit
 }
 
 @Composable
-fun ConversationPanel(guide: TourController, s: GuideState, onAsk: (Boolean) -> Unit, onCancel: () -> Unit) {
+fun ConversationPanel(guide: TourController, s: GuideState, listenOnEntry: Boolean, consumed: () -> Unit, onAsk: (Boolean) -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
     var shareLocation by rememberSaveable { mutableStateOf(true) }
+    var allowed by remember { mutableStateOf(context.canRecord()) }
+    var denied by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf<Job?>(null) }
+    var message by remember { mutableStateOf("") }
+    val playing = s.playback.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING, PlaybackPhase.GENERATING)
+    val scope = rememberCoroutineScope()
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        allowed = granted
+        denied = !granted
+    }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) allowed = context.canRecord()
+            if (event == Lifecycle.Event.ON_PAUSE) recording?.cancel()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer); recording?.cancel() }
+    }
+    fun listen() {
+        allowed = context.canRecord()
+        if (!allowed || !s.voiceModelReady || playing || s.questionBusy || s.replay || recording != null ||
+            !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        guide.editQuestion("")
+        message = "Готовим микрофон…"
+        recording = scope.launch {
+            try {
+                val text = recognizeQuestion(context) { message = "Говорите. После паузы запись остановится." }
+                ensureActive()
+                allowed = context.canRecord()
+                if (allowed) guide.editQuestion(text)
+                message = if (text.isBlank()) "Не расслышал. Попробуйте ещё раз." else ""
+            } catch (e: CancellationException) {
+                message = "Запись остановлена."
+                throw e
+            } catch (_: LinkageError) {
+                message = "Не удалось запустить распознавание на этом телефоне."
+            } catch (_: Exception) {
+                allowed = context.canRecord()
+                message = "Микрофон недоступен. Проверьте доступ и повторите."
+            } finally { recording = null }
+        }
+    }
+    LaunchedEffect(listenOnEntry, playing) {
+        if (listenOnEntry && !playing) {
+            consumed()
+            listen()
+        }
+    }
+    LaunchedEffect(playing, s.questionBusy, s.replay) {
+        if (playing || s.questionBusy || s.replay) recording?.cancel()
+    }
     Text("Спросить гида", style = MaterialTheme.typography.headlineMedium)
-    s.heardTopics.firstOrNull()?.let { Text("Последний завершённый рассказ: ${it.title}") }
-    OutlinedTextField(s.questionDraft, guide::editQuestion, label = { Text("Вопрос гиду") },
-        modifier = Modifier.fillMaxWidth(), enabled = !s.questionBusy, minLines = 2)
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Checkbox(shareLocation, { shareLocation = it })
-        Text("Учесть свежую приблизительную позицию")
+    Text("Голос распознаётся на телефоне. Аудио не сохраняется.")
+    when {
+        !allowed -> {
+            Button(onClick = { permission.launch(Manifest.permission.RECORD_AUDIO) }) { Text("Разрешить микрофон") }
+            if (denied) TextButton(onClick = {
+                context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:${context.packageName}")))
+            }) { Text("Открыть разрешения Android") }
+        }
+        !s.voiceModelReady -> VoiceSettingsPanel(guide, s)
+        playing -> Text("Чтобы задать вопрос, поставьте рассказ на паузу.")
+        s.questionBusy -> Text("Готовим ответ…")
+        else -> {
+            if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.titleMedium)
+            if (recording != null) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                TextButton(onClick = { recording?.cancel() }) { Text("Остановить запись") }
+            } else {
+                if (s.questionDraft.isNotBlank()) {
+                    Text(s.questionDraft, style = MaterialTheme.typography.titleLarge)
+                    Text("В ChatGPT отправятся текст вопроса, контекст рассказов и диалог.")
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(shareLocation, { shareLocation = it })
+                        Text("Учесть свежую приблизительную позицию")
+                    }
+                    Button(onClick = {
+                        allowed = context.canRecord()
+                        if (allowed) onAsk(shareLocation)
+                    }) { Text("Спросить и озвучить") }
+                }
+                Button(onClick = ::listen, enabled = !s.replay) {
+                    Text(if (s.questionDraft.isBlank()) "Задать вопрос голосом" else "Сказать заново")
+                }
+            }
+        }
     }
-    Text("В ChatGPT отправятся вопрос, недавние рассказы и диалог. Позиция отправится, только если она свежая и выбрана выше.",
-        style = MaterialTheme.typography.bodySmall)
-    Button(onClick = { onAsk(shareLocation) }, enabled = s.questionDraft.isNotBlank() && !s.questionBusy) {
-        Text("Спросить и озвучить")
+    TextButton(onClick = { recording?.cancel(); onCancel() }) {
+        Text(if (s.questionBusy) "Отменить ответ" else "Отменить вопрос")
     }
-    if (s.questionBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    TextButton(onClick = onCancel) { Text(if (s.questionBusy) "Отменить ответ" else "Отменить вопрос") }
 }

@@ -19,6 +19,7 @@ internal fun ProgramLibrary(guide: TourController, s: GuideState, start: (String
     var stops by remember { mutableStateOf(emptyList<Poi>()) }
     var showJournal by remember { mutableStateOf(false) }
     val imported=remember(revision) { guide.importedRoutes() }
+    if (!editing) DayEditor(guide) { revision++ }
     if (!editing) RouteShelf(guide,versions,imported,{revision++},{ v ->
         base=v;name=v.name;theme=v.theme;stops=v.stops;editing=true
     },start)
@@ -55,7 +56,7 @@ internal fun ProgramLibrary(guide: TourController, s: GuideState, start: (String
                 },enabled=detail.isNotBlank()) { Text("Отметить посещение здесь по GPS") }
             }
         }
-        guide.reviews().filter { it.plan!=null || it.events.isNotEmpty() || it.actual.isNotEmpty() || guide.stories(it.id).isNotEmpty() }.forEach { walk ->
+        guide.reviews().filter { it.plan!=null || it.events.isNotEmpty() || it.actual.isNotEmpty() || guide.hasTrack(it.id) || guide.stories(it.id).isNotEmpty() }.forEach { walk ->
             WalkSummary(guide,walk) { revision++ }
         }
     }
@@ -66,6 +67,7 @@ private fun WalkSummary(guide: TourController, walk: WalkReview, refresh: ()->Un
     var expanded by remember(walk.id) { mutableStateOf(false) }
     TextButton({ expanded=!expanded }) { Text("${walk.plan?.name?:"Свободная прогулка"} · ${walk.id.take(6)}") }
     if(!expanded)return
+    if (guide.hasTrack(walk.id)) TrackMap(guide, walk.id)
     RevisionEditor(guide,walk,refresh)
     walk.plan?.let { Text("План v${it.number} · "+it.stops.joinToString { p->p.title }) }
     Text("Посещения · "+walk.actual.joinToString { it.title }.ifEmpty { "нет отметок" })
@@ -89,14 +91,14 @@ private fun WalkSummary(guide: TourController, walk: WalkReview, refresh: ()->Un
         }
     }
     guide.stories(walk.id).forEach { item ->
-        Text(item.title)
+        Text(item.title + (item.lengthChoice?.let { " · ${StoryLengths.label(it)}" } ?: ""))
         item.poi?.let { Text(it.source) }
         if(!guide.state.value.active || guide.review().id==walk.id)TextButton({ guide.replayFromJournal(walk.id,item) }) { Text("Прослушать") }
     }
 }
 
 @Composable
-private fun JournalPhoto(guide: TourController, id:String,key:String) {
+internal fun JournalPhoto(guide: TourController, id:String,key:String) {
     val bitmap=remember(id,key) { guide.photo(id,key)?.let {
         android.graphics.BitmapFactory.decodeByteArray(it,0,it.size)?.asImageBitmap()
     } }

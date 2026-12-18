@@ -32,6 +32,11 @@ class HandsFreeEngine(private val context: Context,private val onState: (VoicePh
     @Volatile private var generation=0L
     @Volatile private var recorder: AudioRecord?=null
     @Volatile private var outputBusy=false
+    @Volatile private var questionOpen = false
+    fun manualQuestion(open: Boolean) {
+        questionOpen = open
+        if (open) synchronized(recorderLock) { runCatching { recorder?.stop() } }
+    }
     val handlingCommand: Boolean get()=synchronized(gate){machine.phase in setOf(VoicePhase.CAPTURING,VoicePhase.RESPONDING)}
     fun setOutputBusy(busy: Boolean) {
         outputBusy=busy
@@ -81,7 +86,7 @@ class HandsFreeEngine(private val context: Context,private val onState: (VoicePh
             while(token==generation) {
                 if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)throw SecurityException()
                 val now=SystemClock.elapsedRealtime()
-                val phase=synchronized(gate){machine.setOutput(outputBusy || audio.mode!=AudioManager.MODE_NORMAL,now);machine.tick(now)}
+                val phase=synchronized(gate){machine.setOutput(questionOpen || outputBusy || audio.mode!=AudioManager.MODE_NORMAL,now);machine.tick(now)}
                 if(phase!=lastPhase){lastPhase=phase;post{onState(phase)}}
                 if(phase !in setOf(VoicePhase.WAIT_WAKE,VoicePhase.CAPTURING)) {
                     if(mic!=null){closeMic();wake.reset();command.reset();commandMode=false}
@@ -92,14 +97,15 @@ class HandsFreeEngine(private val context: Context,private val onState: (VoicePh
                     check(min>0)
                     synchronized(recorderLock) {
                         if(token!=generation)return
+                        if(questionOpen || outputBusy) return@synchronized
                         mic=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(min*4,64000))
                         check(mic!!.state==AudioRecord.STATE_INITIALIZED)
                         recorder=mic;mic!!.startRecording()
                     }
                 }
-                val count=mic!!.read(frame,0,frame.size,AudioRecord.READ_NON_BLOCKING)
+                val count=mic?.read(frame,0,frame.size,AudioRecord.READ_NON_BLOCKING) ?: continue
                 if(count<0) {
-                    val muted=outputBusy || audio.mode!=AudioManager.MODE_NORMAL || token!=generation
+                    val muted=questionOpen || outputBusy || audio.mode!=AudioManager.MODE_NORMAL || token!=generation
                     closeMic();if(muted)continue else error("MIC_READ")
                 }
                 if(count==0){Thread.sleep(20);continue}
@@ -129,7 +135,7 @@ class HandsFreeEngine(private val context: Context,private val onState: (VoicePh
             val message=when {
                 e is SecurityException->"Разрешение микрофона отозвано. Голосовой режим выключен."
                 e.message=="PHRASE_VOCABULARY"->"Слова фразы отсутствуют в словаре модели. Попробуйте «окей гид» или «привет гид»."
-                else->"Не удалось запустить локальный микрофон или модель. Голосовой режим выключен; используйте плеер и текстовый вопрос."
+                else->"Не удалось запустить локальный микрофон или модель. Голосовой режим выключен; проверьте доступ к микрофону."
             }
             post{onState(VoicePhase.ERROR);onFailure(message)}
         } finally { runCatching{deviceCallback?.let{audio.unregisterAudioDeviceCallback(it)}};closeMic();runCatching{wake?.close()};runCatching{command?.close()};runCatching{model?.close()} }

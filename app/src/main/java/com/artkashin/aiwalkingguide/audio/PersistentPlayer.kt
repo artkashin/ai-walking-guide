@@ -17,9 +17,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun PersistentPlayer(state: PlaybackState,onPlay: ()->Unit,onPause: ()->Unit,onStop: ()->Unit,onSeek: (Long)->Unit,onText: (() -> Unit)?=null) {
+fun PersistentPlayer(state: PlaybackState,onPlay: ()->Unit,onPause: ()->Unit,onStop: ()->Unit,onSeek: (Long)->Unit,onText: (() -> Unit)?=null,onLength: (() -> Unit)?=null) {
     val seek by rememberUpdatedState(onSeek)
     val interactions=remember(state.id){MutableInteractionSource()}
     val dragging by interactions.collectIsDraggedAsState()
@@ -41,7 +41,7 @@ fun PersistentPlayer(state: PlaybackState,onPlay: ()->Unit,onPause: ()->Unit,onS
             Text(state.title.ifBlank{"Плеер гида"},maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
             Text(state.phase.label+(if(state.listened)" · Прослушано" else ""),style=MaterialTheme.typography.bodySmall)
             if(state.phase!=PlaybackPhase.EMPTY) {
-                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                     val playing=state.phase==PlaybackPhase.PLAYING || state.phase==PlaybackPhase.BUFFERING && state.durationMs>0
                     val ink=LocalContentColor.current
                     IconButton(onClick=if(playing)onPause else onPlay,enabled=state.phase!=PlaybackPhase.GENERATING && (state.phase!=PlaybackPhase.BUFFERING || state.durationMs>0),
@@ -54,6 +54,7 @@ fun PersistentPlayer(state: PlaybackState,onPlay: ()->Unit,onPause: ()->Unit,onS
                     IconButton(onClick=onStop,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Остановить рассказ"}) {
                         Canvas(Modifier.size(24.dp)){drawRect(ink,Offset(size.width*.15f,size.height*.15f),Size(size.width*.7f,size.height*.7f))}
                     }
+                    if(onLength!=null)TextButton(onClick=onLength) { Text("Длина") }
                     if(onText!=null)TextButton(onClick=onText) { Text("Текст") }
                 }
                 Text("${PlaybackTimeline.time(if(dragging)slider.value.toLong() else state.positionMs)} / ${PlaybackTimeline.time(state.durationMs)}",style=MaterialTheme.typography.bodySmall)

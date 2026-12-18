@@ -4,13 +4,13 @@
 
 Native Kotlin/Compose, SDK 35/minSdk 26, JDK 17, Gradle 8.13. `GuideApp` owns a single `TourController` with a Main-thread coroutine scope and observable state. `GuideService` keeps an explicitly started tour alive with a location/media foreground notification while Google Maps is open. It is not boot-started or sticky. Stopping a tour cancels discovery, pending speech and museum work; no background location permission is requested.
 
-`PhoneLocation` accepts fresh GPS/network fixes only. Approximate or inaccurate fixes can be displayed, but automatic narration requires <=60 m reported accuracy and a fix younger than 30 seconds. Search is throttled by movement/time. No position track is stored.
+`PhoneLocation` accepts fresh GPS/network fixes only. A walking-speed filter rejects jumps. Two fixes with reported accuracy of 15 m or better must be within 20 m of a POI before automatic narration. The newest fix must be at most 12 seconds old. Accepted points are saved locally per walk. Opening the map requests OpenStreetMap tiles for the viewed area.
 
 ## Navigation and discovery remain independent
 
 The user approved external Google Maps URLs instead of a billed embedded SDK. Selected real POIs are advisory goals. Their nearest-next order is recomputed from actual position; close goals are removed when GPS accuracy permits. Google Maps receives a walking navigation URL with destination and no pinned origin. Google Maps calculates pedestrian paths and adapts them itself. Internal goal ordering does not remotely control an already-open Maps session. Distances in the guide are straight-line distances, explicitly labeled.
 
-Discovery queries Wikipedia independently of goals. Russian geosearch falls back to English, respects the documented 1200-character extract limit, and returns coordinates, provenance, page identity and Wikidata identity when available. Results are conservative and provider coverage is incomplete. Nearby real POIs are cached locally (maximum 2000). Empty/unusable results mean silence, not invented facts. No persistent zone entity exists.
+Discovery queries Wikipedia independently of goals. Geosearch combines local, Russian and English editions, respects the documented 1200-character extract limit, and returns coordinates, provenance, page identity and Wikidata identity when available. Results are conservative and provider coverage is incomplete. Nearby real POIs are cached locally (maximum 2000). Empty/unusable results mean silence, not invented facts. No persistent zone entity exists.
 
 ## Local identity and narration memory
 
