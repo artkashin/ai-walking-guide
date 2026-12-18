@@ -169,7 +169,7 @@ internal fun WalkScreen(
 }
 
 @Composable
-internal fun StoryLibrary(s: GuideState, onNarrate: (Poi, String?) -> Unit, play: (NarrationItem) -> Unit) {
+internal fun StoryLibrary(s: GuideState, onNarrate: (Poi, String?) -> Unit, play: (NarrationItem) -> Unit, guide: TourController? = null) {
     LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Истории прогулки", style = MaterialTheme.typography.headlineMedium) }
         if (s.savedNarrations.isEmpty()) item { Text("Сохранённых рассказов пока нет.") }
@@ -186,6 +186,7 @@ internal fun StoryLibrary(s: GuideState, onNarrate: (Poi, String?) -> Unit, play
                     if (story.kind == "FOLLOW_UP") Text(story.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (story.poi != null && story.kind != "FOLLOW_UP") {
                         StoryButtons(story.poi, s, onChoose = onNarrate)
+                        if (guide != null && story.kind == "POI") RecordingButton(guide, story.poi)
                         s.savedNarrations.forPlace(story.poi).firstOrNull { it.lengthChoice == null }?.let { old ->
                             TextButton(onClick = { play(old) }, enabled = !s.replay) { Text("Повторить прежнюю запись") }
                         }

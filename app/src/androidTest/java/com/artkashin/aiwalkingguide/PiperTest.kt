@@ -12,11 +12,16 @@ class PiperTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File.createTempFile("dmitri", ".wav", context.cacheDir)
         try {
-            runBlocking { PiperSpeech(context).synthesize(dmitri, "Это дом детства Андерсена. Мы в Оденсе.", file) }
+            val provider = PiperSpeech(context)
+            for (voice in listOf(dmitri, ruslan)) {
+            file.delete()
+            runBlocking { provider.synthesize(voice, "Это дом детства Андерсена. Мы в Оденсе.", file) }
             val bytes = file.readBytes()
             assertEquals("RIFF", String(bytes, 0, 4, Charsets.US_ASCII))
             assertTrue(bytes.size > 22050)
             assertTrue(bytes.drop(44).any { it.toInt() != 0 })
+            }
+            provider.release()
         } finally { file.delete() }
     }
 }

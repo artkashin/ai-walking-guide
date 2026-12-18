@@ -77,6 +77,8 @@ val voiceAssets = piperDir.map { it.dir("assets") }
 val preparePiper by tasks.registering {
     val engineHash = "9f065fe6f2cab09fd48eaa580097293e077637ad53a5e89c5c58a36509386ac7"
     val voiceHash = "7636793307f634ce54c6e65528a91a61683114f1a6635a08caf64ba6c54e6a63"
+    val ruslanHash = "93b9f8c7b34c1420bdc253a0ce5ab1cb6b6be2e8fa26c1f3b36c6189233c3e7e"
+    inputs.property("ruslan", ruslanHash)
     inputs.property("engine", engineHash)
     inputs.property("voice", voiceHash)
     outputs.file(piperAar)
@@ -102,7 +104,9 @@ val preparePiper by tasks.registering {
         download("v1.13.3/sherpa-onnx-static-link-onnxruntime-1.13.3.aar", engineHash)
             .copyTo(piperAar.get().asFile, overwrite = true)
         val model = download("tts-models/vits-piper-ru_RU-dmitri-medium-int8.tar.bz2", voiceHash)
+        val ruslan = download("tts-models/vits-piper-ru_RU-ruslan-medium-int8.tar.bz2", ruslanHash)
         project.sync {
+            from(tarTree(resources.bzip2(ruslan))) { exclude("**/espeak-ng-data/**") }
             from(tarTree(resources.bzip2(model)))
             into(voiceAssets)
         }

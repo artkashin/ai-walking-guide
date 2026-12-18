@@ -7,9 +7,22 @@ import java.io.File
 
 internal val dmitri = SpeechChoice(SpeechSource.PIPER, "ru_RU-dmitri-medium-int8-v1", "Дмитрий", Delivery.NORMAL)
 
+internal val ruslan = SpeechChoice(SpeechSource.PIPER, "ru_RU-ruslan-medium-int8-v1", "Руслан", Delivery.NORMAL)
+internal val bundledVoices = listOf(dmitri, ruslan)
+
 /** A single application-wide native instance. eSpeak needs its own real data directory. */
 internal class PiperSpeech(private val context: Context) : SpeechProvider {
-    private val engine by lazy {
+    private var activeModel = ""
+    private var engine: OfflineTts? = null
+
+    @Synchronized fun release() {
+        engine?.release()
+        engine = null
+    }
+
+    private fun load(choice: SpeechChoice): OfflineTts {
+        if (choice.model == activeModel) engine?.let { return it }
+        release()
         val root = "vits-piper-ru_RU-dmitri-medium-int8"
         val target = File(context.noBackupFilesDir, dmitri.model)
         if (!target.isDirectory) {
@@ -27,16 +40,24 @@ internal class PiperSpeech(private val context: Context) : SpeechProvider {
             copy("$root/espeak-ng-data", temp)
             check(temp.renameTo(target))
         }
-        val model = OfflineTtsVitsModelConfig(model = "$root/ru_RU-dmitri-medium.onnx",
-            tokens = "$root/tokens.txt", dataDir = target.absolutePath)
-        OfflineTts(context.assets, OfflineTtsConfig(model = OfflineTtsModelConfig(vits = model, numThreads = 2)))
+        val name = if (choice.model == ruslan.model) "ru_RU-ruslan-medium" else "ru_RU-dmitri-medium"
+        val folder = "vits-piper-$name-int8"
+        val model = OfflineTtsVitsModelConfig(model = "$folder/$name.onnx",
+            tokens = "$folder/tokens.txt", dataDir = target.absolutePath)
+        return OfflineTts(context.assets, OfflineTtsConfig(model = OfflineTtsModelConfig(vits = model, numThreads = 2))).also {
+            activeModel = choice.model
+            engine = it
+        }
     }
 
     override suspend fun synthesize(choice: SpeechChoice, approvedText: String, output: File) {
         withContext(Dispatchers.Default) {
             val job = currentCoroutineContext().job
-            val audio = engine.generateWithCallback(approvedText, speed = choice.delivery.rate) {
-                if (job.isActive) 1 else 0
+            val audio = synchronized(this@PiperSpeech) {
+                job.ensureActive()
+                load(choice).generateWithCallback(approvedText, speed = choice.delivery.rate) {
+                    if (job.isActive) 1 else 0
+                }
             }
             ensureActive()
             check(audio.samples.isNotEmpty() && audio.save(output.absolutePath))

@@ -61,6 +61,21 @@ internal class SpeechPreparation(
         return MessageDigest.getInstance("SHA-256").digest(data.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
+    // A playback lookup can never invoke a provider, even for an incomplete recording.
+    suspend fun cached(choice: SpeechChoice, version: Int, text: String): List<Pair<File, Long>>? =
+        withContext(Dispatchers.IO) {
+            writer.withLock {
+                val chunks = SpeechChunks.split(text, 1800)
+                if (chunks.isEmpty()) return@withLock null
+                chunks.map { chunk ->
+                    val file = File(directory, key(choice, version, chunk) + ".wav")
+                    val ms = validate(file)
+                    if (ms <= 0) return@withLock null
+                    file to ms
+                }
+            }
+        }
+
     suspend fun prepare(choice: SpeechChoice, version: Int, text: String, provider: SpeechProvider,
                         limit: Int = 1800): List<Pair<File, Long>> = writer.withLock {
         val started = System.nanoTime()

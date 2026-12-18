@@ -214,7 +214,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             playback=PlaybackState(playbackId,item.title,PlaybackPhase.BUFFERING)) }
         storyJob=scope.launch {
             try {
-                val files=speaker.prepare(item.spokenText())
+                val files=speaker.prepareStory(item)
                 if(epoch==generation)speaker.play(files,playbackId,item.title)
             } catch(e: CancellationException) { throw e }
             catch(e: Exception) { if(epoch==generation)skip(true) }
@@ -252,6 +252,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun newSession() = selectProgram(null)
     fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
     fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();retainPhotos=false;com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
+        recordedTexts.edit().clear().apply()
         ratings.edit().clear().apply()
         context.getSharedPreferences("route-catalog",0).edit().clear().apply()
         File(context.cacheDir,"catalogs").deleteRecursively()
@@ -328,7 +329,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
                 currentCoroutineContext().ensureActive()
                 if (!item.isSilent() && state.value.inferenceBlocker == null) {
                     // Warm the voice-specific disk cache without a reservation or history entry.
-                    speaker.prepare(item.spokenText())
+                    speaker.prepareStory(item)
                 }
                 item
             } finally {
@@ -362,8 +363,44 @@ class TourController(private val context: Context,private val db: TourStore=Tour
 
     private fun NarrationItem.isSilent() = text.trim().trimEnd('.').equals("SILENCE", ignoreCase = true)
 
+    private val recordedTexts = context.getSharedPreferences("recorded-stories", 0)
+
+    internal fun recordingDraft(place: Poi, detail: String): NarrationItem? {
+        val p = place.copy(id = db.canonical(place.id))
+        return state.value.savedNarrations.forPlace(place).firstOrNull { it.recordable && it.lengthChoice == detail }
+            ?: recordedStory(p, detail)
+    }
+
+    private fun recordedStory(p: Poi, detail: String): NarrationItem? {
+        val id = StoryLengths.id(p.id, detail)
+        val raw = recordedTexts.getString(id, null) ?: return null
+        return runCatching {
+            val json = JSONObject(raw)
+            val origin = db.decode(json.getString("origin"))
+            if (origin.title != p.title || origin.position.distance(p.position) > 50) return null
+            NarrationItem(id, origin, json.getString("text"))
+        }.getOrNull()
+    }
+
+    internal suspend fun createDraft(place: Poi, detail: String): NarrationItem {
+        val s = state.value
+        require(!s.active && !s.replay && s.inferenceBlocker == null && !place.id.startsWith("art:"))
+        val item = generateStory(db.resolve(place), s.copy(detail = detail))
+        if (item.isSilent()) throw ServiceFailure("Недостаточно материала для рассказа.")
+        return item
+    }
+
+    internal suspend fun recordStory(item: NarrationItem, choice: SpeechChoice) {
+        require(!state.value.active && !state.value.replay && item.recordable)
+        requireNotNull(speechSettings).record(item, choice)
+        currentCoroutineContext().ensureActive()
+        val payload = JSONObject().put("origin", db.encode(requireNotNull(item.poi))).put("text", item.text)
+        recordedTexts.edit().putString(item.id, payload.toString()).apply()
+    }
+
     private fun archivedStory(p: Poi, s: GuideState, legacy: Boolean) =
         s.savedNarrations.forPlace(p).firstOrNull { it.lengthChoice == s.detail }
+            ?: recordedStory(p, s.detail)
             ?: if (legacy) db.narration(session, p.id) else null
 
     private suspend fun generateStory(p: Poi, s: GuideState): NarrationItem {
@@ -444,7 +481,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private suspend fun synthesizeAndPlay(item: NarrationItem,epoch: Long,playbackId: String,automaticSession: String?=null) {
         db.saveNarration(session,item);refreshMemory()
         mutable.update{it.copy(text=item.text,selectedNarration=item,playback=it.playback.copy(phase=PlaybackPhase.BUFFERING),message="Готовим озвучку…")}
-        val files=speaker.prepare(item.spokenText())
+        val files=speaker.prepareStory(item)
         if(epoch!=generation)return
         if (automaticSession != null) {
             val poi = requireNotNull(item.poi)
@@ -504,7 +541,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         voiceEngine.setOutputBusy(true)
         storyJob=scope.launch {
             try {
-                val files=speaker.prepare(item.spokenText())
+                val files=speaker.prepareStory(item)
                 if(epoch!=generation)return@launch
                 speaker.play(files,id,item.title)
                 speaker.seekTo(bookmark.position)

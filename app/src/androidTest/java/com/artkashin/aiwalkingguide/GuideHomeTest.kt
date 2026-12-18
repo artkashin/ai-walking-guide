@@ -78,7 +78,7 @@ class GuideHomeTest {
             compose.onNodeWithText("Ключ Gemini API").assertDoesNotExist()
             compose.onNodeWithText("Gemini включён на этот сеанс.", substring = true).assertExists()
             compose.runOnIdle { check(speaker.gemini.enabled) }
-            compose.onNodeWithText("Отключить Gemini и вернуться к офлайн-голосу")
+            compose.onNodeWithText("Отключить Gemini")
                 .performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.runOnIdle { check(!speaker.gemini.enabled) }
         } finally {
@@ -108,7 +108,7 @@ class GuideHomeTest {
             compose.onNodeWithText(trial).assertIsSelected()
             compose.onNodeWithText("Применить голос").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.runOnIdle { check(speaker.cloud.voice == trial) }
-            compose.onNodeWithText("Отключить Gemini и вернуться к офлайн-голосу").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onNodeWithText("Отключить Gemini").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.onNodeWithText("Подключить Gemini TTS").assertExists()
             compose.runOnIdle { check(!speaker.gemini.enabled) }
         } finally {
