@@ -158,7 +158,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         prefs.edit().putStringSet("ignored",prefs.getStringSet("ignored",emptySet()).orEmpty()+id).apply()
     }
     fun resetLearning() { prefs.edit().remove("ignored").putLong("learn-from",System.currentTimeMillis()+1).apply() }
+    internal fun sessionKey() = session
+    internal fun hasProgram() = db.readableDatabase.rawQuery(
+        "SELECT 1 FROM walk WHERE session=? AND version IS NOT NULL",arrayOf(session)).use { it.moveToFirst() }
     fun programs()=db.versions()
+    internal fun importedRoutes() = db.importedSummaries()
+    internal fun importRoute(route: com.artkashin.aiwalkingguide.routes.WalkFile, copy: Boolean) = db.importRoute(route,copy)
     fun knownPlaces()=db.readableDatabase.rawQuery("SELECT payload FROM cache ORDER BY rowid DESC LIMIT 50",null).use {
         buildList { while(it.moveToNext()) add(db.decode(it.getString(0))) }
     }
@@ -215,7 +220,11 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     fun newSession() = selectProgram(null)
     fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
-    fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();retainPhotos=false;com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear();speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
+    fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();retainPhotos=false;com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
+        context.getSharedPreferences("route-catalog",0).edit().clear().apply()
+        File(context.cacheDir,"catalogs").deleteRecursively()
+        File(context.cacheDir,"shared-routes").deleteRecursively()
+        speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
     private fun onPosition(position: Position) {
         if(!state.value.active || state.value.replay)return
         lastFix=position.fixElapsedRealtimeMs?:android.os.SystemClock.elapsedRealtime()

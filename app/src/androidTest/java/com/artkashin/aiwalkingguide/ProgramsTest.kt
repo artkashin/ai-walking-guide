@@ -4,12 +4,34 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.artkashin.aiwalkingguide.tour.*
 import org.junit.Assert.*
 import org.junit.Test
+import com.artkashin.aiwalkingguide.routes.RouteFormat
 
 class ProgramsTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "programs-test.db"
     private val a = Poi("a","Hall",Position(55.0,10.0),"","")
     private val b = a.copy(id="b",position=Position(55.1,10.0))
+
+    @Test fun atomicImportConflictsAndPinnedWalk() {
+        context.deleteDatabase(name)
+        val route = RouteFormat.read(context.assets.open("routes/paris.walk.json").use { it.readBytes() })
+        val db = TourStore(context,name)
+        try {
+            val first = db.importRoute(route)
+            val session = db.beginWalk(first.id)
+            assertEquals(first.id,db.importRoute(route).id)
+            val conflict = route.copy(hash="different")
+            assertThrows(RouteConflict::class.java) { db.importRoute(conflict) }
+            assertNotEquals(first.program,db.importRoute(conflict,true).program)
+            val latest = db.importRoute(route.copy(info=route.info.copy(revision=2)))
+            assertEquals(first.program,latest.program)
+            assertEquals(first.id,db.source(session)?.id)
+            assertEquals(3,db.versions().size)
+            assertEquals(2,db.importedSummaries().size)
+            db.clear()
+            assertTrue(db.importedSummaries().isEmpty())
+        } finally { db.close() }
+    }
 
     @Test fun deviationRestartAndIndependentReplay() {
         context.deleteDatabase(name)

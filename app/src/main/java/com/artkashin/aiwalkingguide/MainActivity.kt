@@ -37,8 +37,27 @@ import com.artkashin.aiwalkingguide.voice.ConversationPanel
 import java.io.File
 
 class MainActivity: ComponentActivity() {
+    internal var incomingRoute by mutableStateOf<Uri?>(null)
+    private fun receive(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        val uri = if (intent.type == "application/json") {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.takeIf {
+                it.scheme=="content" && it.authority!="$packageName.photos" &&
+                    intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
+            }
+        } else intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf {
+            it.length <= 2048 && it.startsWith("https://")
+        }?.let(Uri::parse)
+        incomingRoute=uri
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receive(intent)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         setContent { GuideTheme { GuideHome() } }
     }
@@ -69,6 +88,8 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     var destination by rememberSaveable { mutableStateOf(if (s.active) GuideDestination.WALK else GuideDestination.HOME) }
     var parent by rememberSaveable { mutableStateOf(GuideDestination.HOME) }
     var showRoute by rememberSaveable { mutableStateOf(false) }
+    var replacePlan by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPlan by rememberSaveable { mutableStateOf<String?>(null) }
     var captureOnEntry by rememberSaveable { mutableStateOf(false) }
     var request by rememberSaveable { mutableStateOf<AccessRequest?>(null) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -152,8 +173,10 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         else { navigate(GuideDestination.WALK); guide.notice("Доступ к геолокации не предоставлен.") }
     }
     fun beginWalk(automatic: Boolean) {
+        pendingPlan?.let { guide.selectProgram(it) }
+        pendingPlan=null
         navigate(GuideDestination.WALK)
-        if (showRoute && s.goals.isNotEmpty()) openChild(GuideDestination.ROUTE)
+        if (showRoute && guide.state.value.goals.isNotEmpty()) openChild(GuideDestination.ROUTE)
         showRoute = false
         automaticStart = automatic
         val missing = buildList {
@@ -161,6 +184,19 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
             if (Build.VERSION.SDK_INT >= 33 && !hasPermission(Manifest.permission.POST_NOTIFICATIONS)) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (missing.isEmpty()) startService() else permissions.launch(missing.toTypedArray())
+    }
+    fun startRoute(version: String?) {
+        pendingPlan=version
+        showRoute=true
+        if(guide.searchConsent() && hasLocation()) beginWalk(automaticApproved && s.inferenceBlocker == null && s.voiceReady == true)
+        else request=AccessRequest.WALK
+    }
+    val incoming = (androidx.activity.compose.LocalActivity.current as? MainActivity)?.incomingRoute
+    LaunchedEffect(incoming) {
+        if (incoming!=null && destination!=GuideDestination.ROUTE) {
+            parent=GuideDestination.HOME
+            navigate(GuideDestination.ROUTE)
+        }
     }
     fun withAccess(action: () -> Unit) {
         if (guide.state.value.inferenceBlocker == null) action()
@@ -227,14 +263,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             if (s.active || s.replay) navigate(GuideDestination.WALK)
                             else request = AccessRequest.WALK
                         },
-                        onRoute = {
-                            when {
-                                s.active -> openChild(GuideDestination.ROUTE)
-                                guide.review().plan!=null && guide.searchConsent() && hasLocation() -> beginWalk(false)
-                                s.goals.isEmpty() -> openChild(GuideDestination.ROUTE)
-                                else -> { showRoute = true; request = AccessRequest.WALK }
-                            }
-                        },
+                        onRoute = { openChild(GuideDestination.ROUTE) },
                         onPhoto = {
                             captureOnEntry = !s.museumBusy
                             openChild(GuideDestination.MUSEUM)
@@ -270,18 +299,23 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             }
                         }, onCancel = { guide.cancelQuestion(); goBack() })
                         GuideDestination.ROUTE -> {
-                            RouteScreen(guide, s, ::open)
-                            if(!s.replay) ProgramLibrary(guide,s) { version ->
-                                guide.selectProgram(version)
-                                if(guide.searchConsent())beginWalk(false) else request=AccessRequest.WALK
-                            }
-                            if (!s.active) {
-                                Button(onClick = { request = AccessRequest.WALK }) {
-                                    Text(if (s.goals.isEmpty()) "Найти места рядом" else "Начать маршрут")
+                            val hasPlan = remember(s.goals,s.active,guide.sessionKey()) { guide.hasProgram() }
+                            if (s.goals.isNotEmpty() || hasPlan) {
+                                RouteScreen(guide,s,::open)
+                                if (!s.active && s.goals.isNotEmpty()) {
+                                    Button({ startRoute(null) }) { Text("Продолжить прогулку") }
                                 }
-                            } else if (s.goals.isEmpty()) {
-                                Button(onClick = { navigate(GuideDestination.WALK) }) { Text("К местам рядом") }
+                                if (s.active) TextButton({ stopWalk(true) }) { Text("Завершить прогулку") }
+                                HorizontalDivider()
                             }
+                            if (!s.replay) ProgramLibrary(guide,s) { version ->
+                                if (s.active || hasPlan || s.goals.isNotEmpty() || s.history.isNotEmpty() || guide.review().events.isNotEmpty())
+                                    replacePlan=version
+                                else startRoute(version)
+                            } else Button({guide.exitReplay()}) { Text("Завершить GPS-реплей") }
+                            if (s.goals.isEmpty()) TextButton({
+                                if(s.active) navigate(GuideDestination.WALK) else request=AccessRequest.WALK
+                            }) { Text("Найти места рядом") }
                         }
                         GuideDestination.VOICE -> VoiceSessionPanel(guide, s, onSettings = { navigate(GuideDestination.SETTINGS) })
                         GuideDestination.MUSEUM -> {
@@ -313,6 +347,12 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         }
     }
 
+    replacePlan?.let { id ->
+        AlertDialog(onDismissRequest={replacePlan=null}, title={Text("Начать новую прогулку?")},
+            text={Text("Текущая прогулка завершится и останется в журнале.")},
+            confirmButton={Button({replacePlan=null;startRoute(id)}) {Text("Начать заново")}},
+            dismissButton={TextButton({replacePlan=null}) {Text("Отмена")}})
+    }
     var showSpeech by remember { mutableStateOf(false) }
     if (showSpeech) AlertDialog(
         onDismissRequest = { showSpeech = false },
@@ -323,7 +363,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         confirmButton = { TextButton(onClick = { showSpeech = false }) { Text("Готово") } }
     )
     else request?.let { current ->
-        AccessDialog(s, current, guide.searchConsent(), onDismiss = { request = null; pendingAction = null; showRoute = false },
+        AccessDialog(s, current, guide.searchConsent(), onDismiss = { request = null; pendingAction = null; pendingPlan=null; showRoute = false },
             onExitReplay = guide::exitReplay, onAuth = { guide.beginAuth(::open, it) }, onCancelAuth = guide::cancelAuth,
             onModels = guide::loadModels, onVoice = { showSpeech = true }, onUsage = { open("https://chatgpt.com/settings/usage") },
             onConfirm = { acknowledgeCredits, gpsOnly ->

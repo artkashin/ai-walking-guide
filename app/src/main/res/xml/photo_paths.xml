@@ -1,3 +1,4 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="museum" path="museum/" />
+    <cache-path name="routes" path="shared-routes/" />
 </paths>

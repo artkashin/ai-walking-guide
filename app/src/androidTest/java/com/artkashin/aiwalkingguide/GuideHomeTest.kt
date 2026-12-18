@@ -26,7 +26,12 @@ class GuideHomeTest {
 
     @Test fun emptyRouteHasAnActionAndBackReturnsHome() {
         compose.onNodeWithText("По маршруту").performClick()
-        compose.onNodeWithText("Цели маршрута").assertIsDisplayed()
+        compose.onNodeWithText("Выберите прогулку").assertIsDisplayed()
+        compose.onNodeWithText("Открыть файл").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("Пример · Париж без сети").performScrollTo().performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Начать прогулку").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("1. Эйфелева башня").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Закрыть").performClick()
         compose.onNodeWithText("Найти места рядом").performScrollTo().assertHasClickAction()
         compose.onNodeWithText("← На главную").performClick()
         compose.onNodeWithText("Что рядом?").assertIsDisplayed()

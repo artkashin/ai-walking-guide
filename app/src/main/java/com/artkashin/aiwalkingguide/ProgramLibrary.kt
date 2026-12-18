@@ -18,24 +18,10 @@ internal fun ProgramLibrary(guide: TourController, s: GuideState, start: (String
     var theme by remember { mutableStateOf("") }
     var stops by remember { mutableStateOf(emptyList<Poi>()) }
     var showJournal by remember { mutableStateOf(false) }
-    val review=remember(revision,s.goals,s.history,s.voiceTurns) { guide.review() }
-    review.plan?.let { Text("Текущая программа · ${it.name} · v${it.number}") }
-    if(!s.active) {
-        versions.forEach { v ->
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("${v.name} · v${v.number}",style=MaterialTheme.typography.titleMedium)
-                    Text("${v.theme} · остановок: ${v.stops.size}")
-                    Text(v.stops.joinToString(" → ") { it.title+" "+it.note })
-                    Row {
-                        Button({ start(v.id) }) { Text("Начать") }
-                        if(versions.first { it.program==v.program }==v)
-                            TextButton({ base=v;name=v.name;theme=v.theme;stops=v.stops;editing=true }) { Text("Изменить") }
-                    }
-                }
-            }
-        }
-    }
+    val imported=remember(revision) { guide.importedRoutes() }
+    if (!editing) RouteShelf(guide,versions,imported,{revision++},{ v ->
+        base=v;name=v.name;theme=v.theme;stops=v.stops;editing=true
+    },start)
     TextButton({ base=null;name="";theme="";stops=s.goals;editing=true }) { Text("Создать программу") }
     if(editing) {
         OutlinedTextField(name,{name=it.take(100)},label={Text("Название")})

@@ -1,0 +1,29 @@
+{
+  "format": "ai-walking-guide.route",
+  "schemaVersion": 1,
+  "id": "688e768e-a3bb-45be-b132-370460b3462f",
+  "revision": 1,
+  "title": "Париж от башни до Трокадеро",
+  "city": "Париж",
+  "language": "ru",
+  "minutes": 35,
+  "distanceM": 1200,
+  "description": "Прогулка через Сену с двумя видами на Эйфелеву башню.",
+  "stops": [
+    {
+      "id": "tower",
+      "placeId": "wd:Q243",
+      "title": "Эйфелева башня",
+      "lat": 48.85837,
+      "lon": 2.29448,
+      "source": "https://en.wikipedia.org/wiki/Eiffel_Tower"
+    },
+    {
+      "id": "palace",
+      "title": "Дворец Шайо",
+      "lat": 48.8621,
+      "lon": 2.2883,
+      "source": "https://en.wikipedia.org/wiki/Palais_de_Chaillot"
+    }
+  ]
+}
