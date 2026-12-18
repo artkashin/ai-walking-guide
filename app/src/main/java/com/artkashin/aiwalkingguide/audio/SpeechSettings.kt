@@ -24,7 +24,11 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
         preview = null
     }
     DisposableEffect(speaker) { onDispose { cancel() } }
-    LaunchedEffect(state.voiceReady) { options = speaker.local.options() }
+    var scan by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.voiceReady, scan) {
+        selected = speaker.local.selected()
+        options = speaker.local.options()
+    }
     fun choose(value: SpeechChoice) {
         cancel()
         speaker.local.choice = value
@@ -32,11 +36,11 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
         error = ""
         guide.refreshVoice()
     }
-    Text("Выберите офлайн-голос Android. Звук создан ИИ. Gemini TTS отключён.")
+    Text("По умолчанию голос создаётся на телефоне без интернета.")
     if (!idle) Text("Завершите воспроизведение перед сменой голоса.")
     val current = options?.find { it.model == selected?.model && it.voice == selected?.voice }
     if (options == null) LinearProgressIndicator()
-    else if (options.isNullOrEmpty()) Text("Установите русский голос на телефоне.")
+    else if (options.isNullOrEmpty()) Text("Русский офлайн-голос не найден. В настройках Android откройте «Синтез речи» → шестерёнка → «Установка голосовых данных» → «Русский». Вернитесь и обновите список.")
     else {
         Text(options.orEmpty().first().model)
         var expanded by remember { mutableStateOf(false) }
@@ -50,13 +54,20 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
             }
         }
     }
+    TextButton(enabled = idle, onClick = {
+        cancel()
+        options = null
+        speaker.local.reconnect()
+        scan++
+        guide.refreshVoice()
+    }) { Text("Обновить список голосов") }
     if (current != null) {
         Delivery.entries.forEach { style ->
             FilterChip(selected = selected?.delivery == style, enabled = idle,
                 onClick = { choose(current.copy(delivery = style)) }, label = { Text(style.label) })
         }
         if (!state.active && idle) {
-            listOf("Короткий пример" to SAMPLE, "Длинный пример" to EXTENDED).forEach { (label, sample) ->
+            listOf("Проверить звук" to SAMPLE, "Длинный пример" to EXTENDED).forEach { (label, sample) ->
                 TextButton(onClick = {
                     cancel()
                     error = ""

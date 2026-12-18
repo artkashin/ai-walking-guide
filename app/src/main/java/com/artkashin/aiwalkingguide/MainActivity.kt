@@ -86,8 +86,11 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         catch (_: Exception) { guide.notice("Нет приложения для открытия ссылки.") }
     }
     fun voiceSettings() {
-        try { context.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-        catch (_: Exception) { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        val opened = listOf("com.android.settings.TTS_SETTINGS", Settings.ACTION_ACCESSIBILITY_SETTINGS,
+            Settings.ACTION_SETTINGS).any { action ->
+            runCatching { context.startActivity(Intent(action)) }.isSuccess
+        }
+        if (!opened) guide.notice("Откройте настройки Android и найдите «Синтез речи».")
     }
     fun navigate(to: GuideDestination) {
         if (destination == GuideDestination.QUESTION && to != destination) {
@@ -373,6 +376,10 @@ private fun GuideSettings(
     open: (String) -> Unit, openVoiceSettings: () -> Unit,
     onNew: () -> Unit, onClear: () -> Unit, onReplay: () -> Unit
 ) {
+    Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
+    SpeechSettings(guide, s)
+    OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }
+    HorizontalDivider()
     Text("ChatGPT и голос",style=MaterialTheme.typography.titleLarge)
     Text(if(s.connected)"Аккаунт ChatGPT подключён. ${if(s.planEnabled)"Разрешение использовать подписку подтверждено." else "Разрешение использовать подписку пока не предоставлено."}" else "Вход через официальный OAuth с PKCE. Пароли, cookie и API-ключи не запрашиваются.")
     if(s.authStatus.isNotBlank())Text("Статус входа: ${s.authStatus}",style=MaterialTheme.typography.bodyMedium)
@@ -401,9 +408,6 @@ private fun GuideSettings(
         Button(onClick={guide.testSubscription()},enabled=s.creditsDisabled && s.model.isNotBlank()) { Text("Проверить связь по подписке") }
     }
     HorizontalDivider()
-    Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
-    SpeechSettings(guide, s)
-    OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }
     Text("Объём рассказа: ${s.detail}. Длительность зависит от содержания.")
     FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Краткий","Обычный","Подробный").forEach { detail -> FilterChip(selected=s.detail==detail,onClick={guide.detail(detail)},label={Text(detail)}) } }
     HorizontalDivider()

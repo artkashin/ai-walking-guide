@@ -14,15 +14,14 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal class AndroidSpeech(private val context: Context) : SpeechProvider {
     private val prefs = context.getSharedPreferences("speech-settings", Context.MODE_PRIVATE)
-    private val ready = CompletableDeferred<Unit>()
+    private var ready = CompletableDeferred<Unit>()
     private val jobs = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
-    private val tts = TextToSpeech(context.applicationContext) { status ->
-        if (status == TextToSpeech.SUCCESS) ready.complete(Unit)
-        else ready.completeExceptionally(ServiceFailure("Синтез речи недоступен."))
-    }
-
-    init {
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+    private var tts = connect(ready)
+    private fun connect(signal: CompletableDeferred<Unit>) = TextToSpeech(context.applicationContext) { status ->
+        if (status == TextToSpeech.SUCCESS) signal.complete(Unit)
+        else signal.completeExceptionally(ServiceFailure("Синтез речи недоступен."))
+    }.apply {
+        setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) = Unit
             override fun onDone(id: String?) { jobs.remove(id)?.complete(Unit) }
             @Deprecated("Android compatibility")
@@ -31,6 +30,14 @@ internal class AndroidSpeech(private val context: Context) : SpeechProvider {
             }
             override fun onStop(id: String?, interrupted: Boolean) { onError(id) }
         })
+    }
+
+    fun reconnect() {
+        cancel()
+        tts.shutdown()
+        ready.cancel()
+        ready = CompletableDeferred()
+        tts = connect(ready)
     }
 
     var choice: SpeechChoice?
@@ -54,15 +61,20 @@ internal class AndroidSpeech(private val context: Context) : SpeechProvider {
 
     suspend fun options(): List<SpeechChoice> = try {
         withTimeout(15_000) { ready.await() }
-        installed().sortedBy { it.name }.map {
-            SpeechChoice(SpeechSource.ANDROID, tts.defaultEngine, it.name, Delivery.NORMAL, it.locale.toLanguageTag())
+        val engine = tts.defaultEngine ?: throw ServiceFailure("Нет движка синтеза речи.")
+        installed().sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale.country == "RU" }
+            .thenByDescending { it.quality }.thenBy { it.latency }.thenBy { it.name }).map {
+            SpeechChoice(SpeechSource.ANDROID, engine, it.name, Delivery.NORMAL, it.locale.toLanguageTag())
         }
     } catch (_: ServiceFailure) { emptyList() }
       catch (_: TimeoutCancellationException) { emptyList() }
 
     suspend fun selected(): SpeechChoice? {
-        val saved = choice ?: return null
-        return options().find { it.model == saved.model && it.voice == saved.voice }?.copy(delivery = saved.delivery)
+        val available = options()
+        val saved = choice
+        val resolved = offlineChoice(available, saved) ?: return null
+        if (saved != resolved) choice = resolved
+        return resolved
     }
 
     fun version(engine: String): Int = try {
@@ -98,4 +110,12 @@ internal class AndroidSpeech(private val context: Context) : SpeechProvider {
     }
 
     fun release() = tts.shutdown()
+}
+
+
+// Only installed, offline Russian Android voices enter this ordered list.
+internal fun offlineChoice(available: List<SpeechChoice>, saved: SpeechChoice?): SpeechChoice? {
+    val local = available.filter { it.source == SpeechSource.ANDROID && it.locale.substringBefore('-') == "ru" }
+    return (local.find { it.model == saved?.model && it.voice == saved.voice } ?: local.firstOrNull())
+        ?.copy(delivery = saved?.delivery ?: Delivery.NORMAL)
 }
