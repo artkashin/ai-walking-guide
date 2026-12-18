@@ -14,10 +14,11 @@ class FreeModeTest {
             val store=TourStore(runner.targetContext,"free-replay.db")
             store.clear()
             var now=0L
+            val spoken = mutableListOf<String>()
             val audible=mutableListOf<Pair<Long,String>>()
             val guide=TourController(runner.targetContext,store) { events ->
                 object: NarrationAudio {
-                    override suspend fun prepare(text:String)=listOf(File("fixture"))
+                    override suspend fun prepare(text:String): List<File> { spoken.add(text); return listOf(File("fixture")) }
                     override fun play(files:List<File>,id:String,title:String) {
                         events.state(PlaybackState(id,title,PlaybackPhase.PLAYING,0,5000))
                         audible.add(now to title)
@@ -54,6 +55,7 @@ class FreeModeTest {
                         previousFix=places.firstOrNull()?.position,pois=places,excluded=guide.state.value.excluded)
                     state.value.dispatchNearby(now,now,false) { guide.narrate(it,false) }
                 }
+                assertEquals(listOf("Это Hall.\n\n" + a.extract, "Это Garden.\n\n" + b.extract), spoken)
                 assertEquals(listOf(120000L to "Hall",7080000L to "Garden"),audible)
             } finally { guide.release() }
         }

@@ -14,20 +14,26 @@ internal data class SpeechDiagnostics(
     val reportedTokens: Long? = null
 )
 
-/** Called from the main dispatcher. Only an explicit new request can retry a failed prediction. */
-internal class NextStory(private val scope: CoroutineScope) {
+/** Main dispatcher only. Arrival transfers ownership of the running task to the player. */
+internal class NextStory<T>(private val scope: CoroutineScope) {
     private var key: String? = null
-    private var job: Job? = null
+    private var job: Deferred<Result<T>>? = null
 
-    fun offer(id: String?, work: suspend () -> Unit) {
+    fun offer(id: String, work: suspend () -> T) {
         if (key == id) return
         cancel()
         key = id
-        if (id != null) job = scope.launch {
-            try { work() }
+        job = scope.async {
+            try { Result.success(work()) }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* A prediction has no visible state or retry loop. */ }
+            catch (e: Exception) { Result.failure(e) }
         }
+    }
+
+    fun claim(id: String): Deferred<Result<T>>? {
+        if (id != key) return null
+        key = null
+        return job.also { job = null }
     }
 
     fun cancel() {
@@ -91,7 +97,6 @@ internal class SpeechPreparation(
             diagnostics = diagnostics.copy(failures = diagnostics.failures + 1,
                 quotaFailures = diagnostics.quotaFailures + if (quota) 1 else 0)
             trim(pinned)
-            if (quota) throw ServiceFailure("Лимит озвучки исчерпан. Повторите позже.", 429)
             throw e
         } finally {
             diagnostics = diagnostics.copy(preparationMs = (System.nanoTime() - started) / 1_000_000)

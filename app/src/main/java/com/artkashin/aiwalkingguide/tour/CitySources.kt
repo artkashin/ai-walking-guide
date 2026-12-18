@@ -29,7 +29,7 @@ internal class CitySources(json: String) {
                         (names + entry.title).any { it.equals(other.title, ignoreCase = true) })
             }
             // Prefer a usable Wikipedia article over a short guidebook entry.
-            val preferred = if (entry.id.startsWith("odense:visit:")) entry else
+            val preferred = if (entry.source.startsWith("https://www.visitodense.dk/")) entry else
                 matches.firstOrNull { !WalkEditor.reject(it.extract) && it.extract.length >= 100 } ?: entry
             result.removeAll(matches.toSet())
             val aliases = matches.flatMap { it.aliases + it.id }.toSet() + entry.id

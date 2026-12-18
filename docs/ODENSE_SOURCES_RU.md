@@ -1,12 +1,12 @@
 # Источники для прогулки по Оденсе
 
-В пилоте Wikipedia ищет места по координатам, в том числе на датском. В APK есть ещё семь проверенных точек из двух каталогов. Они появляются без ожидания сетевого ответа. Дополнительные сайты не получают координаты. Для нового рассказа через ChatGPT по-прежнему нужно подключение.
+В пилоте Wikipedia ищет места по координатам, в том числе на датском. В APK есть ещё девять проверенных точек из двух каталогов. Они появляются без ожидания сетевого ответа. Дополнительные сайты не получают координаты. Для нового рассказа через ChatGPT по-прежнему нужно подключение.
 
 ## Местные источники
 
 | Источник | Что искать | Статус |
 | --- | --- | --- |
-| [VisitOdense](https://www.visitodense.dk/) | Объекты, связанные с Андерсеном, небольшие памятники и здания | Включены четыре точки ниже |
+| [VisitOdense](https://www.visitodense.dk/) | Объекты, связанные с Андерсеном, небольшие памятники и здания | Включены шесть точек ниже |
 | [Museum Odense](https://museumodense.dk/viden/) | Исследования истории улиц, быта и застройки | Кандидат для проверки фактов |
 | [Фотоколлекция Museum Odense](https://samlinger.museumodense.dk/billeder), [Arkiv.dk](https://arkiv.dk/) | Датированные снимки с адресом и направлением съёмки | Кандидаты, права проверять для каждого снимка |
 | [Historisk Atlas](https://historiskatlas.dk/) | Старые карты, исчезнувшие объекты и локальные истории | Кандидат для поиска точек |
@@ -18,6 +18,8 @@
 * [Fattigskolen](https://www.visitodense.dk/fattigskolen-historisk-bygning-gdk664944) — бывшая школа для бедных на Paaskestræde.
 * [Papirbåden](https://www.visitodense.dk/papirbaaden-skulptur-i-odense-aa-gdk638996) — скульптура на воде в Eventyrhaven.
 * [Den standhaftige tinsoldat](https://www.visitodense.dk/den-standhaftige-tinsoldat-gdk633857) — бронзовый солдат на тележке у Overgade.
+* [H.C. Andersens Hus](https://www.visitodense.dk/hc-andersens-hus-gdk1122804) — музей рядом с предполагаемым местом рождения.
+* [H.C. Andersens Barndomshjem](https://www.visitodense.dk/hc-andersens-barndomshjem-gdk631940) — отдельная точка у дома детства.
 
 Пример для будущей проверки изменений улицы — [снимок Fisketorvet 1978 года](https://samlinger.museumodense.dk/billeder/22282) и [описание проекта Fra Gade til By](https://www.odense.dk/presse/pressemeddelelser/pressemeddelelser-2024/odense-modtager-endnu-en-haederspris-for-fra-gade-til-by). Фотографии в сборку не входят.
 

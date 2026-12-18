@@ -14,11 +14,11 @@ import javax.net.ssl.HttpsURLConnection
 internal object GeminiSpeech {
     // Only quota errors share a status with the guide. Authentication failures here
     // must not invalidate the independent ChatGPT account.
-    fun failure(status: Int) = when (status) {
+    fun failure(status: Int, limit: GeminiLimit? = null) = when (status) {
         400 -> ServiceFailure("Gemini отклонил запрос. Проверьте ключ и выбранную модель.")
         401, 403 -> ServiceFailure("Нет доступа к Gemini TTS. Проверьте разрешения ключа и проекта в AI Studio.")
         404 -> ServiceFailure("Эта модель Gemini недоступна. Выберите другую модель.")
-        429 -> ServiceFailure("Лимит озвучки Gemini исчерпан. Повторите позже или выберите офлайн-голос.", 429)
+        429 -> ServiceFailure((limit ?: GeminiLimit.parse("", null)).explanation, 429)
         in 500..599 -> ServiceFailure("Gemini временно недоступен. Повторите позже или выберите офлайн-голос.")
         else -> ServiceFailure("Ошибка Gemini TTS (HTTP $status).")
     }
@@ -65,12 +65,20 @@ internal object GeminiSpeech {
 internal class ExperimentalGemini : SpeechProvider {
     @Volatile private var credential: String? = null
     @Volatile private var pending: HttpsURLConnection? = null
+    private val attempts = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val requests = attempts.asStateFlow()
+    private val warning = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val restriction = warning.asStateFlow()
+    @Volatile private var retryAt = 0L
     private val authorized = kotlinx.coroutines.flow.MutableStateFlow(false)
     val authorization = authorized.asStateFlow()
     val enabled get() = authorized.value
 
     fun enable(key: String, consent: Boolean) {
         require(consent && GeminiSpeech.keyFormat.matches(key))
+        attempts.value = 0
+        warning.value = null
+        retryAt = 0L
         credential = key
         authorized.value = true
     }
@@ -83,6 +91,8 @@ internal class ExperimentalGemini : SpeechProvider {
 
     override suspend fun synthesize(choice: SpeechChoice, approvedText: String, output: File) {
         val key = credential ?: throw ServiceFailure("Gemini TTS выключен.")
+        val remaining = retryAt - android.os.SystemClock.elapsedRealtime()
+        if (remaining > 0) throw ServiceFailure("Gemini TTS временно ограничен. Повторите через ${(remaining + 999) / 1000} с.", 429)
         val payload = GeminiSpeech.request(choice, approvedText).toString().toByteArray()
         withContext(Dispatchers.IO) {
             val c = URL("https://generativelanguage.googleapis.com/v1beta/interactions")
@@ -100,9 +110,29 @@ internal class ExperimentalGemini : SpeechProvider {
                 c.setRequestProperty("x-goog-api-key", key)
                 ensureActive()
                 if (credential !== key) throw CancellationException()
+                attempts.value += 1
                 c.outputStream.use { it.write(payload) }
                 val status = c.responseCode
+                if (status == 429) {
+                    val body = runCatching { c.errorStream?.bufferedReader()?.use { reader ->
+                        val buffer = CharArray(16384)
+                        var used = 0
+                        while (used < buffer.size) {
+                            val count = reader.read(buffer, used, buffer.size - used)
+                            if (count <= 0) break
+                            used += count
+                        }
+                        String(buffer, 0, used)
+                    } }.getOrNull().orEmpty()
+                    ensureActive()
+                    if (credential !== key) throw CancellationException()
+                    val limit = GeminiLimit.parse(body, c.getHeaderField("Retry-After"))
+                    retryAt = android.os.SystemClock.elapsedRealtime() + (limit.seconds ?: 60) * 1000L
+                    warning.value = limit.explanation
+                    throw GeminiSpeech.failure(status, limit)
+                }
                 if (status !in 200..299) throw GeminiSpeech.failure(status)
+                warning.value = null
                 val bytes = ByteArrayOutputStream()
                 c.inputStream.use { input ->
                     val buffer = ByteArray(16384)

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.artkashin.aiwalkingguide.GuideApp
@@ -19,12 +20,24 @@ class GuideService: Service() {
     private val guide get()=(application as GuideApp).guide
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var promoted=false
+    private val cpu by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AIWalkingGuide:StoryPreparation")
+            .apply { setReferenceCounted(false) }
+    }
+    private fun releaseCpu() { if (cpu.isHeld) cpu.release() }
     override fun onBind(intent: Intent?): IBinder?=null
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("tour","Прогулка с гидом",NotificationManager.IMPORTANCE_LOW))
+        // Keep only the CPU awake during active network/synthesis work, never for a whole walk.
         scope.launch {
-            guide.state.map{listOf(it.voice,it.playback.phase,it.playback.title,it.playback.durationMs>0,it.active,it.automatic,it.automaticHeld)}.distinctUntilChanged().collect {
+            guide.state.map { it.needsPreparationCpu }.distinctUntilChanged().collect { working ->
+                if (working) cpu.acquire(120_000L) else releaseCpu()
+            }
+        }
+        scope.launch {
+            guide.state.map{listOf(it.preparingAhead,it.voice,it.playback.phase,it.playback.title,it.playback.durationMs>0,it.active,it.automatic,it.automaticHeld)}.distinctUntilChanged().collect {
                 if(promoted)try{getSystemService(NotificationManager::class.java).notify(42,notification())}catch(_: SecurityException){}
             }
         }
@@ -34,7 +47,8 @@ class GuideService: Service() {
         val s=guide.state.value
         val microphone=if(micStarting)"Запускаем локальный микрофон…" else if(s.voice.enabled)
             "Микрофон: ${s.voice.phase.label}" else "Микрофон выключен"
-        val text=listOf(s.playback.phase.label.takeIf{s.playback.title.isNotBlank()},microphone).filterNotNull().joinToString(" · ")
+        val text=listOf(s.preparingAhead?.let { "Заранее готовим «$it»" },
+            s.playback.phase.label.takeIf{s.playback.title.isNotBlank()},microphone).filterNotNull().joinToString(" · ")
         val builder=NotificationCompat.Builder(this,"tour").setSmallIcon(R.drawable.ic_guide)
             .setContentTitle(s.playback.title.ifBlank{"Гид рядом — прогулка идёт"})
             .setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -76,5 +90,9 @@ class GuideService: Service() {
         }
         return START_NOT_STICKY
     }
-    override fun onDestroy(){promoted=false;scope.cancel();guide.stop();getSystemService(NotificationManager::class.java).cancel(42);super.onDestroy()}
+    override fun onDestroy(){promoted=false;scope.cancel();releaseCpu();guide.stop();getSystemService(NotificationManager::class.java).cancel(42);super.onDestroy()}
 }
+
+internal val GuideState.needsPreparationCpu: Boolean
+    get() = active && (preparingAhead != null || playback.phase == PlaybackPhase.GENERATING ||
+        (playback.phase == PlaybackPhase.BUFFERING && playback.durationMs == 0L))
