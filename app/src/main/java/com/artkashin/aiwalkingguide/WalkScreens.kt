@@ -95,6 +95,7 @@ internal fun WalkScreen(
     onStart: () -> Unit, onAutomatic: () -> Unit, onRecover: () -> Unit, onStop: () -> Unit,
     onDirections: (Poi) -> Unit, onNarrate: (Poi, String?) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
     onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?,
+    onAutoMetres: (Int) -> Unit = {},
     trackMap: @Composable () -> Unit = {}
 ) {
     Text("Гид рядом", style = MaterialTheme.typography.headlineMedium)
@@ -108,6 +109,7 @@ internal fun WalkScreen(
             s.automatic -> "Автоматические рассказы включены"
             else -> "Автоматический гид выключен"
         }, style = MaterialTheme.typography.titleMedium)
+        AutoRadiusButton(s.autoMetres, onAutoMetres)
         val blocker = s.inferenceBlocker
         Text(when {
             s.questionBusy -> "Готовим ответ гида…"
@@ -123,7 +125,7 @@ internal fun WalkScreen(
             s.position.accuracy > 15 -> "Ждём более точную позицию GPS (сейчас ±${s.position.accuracy.toInt()} м)."
             s.busy -> "Ищем места поблизости…"
             s.automatic -> if (s.pois.none { it.id !in s.excluded && it.aliases.none(s.excluded::contains) })
-                "Новых мест для рассказа пока нет." else "Рассказ начнётся после двух замеров в пределах ${GuidePolicy.AUTO_METRES} м."
+                "Новых мест для рассказа пока нет." else "Рассказ начнётся после двух замеров в пределах ${s.autoMetres} м."
             else -> "Можно выбрать рассказ вручную."
         })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -153,6 +155,7 @@ internal fun WalkScreen(
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text(place.title, style = MaterialTheme.typography.titleMedium)
+                Text(place.sourceLabel(), style = MaterialTheme.typography.bodySmall)
                 Directions(place, s, onDirections)
                 if (heard) Text("Прослушано", style = MaterialTheme.typography.bodySmall)
                 StoryButtons(place, s, onChoose = onNarrate)
@@ -271,4 +274,35 @@ private fun Directions(place: Poi, s: GuideState, onDirections: (Poi) -> Unit) {
     TextButton(onClick = { onDirections(place) }, enabled = !s.replay) {
         Text((distance?.let { "$it м по прямой · " } ?: "") + "Маршрут пешком")
     }
+}
+
+@Composable
+internal fun AutoRadiusButton(metres: Int, onSave: (Int) -> Unit) {
+    var draft by remember(metres) { mutableStateOf<Int?>(null) }
+    OutlinedButton(onClick = { draft = metres }) { Text("Радиус автостарта · $metres м") }
+    val value = draft ?: return
+    val radii = GuidePolicy.autoRadii
+    AlertDialog(
+        onDismissRequest = { draft = null },
+        title = { Text("Радиус автостарта · $value м") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Гид начнёт готовить рассказ после двух замеров GPS в этом радиусе. Перед озвучкой расстояние проверяется снова.")
+                Slider(
+                    value = value.toFloat(),
+                    onValueChange = { n -> draft = radii.minBy { kotlin.math.abs(it - n) } },
+                    valueRange = radii.first.toFloat()..radii.last.toFloat(),
+                    steps = radii.count() - 2
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    OutlinedButton({ draft = value - radii.step }, enabled = value > radii.first) { Text("−5 м") }
+                    OutlinedButton({ draft = value + radii.step }, enabled = value < radii.last) { Text("+5 м") }
+                }
+                TextButton({ draft = GuidePolicy.AUTO_METRES }) { Text("По умолчанию · ${GuidePolicy.AUTO_METRES} м") }
+                Text("При малом радиусе GPS может пропустить место. Список «Рядом» не изменится.")
+            }
+        },
+        confirmButton = { Button({ draft = null; onSave(value) }) { Text("Применить") } },
+        dismissButton = { TextButton({ draft = null }) { Text("Отмена") } }
+    )
 }

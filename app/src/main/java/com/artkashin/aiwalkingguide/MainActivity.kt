@@ -288,6 +288,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                 ) {
                     when (destination) {
                         GuideDestination.WALK -> WalkScreen(s,
+                            onAutoMetres = guide::setAutoMetres,
                             onStart = { request = AccessRequest.WALK },
                             onAutomatic = {
                                 if (s.automatic && !s.automaticHeld) guide.automatic(false)
@@ -402,7 +403,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     if (textSheet) ReadingDialog(s.selectedNarration?.title.orEmpty(), s.selectedNarration?.text.orEmpty(), { textSheet = false })
     placeDetails?.let { place ->
         ReadingDialog(place.title, place.extract, { placeDetails = null }) {
-            TextButton(onClick = { open(place.source) }) { Text("Wikipedia · CC BY-SA") }
+            TextButton(onClick = { open(place.source) }) { Text(place.sourceLabel()) }
             TextButton(onClick = { guide.addGoal(place, true); placeDetails = null }, enabled = !s.replay) { Text("Добавить в маршрут") }
         }
     }
@@ -443,6 +444,7 @@ private fun GuideSettings(
     open: (String) -> Unit, openVoiceSettings: () -> Unit,
     onNew: () -> Unit, onClear: () -> Unit, onReplay: () -> Unit
 ) {
+    AutoRadiusButton(s.autoMetres, guide::setAutoMetres)
     Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
     SpeechSettings(guide, s)
     OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }

@@ -141,9 +141,11 @@ class PlaybackControllerTest {
         context.deleteDatabase(dbName)
         try {
             val first=GuidePreferences(prefs)
+            first.autoMetres = 35
             first.saveModel("account-a","model-a")
             first.saveModel("account-b","model-b")
             val restored=GuidePreferences(context.getSharedPreferences("process-recreation-fixture",android.content.Context.MODE_PRIVATE))
+            assertEquals(35, restored.autoMetres)
             assertEquals("model-a",restored.model("account-a"))
             assertEquals("model-b",restored.model("account-b"))
             assertNull(restored.model("account-c"))
