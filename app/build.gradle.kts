@@ -24,19 +24,6 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = true
-    }
-    buildTypes {
-        debug {
-            val personal = providers.gradleProperty("personalTts").orNull == "true"
-            buildConfigField("boolean", "PERSONAL_TTS", personal.toString())
-            if (personal) {
-                applicationIdSuffix = ".lab"
-                manifestPlaceholders["guideLabel"] = "Гид рядом · Тест"
-                manifestPlaceholders["returnScheme"] = "aiwalkingguidelab"
-            }
-        }
-        release { buildConfigField("boolean", "PERSONAL_TTS", "false") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

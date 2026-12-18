@@ -1,6 +1,5 @@
 package com.artkashin.aiwalkingguide.audio
 
-import com.artkashin.aiwalkingguide.BuildConfig
 import com.artkashin.aiwalkingguide.net.ServiceFailure
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -55,7 +54,7 @@ internal class ExperimentalGemini : SpeechProvider {
     val enabled get() = credential != null
 
     fun enable(key: String, freeProject: Boolean, consent: Boolean) {
-        require(BuildConfig.PERSONAL_TTS && freeProject && consent && key.matches(Regex("[A-Za-z0-9_-]{20,256}")))
+        require(freeProject && consent && key.matches(Regex("[A-Za-z0-9_-]{20,256}")))
         credential = key
     }
     fun disable() {

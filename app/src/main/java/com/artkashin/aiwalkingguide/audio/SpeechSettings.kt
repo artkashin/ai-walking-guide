@@ -4,7 +4,6 @@ import androidx.compose.material3.*
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
-import com.artkashin.aiwalkingguide.BuildConfig
 import androidx.compose.runtime.*
 import com.artkashin.aiwalkingguide.net.ServiceFailure
 import com.artkashin.aiwalkingguide.tour.GuideState
@@ -52,9 +51,9 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
     }
     Text("По умолчанию голос создаётся на телефоне без интернета.")
     if (!idle) Text("Завершите воспроизведение перед сменой голоса.")
-    if (BuildConfig.PERSONAL_TTS && !cloud) {
+    if (!cloud) {
         var expand by remember { mutableStateOf(false) }
-        TextButton(onClick = { expand = !expand }) { Text("Gemini TTS · эксперимент") }
+        OutlinedButton(onClick = { expand = !expand }) { Text(if (expand) "Скрыть настройки Gemini TTS" else "Подключить Gemini TTS") }
         if (expand) {
             var key by remember { mutableStateOf("") }
             var free by remember { mutableStateOf(false) }

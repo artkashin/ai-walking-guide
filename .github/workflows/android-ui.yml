@@ -1,11 +1,6 @@
 name: Android emulator smoke test
 on:
   workflow_dispatch:
-    inputs:
-      personal_tts:
-        type: boolean
-        description: Test the isolated personal developer build
-        default: false
 permissions:
   contents: read
 jobs:
@@ -29,8 +24,6 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ORG_GRADLE_PROJECT_personalTts: ${{ inputs.personal_tts && 'true' || 'false' }}
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
