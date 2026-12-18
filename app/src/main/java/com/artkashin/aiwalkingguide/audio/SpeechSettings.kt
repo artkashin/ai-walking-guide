@@ -2,7 +2,10 @@ package com.artkashin.aiwalkingguide.audio
 
 import androidx.compose.material3.*
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineStart
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -16,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SpeechSettings(guide: TourController, state: GuideState) {
     val speaker = guide.speechSettings ?: return
@@ -91,7 +95,7 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
             guide.refreshVoice()
         }) { Text("Отключить Gemini и вернуться к офлайн-голосу") }
         Text("Сравните на одном отрывке. Выбор для пробы не меняет рассказчика.")
-        Row {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SpeechSource.entries.forEach { source ->
                 FilterChip(selected = draft.source == source, enabled = idle, onClick = {
                     cancel()
@@ -102,8 +106,20 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
     }
     val current = draft.current
     if (draft.source == SpeechSource.GEMINI && current != null) {
-        VoiceMenu("Модель", current.model, GeminiSpeech.models, idle) { choose(current.copy(model = it)) }
-        VoiceMenu("Голос", current.voice, GeminiSpeech.voices, idle) { choose(current.copy(voice = it)) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GeminiSpeech.models.forEach { model ->
+                FilterChip(selected = current.model == model, enabled = idle,
+                    onClick = { choose(current.copy(model = model)) },
+                    label = { Text(if ("lite" in model) "Flash Lite" else "Flash") })
+            }
+        }
+        Text("Голос для пробы", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GeminiSpeech.voices.forEach { name ->
+                FilterChip(selected = current.voice == name, enabled = idle,
+                    onClick = { choose(current.copy(voice = name)) }, label = { Text(name) })
+            }
+        }
     } else {
         if (options == null) LinearProgressIndicator()
         else if (options.isNullOrEmpty()) Text("Русский офлайн-голос не найден. В настройках Android откройте «Синтез речи» → шестерёнка → «Установка голосовых данных» → «Русский». Вернитесь и обновите список.")
@@ -134,7 +150,7 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
     }
     if (state.active) Text("Для проверки звука завершите прогулку.")
     if (current != null) {
-        Row {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Delivery.entries.forEach { style ->
                 FilterChip(selected = current.delivery == style, enabled = idle,
                     onClick = { choose(current.copy(delivery = style)) }, label = { Text(style.label) })

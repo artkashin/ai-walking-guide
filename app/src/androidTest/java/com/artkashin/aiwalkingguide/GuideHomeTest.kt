@@ -73,13 +73,14 @@ class GuideHomeTest {
             compose.runOnIdle { speaker.gemini.enable("fixture".repeat(4), true, true) }
             compose.onNodeWithContentDescription("Ещё").performClick()
             compose.onNodeWithText("Настройки").performClick()
-            compose.onNodeWithText("Голос · ${saved.voice} ▾").performScrollTo().performClick()
-            compose.onNodeWithText(trial).performClick()
+            compose.onNodeWithText(saved.voice).assertIsSelected()
+            compose.onNodeWithText(trial).performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithText(trial).assertIsSelected()
             compose.onNodeWithText("Применить голос").performScrollTo().assertIsEnabled()
             compose.onNodeWithText("Офлайн").performScrollTo().performClick()
             compose.runOnIdle { check(speaker.gemini.enabled && speaker.cloud == saved) }
             compose.onNodeWithText("Gemini").performScrollTo().performClick()
-            compose.onNodeWithText("Голос · $trial ▾").assertExists()
+            compose.onNodeWithText(trial).assertIsSelected()
             compose.onNodeWithText("Применить голос").performScrollTo().performClick()
             compose.runOnIdle { check(speaker.cloud.voice == trial) }
             compose.onNodeWithText("Отключить Gemini и вернуться к офлайн-голосу").performScrollTo().performClick()
