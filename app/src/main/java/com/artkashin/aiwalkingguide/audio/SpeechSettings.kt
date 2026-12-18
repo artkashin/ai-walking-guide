@@ -54,11 +54,16 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
     DisposableEffect(speaker, cloud, idle, state.active) { onDispose { cancel() } }
     var scan by remember { mutableIntStateOf(0) }
     LaunchedEffect(scan, cloud, state.voiceReady) {
-        appliedLocal = speaker.liveChoice()
+        val live = speaker.liveChoice()
+        appliedLocal = live
+        fun resetLocal() {
+            draft = draft.copy(local = live, source = if (draft.source == SpeechSource.GEMINI) draft.source else live.source)
+        }
+        if (draft.local == null) resetLocal()
         options = speaker.local.options()
         val previous = draft.local
         val valid = previous?.source == SpeechSource.PIPER || options.orEmpty().any { it.model == previous?.model && it.voice == previous.voice }
-        if (!valid) draft = draft.copy(local = appliedLocal, source = if (draft.source == SpeechSource.GEMINI) draft.source else appliedLocal!!.source)
+        if (!valid) resetLocal()
     }
     fun choose(value: SpeechChoice) {
         cancel()
@@ -217,6 +222,10 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
                                 delay(250)
                             }
                         } catch (e: CancellationException) { throw e }
+                        catch (_: LinkageError) {
+                            status = ""
+                            error = "Не удалось загрузить встроенный голос. Выберите Android TTS."
+                        }
                         catch (e: Exception) {
                             if (preview == coroutineContext[Job]) {
                                 status = ""
