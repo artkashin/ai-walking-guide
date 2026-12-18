@@ -294,6 +294,13 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val goals=db.remaining(session,p)
         mutable.update{it.copy(goals=goals)}
     }
+    private suspend fun <T> optionalSource(load: suspend () -> T?): T? {
+        if (!searchConsent()) return null
+        return try { withTimeoutOrNull(3500) { load() } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+
     fun narrate(raw: Poi,manual: Boolean=true) {
         val s=state.value
         if(s.replay) { notice("Реплей проверяет память и маршрут; сетевые запросы отключены.");return }
@@ -319,16 +326,36 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         storyJob=scope.launch {
             try {
                 val cache=textCache(p,s)
-                val text=archived?.text ?: if(cache.exists())cache.readText() else account.generate(s.model, StoryPrompts.story(p, s.detail))
+                var origin = p
+                val text=archived?.text ?: if(cache.exists())cache.readText() else {
+                    suspend fun write(material: Poi): String {
+                        ensureActive()
+                        if (generation != epoch) throw CancellationException()
+                        if (state.value.inferenceBlocker != null) throw ServiceFailure("Проверьте доступ к ChatGPT.")
+                        return account.generate(s.model, StoryPrompts.story(material, s.detail))
+                    }
+                    if (p.id.startsWith("art:")) write(p) else {
+                        val article = optionalSource { wiki.storyMaterial(p) }
+                        val (used, result) = WalkEditor.choose(article?.primary ?: p, {
+                            article?.let { optionalSource { wiki.alternate(it) } }
+                        }) { write(it) }
+                        origin = used
+                        result
+                    }
+                }
                 if(epoch!=generation)return@launch
-                if (archived == null) { cache.writeText(text);trimTextCache(cache.parentFile!!) }
                 if(text.trim().trimEnd('.').equals("SILENCE",ignoreCase=true)) {
                     if(!manualPlayback)db.state(session,p,NarrationState.SKIPPED)
                     mutable.update{it.copy(current=null,text="",playback=PlaybackState(),message="Ничего нового, заслуживающего рассказа. Гид молчит.")}
                     voiceEngine.setOutputBusy(false)
                     refreshMemory();scheduleAutomatic();return@launch
                 }
-                val item=archived?:NarrationItem(p.id,p,text,if(p.id.startsWith("art:"))"MUSEUM" else "POI")
+                // An alternate source must keep its own attribution in the session archive.
+                if (archived == null && origin.source == p.source) {
+                    cache.writeText(text)
+                    trimTextCache(cache.parentFile!!)
+                }
+                val item=archived?:NarrationItem(p.id,origin,text,if(p.id.startsWith("art:"))"MUSEUM" else "POI")
                 synthesizeAndPlay(item,epoch,playbackId,automaticSession=if (manual) null else session)
             } catch(e: CancellationException) { throw e }
             catch(e: Exception) { if(epoch==generation) { requestFailed(e);skip(true) } }

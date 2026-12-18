@@ -52,6 +52,9 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
     }
     Text("По умолчанию голос создаётся на телефоне без интернета.")
     if (!idle) Text("Завершите воспроизведение перед сменой голоса.")
+    if (!BuildConfig.PERSONAL_TTS) {
+        Text("Gemini TTS доступен только в отдельной сборке «Гид рядом · Тест». Здесь используется голос Android.")
+    }
     if (BuildConfig.PERSONAL_TTS && !cloud) {
         var expand by remember { mutableStateOf(false) }
         TextButton(onClick = { expand = !expand }) { Text("Gemini TTS · эксперимент") }

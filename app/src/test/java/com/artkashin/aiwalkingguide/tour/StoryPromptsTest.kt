@@ -21,6 +21,8 @@ class StoryPromptsTest {
         val photo = StoryPrompts.story(place.copy(id="art:1", extract="Рука касается ткани"), "Обычный")
         assertTrue(street.contains("Мост перестроили"))
         assertFalse(street.contains("экспонат"))
+        assertTrue(street.contains("численность населения"))
+        assertTrue(street.contains("вакансии"))
         assertTrue(photo.contains("Рука касается ткани"))
         assertTrue(photo.contains("гипотезой"))
         for (request in listOf(street, photo)) {

@@ -41,8 +41,9 @@ object GuideHttp {
             }+" HTTP ${c.responseCode}."+(code?.let{" Код сервера: $it."}?: ""),c.responseCode)
         }
     }
-    suspend fun json(url: String, body: String?=null, token: String?=null, form: Boolean=false): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun json(url: String, body: String?=null, token: String?=null, form: Boolean=false, timeoutMs: Int?=null): JSONObject = withContext(Dispatchers.IO) {
         val c=connection(url,token)
+        if (timeoutMs != null) { c.connectTimeout=timeoutMs; c.readTimeout=timeoutMs }
         try {
             if(body!=null) { c.requestMethod="POST";c.doOutput=true;c.setRequestProperty("Content-Type",if(form) "application/x-www-form-urlencoded" else "application/json");c.outputStream.use{it.write(body.toByteArray())} }
             check(c)
@@ -96,6 +97,36 @@ object GuideHttp {
 }
 
 class WikipediaPois {
+    internal data class Article(val primary: Poi, val language: String, val linkedTitle: String)
+
+    private suspend fun article(lang: String, key: String, value: String): JSONObject {
+        val params = mapOf("action" to "query", "format" to "json", "formatversion" to "2",
+            "prop" to "extracts|langlinks|info", key to value, "explaintext" to "1", "exsectionformat" to "wiki",
+            "lllang" to if (lang == "ru") "en" else "ru", "inprop" to "url")
+        val data = GuideHttp.json("https://$lang.wikipedia.org/w/api.php?${GuideHttp.query(params)}", timeoutMs = 2500)
+        return data.getJSONObject("query").getJSONArray("pages").getJSONObject(0)
+    }
+
+    internal suspend fun storyMaterial(p: Poi): Article? {
+        val (lang, id) = WalkSource.pageId(p) ?: return null
+        val page = article(lang, "pageids", id)
+        if (page.optString("pageid") != id || page.optString("title") != p.title) return null
+        val other = if (lang == "ru") "en" else "ru"
+        val link = page.optJSONArray("langlinks")?.optJSONObject(0)
+        val title = link?.takeIf { it.optString("lang") == other }?.optString("title").orEmpty()
+        return Article(p.copy(extract = WalkSource.select(page.optString("extract"), p.extract)), other, title)
+    }
+
+    internal suspend fun alternate(a: Article): Poi? {
+        if (a.linkedTitle.isBlank() || '|' in a.linkedTitle) return null
+        val page = article(a.language, "titles", a.linkedTitle)
+        val url = page.optString("fullurl")
+        if (page.optString("title") != a.linkedTitle || !url.startsWith("https://${a.language}.wikipedia.org/wiki/")) return null
+        val body = page.optString("extract")
+        val lead = body.substringBefore("\n==").take(1200)
+        return a.primary.copy(source = url, extract = WalkSource.select(body, lead))
+    }
+
     suspend fun nearby(position: Position): List<Poi> {
         val ru=try { search(position,"ru") } catch(e: CancellationException) { throw e } catch(_: Exception) { emptyList() }
         if(ru.size>=4)return ru
