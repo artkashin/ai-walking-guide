@@ -23,7 +23,7 @@ class GeminiSpeechTest {
             assertEquals(EXTENDED, content.getJSONObject(0).getString("text"))
             assertEquals(voice, request.getJSONObject("generation_config").getJSONArray("speech_config")
                 .getJSONObject(0).getString("voice"))
-            assertEquals(setOf("store","input","model","response_format","generation_config"), request.keySet())
+            assertEquals(setOf("store","input","model","response_format","generation_config"), request.keys().asSequence().toSet())
         }
     }
     @Test fun acceptsOnlyCompletedAudio() {
