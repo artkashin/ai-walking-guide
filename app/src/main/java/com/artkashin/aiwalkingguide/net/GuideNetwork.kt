@@ -129,7 +129,6 @@ class WikipediaPois {
 
     suspend fun nearby(position: Position): List<Poi> {
         val ru=try { search(position,"ru") } catch(e: CancellationException) { throw e } catch(_: Exception) { emptyList() }
-        if(ru.size>=4)return ru
         val en=try { search(position,"en") } catch(e: CancellationException) { throw e } catch(e: Exception) {
             if(ru.isEmpty())throw e else emptyList()
         }
@@ -137,9 +136,9 @@ class WikipediaPois {
     }
     private suspend fun search(p: Position,lang: String): List<Poi> {
         val params=mapOf("action" to "query","format" to "json","formatversion" to "2","generator" to "geosearch",
-            "ggscoord" to "${p.lat}|${p.lon}","ggsradius" to "1200","ggslimit" to "20","ggsnamespace" to "0",
+            "ggscoord" to "${p.lat}|${p.lon}","ggsradius" to "2000","ggslimit" to "20","ggsnamespace" to "0",
             "prop" to "extracts|coordinates|pageprops|info","exintro" to "1","explaintext" to "1","exchars" to "1200","inprop" to "url")
-        val result=GuideHttp.json("https://$lang.wikipedia.org/w/api.php?${GuideHttp.query(params)}")
+        val result=GuideHttp.json("https://$lang.wikipedia.org/w/api.php?${GuideHttp.query(params)}", timeoutMs = 6000)
         if(result.has("error")) throw ServiceFailure("Поиск Wikipedia временно недоступен.")
         val pages=result.optJSONObject("query")?.optJSONArray("pages")?:return emptyList()
         return (0 until pages.length()).mapNotNull { i ->

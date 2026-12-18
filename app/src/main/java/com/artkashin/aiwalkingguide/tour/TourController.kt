@@ -33,6 +33,7 @@ data class GuideState(
     val feedback: GuideFeedback?=null,val voice: VoiceState=VoiceState(),val voiceModelReady: Boolean=false,val modelDownload: Int?=null,val questionBusy: Boolean=false,val questionDraft: String="",
     val heardTopics: List<NarrationItem> = emptyList(),val voiceTurns: List<VoiceTurn> = emptyList(),
     val savedNarrations: List<NarrationItem> = emptyList(),val playback: PlaybackState=PlaybackState(),val selectedNarration: NarrationItem?=null,val listened: Set<String> = emptySet(),
+    val previousFix: Position?=null, val gpsUncertain: Boolean=false,
     val busy: Boolean=false,val current: Poi?=null,val text: String="",val playing: Boolean=false,val resumable: Boolean=false,
     val connected: Boolean=false,val planEnabled: Boolean=false,val authStatus: String="",val authenticating: Boolean=false,val models: List<Pair<String,String>> = emptyList(),val model: String="",
     val automatic: Boolean=false,val automaticHeld: Boolean=false,val questionOpen: Boolean=false,
@@ -66,6 +67,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         {notice("Гид слушает команду после фразы пробуждения.")},
         {handleVoiceCommand(it)},
         {message->mutable.update{it.copy(voice=it.voice.copy(enabled=false,phase=VoicePhase.ERROR,error=message))};notice(message)})
+    private var fixes = WalkingFixes()
     private val location=PhoneLocation(context,{onPosition(it)},{notice(it)})
     private var manualPlayback=false
     private var requestedLength: String? = null
@@ -109,8 +111,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             listened = db.listened(session, stories), savedNarrations = stories,
             heardTopics = db.heardTopics(session), voiceTurns = db.voiceTurns(session)) }
     }
-    fun consentSearch(value: Boolean) { prefs.edit().putBoolean("wiki-consent",value).apply() }
-    fun searchConsent()=prefs.getBoolean("wiki-consent",false)
+    fun consentSearch(value: Boolean) { prefs.edit().putBoolean("wiki-local-track-consent",value).apply() }
+    fun searchConsent()=prefs.getBoolean("wiki-local-track-consent",false)
     fun billingConfirmed(value: Boolean) {
         mutable.update{it.copy(creditsDisabled=value)}
         if(!value) { skip();cancelMuseum() }
@@ -141,8 +143,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun start(automatic: Boolean=false) {
         if(!searchConsent()) { notice("Сначала разрешите поиск Wikipedia по текущей позиции.");return }
         if(state.value.active)return
+        fixes = WalkingFixes()
         lastFix=0
-        mutable.update{it.copy(active=true,automatic=automatic && it.inferenceBlocker==null,automaticHeld=false,replay=false,position=null,pois=emptyList(),message="Ждём свежую позицию GPS…")}
+        mutable.update{it.copy(active=true,previousFix=null,gpsUncertain=false,automatic=automatic && it.inferenceBlocker==null,automaticHeld=false,replay=false,position=null,pois=emptyList(),message="Ждём свежую позицию GPS…")}
         searchPosition=null
         db.running(session,true)
         location.start()
@@ -177,6 +180,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun reviews()=db.readableDatabase.rawQuery("SELECT id FROM session ORDER BY rowid DESC",null).use {
         buildList { while(it.moveToNext()) add(db.review(it.getString(0))) }
     }
+    internal fun track(id: String) = db.track(id)
+    internal fun hasTrack(id: String) = db.readableDatabase.rawQuery(
+        "SELECT 1 FROM track WHERE session=? LIMIT 1", arrayOf(id)).use { it.moveToFirst() }
     fun stories(id: String)=db.narrations(id)
     fun replayFromJournal(id: String,item: NarrationItem) {
         if(id==session) { playNarrationItem(item);return }
@@ -234,9 +240,16 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
     private fun onPosition(position: Position) {
         if(!state.value.active || state.value.replay)return
-        lastFix=position.fixElapsedRealtimeMs?:android.os.SystemClock.elapsedRealtime()
-        mutable.update{it.copy(position=position)}
-        if(position.accuracy>60) { nextStory.cancel(); mutable.update{it.copy(message="Точность GPS ±${position.accuracy.toInt()} м. Автоматические рассказы ждут более точной позиции.")};return }
+        val point = fixes.accept(position)
+        if (point == null) {
+            nextStory.cancel()
+            mutable.update { it.copy(previousFix = null, gpsUncertain = true) }
+            return
+        }
+        try { db.appendFix(session, point) }
+        catch (_: android.database.sqlite.SQLiteException) { notice("Не удалось сохранить точку прогулки.") }
+        lastFix = position.fixElapsedRealtimeMs ?: return
+        mutable.update { it.copy(position = position, previousFix = fixes.previous, gpsUncertain = false) }
         loadGoals();maybeNarrate()
         if(searchJob?.isActive==true)return
         val now=android.os.SystemClock.elapsedRealtime()
@@ -278,7 +291,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             nextStory.cancel()
             return
         }
-        val next = GuidePolicy.candidate(position, s.pois, s.excluded + listOfNotNull(s.current?.id))
+        val next = GuidePolicy.candidate(position, s.pois, s.excluded + listOfNotNull(s.current?.id), previous = s.previousFix)
         if (next == null) { nextStory.cancel(); return }
         val file = textCache(next, s)
         // Reuse only previously generated text. No speculative ChatGPT or cloud synthesis requests.

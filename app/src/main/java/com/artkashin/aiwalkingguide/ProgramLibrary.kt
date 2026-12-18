@@ -55,7 +55,7 @@ internal fun ProgramLibrary(guide: TourController, s: GuideState, start: (String
                 },enabled=detail.isNotBlank()) { Text("Отметить посещение здесь по GPS") }
             }
         }
-        guide.reviews().filter { it.plan!=null || it.events.isNotEmpty() || it.actual.isNotEmpty() || guide.stories(it.id).isNotEmpty() }.forEach { walk ->
+        guide.reviews().filter { it.plan!=null || it.events.isNotEmpty() || it.actual.isNotEmpty() || guide.hasTrack(it.id) || guide.stories(it.id).isNotEmpty() }.forEach { walk ->
             WalkSummary(guide,walk) { revision++ }
         }
     }
@@ -66,6 +66,7 @@ private fun WalkSummary(guide: TourController, walk: WalkReview, refresh: ()->Un
     var expanded by remember(walk.id) { mutableStateOf(false) }
     TextButton({ expanded=!expanded }) { Text("${walk.plan?.name?:"Свободная прогулка"} · ${walk.id.take(6)}") }
     if(!expanded)return
+    if (guide.hasTrack(walk.id)) TrackMap(guide, walk.id)
     RevisionEditor(guide,walk,refresh)
     walk.plan?.let { Text("План v${it.number} · "+it.stops.joinToString { p->p.title }) }
     Text("Посещения · "+walk.actual.joinToString { it.title }.ifEmpty { "нет отметок" })

@@ -42,7 +42,7 @@ internal fun AccessDialog(
         blocker == InferenceBlocker.MODEL_LOADING -> "Проверяем доступные модели ChatGPT…"
         blocker == InferenceBlocker.MODEL -> s.modelError.ifBlank { "Доступная модель ChatGPT не выбрана." }
         else -> buildString {
-            if (starting && !searchConsent) append("Для поиска мест текущая позиция передаётся Wikipedia. Полный трек не сохраняется. GPS продолжит работать с уведомлением.\n\n")
+            if (starting && !searchConsent) append("Для поиска мест текущая позиция передаётся Wikipedia. Точки пути сохраняются на телефоне до очистки истории. GPS продолжит работать с уведомлением.\n\n")
             if (automatic) append("Гид будет автоматически отправлять факты о новых местах в ChatGPT с использованием лимита подписки, в том числе поверх Google Maps.\n\n")
             if (confirmCredits) append("Подтвердите, что дополнительные кредиты и автопокупки отключены для гида в ChatGPT. Приложение не может проверить это на сервере. Если отключить их нельзя, оставьте AI-запросы выключенными.")
         }.trim()
@@ -61,7 +61,7 @@ internal fun AccessDialog(
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (confirmCredits) TextButton(onClick = onUsage) { Text("Настройки лимитов ChatGPT") }
                 if (starting && !s.replay) {
-                    if (!searchConsent && !needsConfirmation) Text("Для поиска мест GPS-позиция передаётся Wikipedia. Полный трек не сохраняется. Прогулка продолжится с уведомлением.")
+                    if (!searchConsent && !needsConfirmation) Text("Для поиска мест GPS-позиция передаётся Wikipedia. Точки пути сохраняются на телефоне до очистки истории. Прогулка продолжится с уведомлением.")
                     TextButton(onClick = { onConfirm(false, true) }) { Text(if (searchConsent) "Начать без AI" else "Разрешить поиск и начать без AI") }
                 }
             }
@@ -94,7 +94,8 @@ internal fun WalkScreen(
     s: GuideState,
     onStart: () -> Unit, onAutomatic: () -> Unit, onRecover: () -> Unit, onStop: () -> Unit,
     onDirections: (Poi) -> Unit, onNarrate: (Poi, String?) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
-    onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?
+    onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?,
+    trackMap: @Composable () -> Unit = {}
 ) {
     Text("Гид рядом", style = MaterialTheme.typography.headlineMedium)
     if (s.replay) Text(s.replayResult, color = MaterialTheme.colorScheme.error)
@@ -117,11 +118,12 @@ internal fun WalkScreen(
             s.automatic && blocker == InferenceBlocker.MODEL_LOADING -> "Проверяем доступные модели…"
             s.automatic && blocker != null -> "Нужно восстановить доступ к ChatGPT."
             s.automatic && s.voiceReady == false -> "Нужен русский офлайн-голос."
+            s.gpsUncertain -> "Проверяем точность GPS. Автоматические рассказы ждут новой позиции."
             s.position == null -> "Ждём свежую позицию GPS…"
-            s.position.accuracy > 60 -> "Ждём более точную позицию GPS (сейчас ±${s.position.accuracy.toInt()} м)."
+            s.position.accuracy > 15 -> "Ждём более точную позицию GPS (сейчас ±${s.position.accuracy.toInt()} м)."
             s.busy -> "Ищем места поблизости…"
             s.automatic -> if (s.pois.none { it.id !in s.excluded && it.aliases.none(s.excluded::contains) })
-                "Новых мест для рассказа пока нет." else "Ждём подходящего места поблизости."
+                "Новых мест для рассказа пока нет." else "Рассказ начнётся после двух замеров в пределах ${GuidePolicy.AUTO_METRES} м."
             else -> "Можно выбрать рассказ вручную."
         })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -140,8 +142,9 @@ internal fun WalkScreen(
         Text("Следующая цель · ${goal.title} · осталось ${s.goals.size}", style = MaterialTheme.typography.titleSmall)
         Directions(goal, s, onDirections)
     }
+    if (s.active) trackMap()
     if (s.active) com.artkashin.aiwalkingguide.art.WalkIllustration(s)
-    val places = s.pois.sortedBy { s.position?.distance(it.position) ?: 0.0 }
+    val places = remember(s.pois, s.position) { s.position?.let { GuidePolicy.nearby(it, s.pois) } ?: s.pois }
     if (s.active || places.isNotEmpty()) Text("Рядом", style = MaterialTheme.typography.titleLarge)
     if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (s.active) TextButton(onClick = onRetry, enabled = !s.busy && s.position != null) { Text("Обновить места") }

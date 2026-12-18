@@ -293,6 +293,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             },
                             onRecover = { request = AccessRequest.AUTOMATIC },
                             onStop = { stopWalk(true) },
+                            trackMap = { TrackMap(guide, guide.sessionKey(), s.position) },
                             onDirections = { open(GuidePolicy.mapsUrl(it)) },
                             onNarrate = ::narrate, onDetails = { placeDetails = it },
                             onRetry = guide::searchAgain, onCancelQuestion = guide::cancelQuestion, onVoiceSettings = { openChild(GuideDestination.SETTINGS) },

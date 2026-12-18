@@ -86,7 +86,7 @@ class SpeechPreparationTest {
     @Test fun staleOrDistantFixAndLostConsentBlockAutoplay() {
         val p = Poi("one", "story", Position(55.0, 10.0), EXTENDED, "fixture")
         val ready = GuideState(active = true, automatic = true, connected = true, planEnabled = true,
-            creditsDisabled = true, model = "fixture", voiceReady = true, current = p, position = p.position,
+            creditsDisabled = true, model = "fixture", voiceReady = true, current = p, position = p.position, previousFix = p.position,
             playback = PlaybackState(phase = PlaybackPhase.BUFFERING), excluded = setOf(p.id))
         assertTrue(ready.canStartPrepared(p, 0))
         assertFalse(ready.canStartPrepared(p, 30_001))
