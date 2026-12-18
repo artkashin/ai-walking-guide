@@ -193,7 +193,7 @@ internal fun StoryLibrary(s: GuideState, play: (NarrationItem) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RouteScreen(guide: TourController, s: GuideState, open: (String) -> Unit) {
-    val plan = remember(s.goals) { guide.review().plan }
+    val plan = remember(guide.sessionKey()) { guide.review().plan }
     var expanded by remember { mutableStateOf(false) }
     Text(plan?.name ?: "Текущая прогулка",style=MaterialTheme.typography.titleLarge)
     if (s.goals.isEmpty()) Text("Все точки пройдены или пропущены.")

@@ -31,6 +31,7 @@ class RouteTest {
             bad { RouteFormat.read(changed.toByteArray()) }
         }
         bad { RouteFormat.read("<html>".toByteArray()) }
+        bad { RouteFormat.read(sample.decodeToString().replace("48.85837","1e999999999").toByteArray()) }
         bad { ByteArray(MAX_BYTES + 1).inputStream().routeBytes() }
     }
     @Test fun onlyExplicitFieldsLeaveTheDevice() {

@@ -49,7 +49,7 @@ internal object RouteFormat {
                 beginObject()
                 while (hasNext()) {
                     val key = nextName()
-                    require(!obj.has(key)) { "Повтор поля в строке $this" }
+                    require(!obj.has(key)) { "В файле повторяется поле JSON" }
                     obj.add(key, value(depth+1))
                 }
                 endObject()
@@ -60,7 +60,8 @@ internal object RouteFormat {
                 endArray()
             }
             JsonToken.STRING -> JsonPrimitive(nextString())
-            JsonToken.NUMBER -> JsonPrimitive(nextString().also { require(it.length <= 40) }.toBigDecimal())
+            JsonToken.NUMBER -> JsonPrimitive(nextString().also { require(it.length <= 40) }
+                .toBigDecimal().also { require(it.scale() in -100..100) })
             JsonToken.BOOLEAN -> JsonPrimitive(nextBoolean())
             JsonToken.NULL -> { nextNull(); JsonNull.INSTANCE }
             else -> error("Ожидалось значение JSON")

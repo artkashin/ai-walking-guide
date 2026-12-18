@@ -19,6 +19,8 @@ import com.artkashin.aiwalkingguide.tour.*
 import kotlinx.coroutines.*
 import java.io.File
 
+private const val SAMPLE_CATALOG = "https://raw.githubusercontent.com/artkashin/ai-walking-guide/main/docs/routes/v1/catalog.json"
+
 @Composable
 private fun RouteDialog(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
@@ -90,12 +92,12 @@ private fun ExportRoute(plan: ProgramVersion, initialCity: String, close: () -> 
 internal fun RouteShelf(guide: TourController, versions: List<ProgramVersion>, imported: Map<String,Summary>,
     changed: () -> Unit, edit: (ProgramVersion) -> Unit, start: (String) -> Unit) {
     val context = LocalContext.current
-    val activity = context as? MainActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? MainActivity
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("route-catalog",0) }
     val dir = File(context.cacheDir,"catalogs")
     var saved by remember { mutableStateOf(prefs.getString("url","").orEmpty()) }
-    var address by remember { mutableStateOf(saved) }
+    var address by remember { mutableStateOf(saved.ifEmpty { SAMPLE_CATALOG }) }
     var catalog by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var entries by remember { mutableStateOf(emptyList<CatalogEntry>()) }
@@ -106,6 +108,7 @@ internal fun RouteShelf(guide: TourController, versions: List<ProgramVersion>, i
     var share by remember { mutableStateOf<ProgramVersion?>(null) }
     var conflict by remember { mutableStateOf(false) }
     var detailError by remember { mutableStateOf("") }
+    var direct by remember { mutableStateOf("") }
     var showLink by remember { mutableStateOf(false) }
     var limit by remember(query,catalog) { mutableIntStateOf(12) }
 
@@ -148,7 +151,7 @@ internal fun RouteShelf(guide: TourController, versions: List<ProgramVersion>, i
             confirmButton = { TextButton({
                 activity.incomingRoute = null
                 if (incoming.scheme == "content") open(incoming) else {
-                    address=incoming.toString()
+                    direct=incoming.toString()
                     showLink=true
                 }
             }) { Text("Открыть") } },
@@ -158,29 +161,31 @@ internal fun RouteShelf(guide: TourController, versions: List<ProgramVersion>, i
     Text("Выберите прогулку",style=MaterialTheme.typography.headlineSmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(!catalog,{ catalog=false }, label={ Text("Мои") })
-        FilterChip(catalog,{ catalog=true; address=saved }, label={ Text("Каталог") })
+        FilterChip(catalog,{ catalog=true; address=saved.ifEmpty { SAMPLE_CATALOG } }, label={ Text("Каталог") })
     }
     OutlinedTextField(query,{ query=it.take(100) },Modifier.fillMaxWidth(),singleLine=true,
         label={ Text("Город или название") })
     fun matches(text: String) = text.contains(query.trim(),ignoreCase=true)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton({ picker.launch(arrayOf("*/*")) },enabled=!busy) { Text("Открыть файл") }
-        TextButton({ address=""; showLink=true },enabled=!busy) { Text("По ссылке") }
+        TextButton({ direct=""; showLink=true },enabled=!busy) { Text("По ссылке") }
     }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (message.isNotBlank()) Text(message)
     if (showLink) RouteDialog("Прямая ссылка", { showLink=false }) {
-        OutlinedTextField(address,{address=it.trim()},label={ Text("https://…/route.walk.json") })
-        val url = runCatching { publicUrl(address) }.getOrNull()
+        OutlinedTextField(direct,{direct=it.trim().take(2048)},label={ Text("https://…/route.walk.json") })
+        val url = runCatching { publicUrl(direct) }.getOrNull()
         Text("Для страниц Google Drive и OneDrive используйте «Открыть файл» через системный проводник.")
+        if (url == null && direct.isNotBlank()) Text("Нужна прямая ссылка HTTPS на файл.")
         if (url != null) Button({
             showLink=false
-            preview(WebRoutes(address,dir))
-            address=saved
+            preview(WebRoutes(direct,dir))
+            direct=""
         }) { Text("Загрузить с ${url.host}") }
     }
     if (catalog) {
-        OutlinedTextField(address,{address=it.trim()},Modifier.fillMaxWidth(),label={Text("HTTPS-адрес catalog.json")})
+        if (address == SAMPLE_CATALOG) Text("Пример каталога из репозитория гида. Нажмите «Обновить» или вставьте свой адрес.")
+        OutlinedTextField(address,{address=it.trim().take(2048)},Modifier.fillMaxWidth(),label={Text("HTTPS-адрес catalog.json")})
         val url = runCatching { publicUrl(address) }.getOrNull()?.takeIf { it.query == null }
         if (url == null) Text("Укажите общедоступный адрес HTTPS без паролей и параметров.")
         else Button(enabled=!busy,onClick={
@@ -195,7 +200,17 @@ internal fun RouteShelf(guide: TourController, versions: List<ProgramVersion>, i
                 }
             }
         }) { Text("Обновить · ${url.host}") }
-        if (saved.isNotEmpty()) Text("Сохранённый каталог · ${Uri.parse(saved).host}")
+        if (saved.isNotEmpty()) {
+            Text("Сохранённый каталог · ${Uri.parse(saved).host}")
+            TextButton(enabled=!busy,onClick={
+                prefs.edit().remove("url").apply()
+                saved=""
+                entries=emptyList()
+                address=SAMPLE_CATALOG
+                message=""
+                dir.deleteRecursively()
+            }) { Text("Забыть каталог") }
+        }
         val results=entries.filter { matches(it.info.title+" "+it.info.city) }
         results.take(limit).forEach { item ->
             RouteCard(item.info.title,item.info.caption(),"Открыть") { preview(WebRoutes(saved,dir),item) }
@@ -233,6 +248,7 @@ internal fun RouteShelf(guide: TourController, versions: List<ProgramVersion>, i
         RouteDialog(plan?.name ?: file!!.info.title, ::dismiss) {
             val info = file?.info ?: plan?.let { imported[it.id] }
             if (info!=null) Text(info.caption())
+            Text(if (plan!=null) "Сохранено на телефоне" else if (file?.origin=="file") "Файл маршрута" else "Загружено по HTTPS")
             val description=plan?.theme ?: file!!.description
             if (description.isNotBlank()) Text(description)
             val stops=plan?.stops ?: file!!.stops

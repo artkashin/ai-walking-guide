@@ -188,10 +188,10 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     fun startRoute(version: String?) {
         pendingPlan=version
         showRoute=true
-        if(guide.searchConsent() && hasLocation()) beginWalk(false)
+        if(guide.searchConsent() && hasLocation()) beginWalk(automaticApproved && s.inferenceBlocker == null && s.voiceReady == true)
         else request=AccessRequest.WALK
     }
-    val incoming = (context as? MainActivity)?.incomingRoute
+    val incoming = (androidx.activity.compose.LocalActivity.current as? MainActivity)?.incomingRoute
     LaunchedEffect(incoming) {
         if (incoming!=null && destination!=GuideDestination.ROUTE) {
             parent=GuideDestination.HOME
@@ -299,7 +299,8 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             }
                         }, onCancel = { guide.cancelQuestion(); goBack() })
                         GuideDestination.ROUTE -> {
-                            if (s.goals.isNotEmpty() || guide.review().plan!=null) {
+                            val hasPlan = remember(s.goals,s.active,guide.sessionKey()) { guide.hasProgram() }
+                            if (s.goals.isNotEmpty() || hasPlan) {
                                 RouteScreen(guide,s,::open)
                                 if (!s.active && s.goals.isNotEmpty()) {
                                     Button({ startRoute(null) }) { Text("Продолжить прогулку") }
@@ -308,7 +309,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                                 HorizontalDivider()
                             }
                             if (!s.replay) ProgramLibrary(guide,s) { version ->
-                                if (s.active || guide.review().plan!=null || s.goals.isNotEmpty() || s.history.isNotEmpty())
+                                if (s.active || hasPlan || s.goals.isNotEmpty() || s.history.isNotEmpty() || guide.review().events.isNotEmpty())
                                     replacePlan=version
                                 else startRoute(version)
                             } else Button({guide.exitReplay()}) { Text("Завершить GPS-реплей") }

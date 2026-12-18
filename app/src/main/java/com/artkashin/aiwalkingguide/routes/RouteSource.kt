@@ -73,7 +73,7 @@ internal class WebRoutes(address: String, private val directory: File,
     }
     override fun list() = cached()?.let { RouteFormat.catalog(it.bytes) }.orEmpty()
     override fun refresh(): List<CatalogEntry> {
-        val stored = cached()
+        val stored = runCatching { cached()?.also { RouteFormat.catalog(it.bytes) } }.getOrNull()
         val reply = transport.get(url,stored?.tag) ?: return RouteFormat.catalog(requireNotNull(stored).bytes)
         val checked = RouteFormat.catalog(reply.bytes)
         directory.mkdirs()
