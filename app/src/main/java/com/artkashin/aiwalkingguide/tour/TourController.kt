@@ -310,8 +310,10 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
 
     private fun maybeNarrate() {
-        prepareNext(state.value)
-        state.value.dispatchNearby(android.os.SystemClock.elapsedRealtime(),lastFix,voiceEngine.handlingCommand) {
+        val current = state.value
+        val eligible = current.copy(pois = current.pois.filterNot { stars(it) == 1 })
+        prepareNext(eligible)
+        eligible.dispatchNearby(android.os.SystemClock.elapsedRealtime(),lastFix,voiceEngine.handlingCommand) {
             narrate(it,false)
         }
     }
@@ -406,7 +408,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             val s = state.value
             if (session != automaticSession) return
             if (!db.reserved(session, poi) || voiceEngine.handlingCommand ||
-                !s.canStartPrepared(poi, android.os.SystemClock.elapsedRealtime() - lastFix)) {
+                stars(poi) == 1 || !s.canStartPrepared(poi, android.os.SystemClock.elapsedRealtime() - lastFix)) {
                 db.releaseReservation(session, poi)
                 voiceEngine.setOutputBusy(false)
                 mutable.update { it.copy(current = null, playback = it.playback.copy(phase = PlaybackPhase.STOPPED),

@@ -72,7 +72,7 @@ fun VoiceSessionPanel(guide: TourController,s: GuideState,onSettings: () -> Unit
 }
 
 @Composable
-fun ConversationPanel(guide: TourController, s: GuideState, onAsk: (Boolean) -> Unit, onCancel: () -> Unit) {
+fun ConversationPanel(guide: TourController, s: GuideState, listenOnEntry: Boolean, consumed: () -> Unit, onAsk: (Boolean) -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var shareLocation by rememberSaveable { mutableStateOf(true) }
@@ -116,6 +116,12 @@ fun ConversationPanel(guide: TourController, s: GuideState, onAsk: (Boolean) -> 
                 allowed = context.canRecord()
                 message = "Микрофон недоступен. Проверьте доступ и повторите."
             } finally { recording = null }
+        }
+    }
+    LaunchedEffect(listenOnEntry, playing) {
+        if (listenOnEntry && !playing) {
+            consumed()
+            listen()
         }
     }
     LaunchedEffect(playing, s.questionBusy, s.replay) {

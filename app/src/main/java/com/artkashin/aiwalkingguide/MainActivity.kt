@@ -96,6 +96,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     var automaticApproved by rememberSaveable { mutableStateOf(false) }
     var automaticStart by rememberSaveable { mutableStateOf(false) }
     var permissionsDenied by rememberSaveable { mutableStateOf(false) }
+    var listenOnEntry by remember { mutableStateOf(false) }
     var lengthSheet by remember { mutableStateOf<Poi?>(null) }
     var textSheet by rememberSaveable { mutableStateOf(false) }
     var placeDetails by remember { mutableStateOf<Poi?>(null) }
@@ -132,6 +133,8 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         }
         if (destination == GuideDestination.MUSEUM && to != GuideDestination.QUESTION) guide.leavePhoto()
         destination = to
+        listenOnEntry = to == GuideDestination.QUESTION && s.voiceModelReady &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (to == GuideDestination.QUESTION) guide.openQuestion()
     }
     fun openChild(to: GuideDestination) {
@@ -300,7 +303,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             onPermissionSettings = if (!permissionsDenied) null else { {
                                 locationSettings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                             } })
-                        GuideDestination.QUESTION -> ConversationPanel(guide, s, onAsk = { shareLocation ->
+                        GuideDestination.QUESTION -> ConversationPanel(guide, s, listenOnEntry, { listenOnEntry = false }, onAsk = { shareLocation ->
                             withAccess {
                                 if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
                                     guide.askQuestion(shareLocation = shareLocation)

@@ -46,7 +46,7 @@ internal fun DayEditor(guide: TourController, saved: () -> Unit) {
         photo.event.place?.id?.let { photo.ref to it }
     }.toMap()) }
     OutlinedTextField(name, { name = it.take(100) }, label = { Text("Название маршрута") })
-    Text("Выберите остановки. Одна звезда исключает место из маршрута, пять — обязательно посетить. Оценки сохраняются на телефоне сразу.")
+    Text("Выберите остановки. Одна звезда убирает место из подборки и отключает автоматический рассказ о нём. Пять — обязательно посетить. Оценки сохраняются на телефоне сразу.")
     stops.forEachIndexed { index, stop ->
         key(day, stop.place.id) {
             var rating by remember { mutableIntStateOf(guide.stars(stop.place)) }
