@@ -82,7 +82,15 @@ class AuthFlowTest {
                 assertEquals(params["ext_agent_host_id"], again["ext_agent_host_id"])
                 assertFalse(again.containsKey("id_token_hint"))
                 assertFalse(again.containsKey("agent_name_hint"))
-            } finally { restarted.cancel() }
+                network.nonce = again.getValue("nonce")
+                val login = async(Dispatchers.IO) { restarted.finish() }
+                val result = async(Dispatchers.IO) { callback(again) }
+                withTimeout(15000) { login.await(); result.await() }
+                assertTrue(restarted.connected())
+                restarted.disconnectLocal()
+                restarted.forgetRegistration()
+                assertEquals("dynamic_agent_client", query(URI(restarted.begin()).rawQuery)["client_id"])
+            } finally { restarted.disconnectLocal() }
         } finally {
             account.disconnectLocal()
             InstrumentationRegistry.getInstrumentation().runOnMainSync{(context.applicationContext as GuideApp).guide.refreshConnection()}

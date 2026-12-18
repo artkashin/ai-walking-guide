@@ -428,7 +428,33 @@ private fun GuideSettings(
     HorizontalDivider()
     Text("ChatGPT и голос",style=MaterialTheme.typography.titleLarge)
     Text("Имя для нового подключения: ${guide.account.registrationName}", style=MaterialTheme.typography.bodyMedium)
-    Text("У старых подключений в ChatGPT может остаться имя без кода.", style=MaterialTheme.typography.bodySmall)
+    val context = LocalContext.current
+    if (!s.connected && !s.authenticating) {
+        var registered by remember(s.authStatus) { mutableStateOf(guide.account.hasRegistration()) }
+        var confirmReset by remember { mutableStateOf(false) }
+        if (!registered) {
+            Text("При первом входе вставьте это имя в поле названия в ChatGPT.", style=MaterialTheme.typography.bodySmall)
+            TextButton(onClick = {
+                context.getSystemService(android.content.ClipboardManager::class.java)
+                    ?.setPrimaryClip(android.content.ClipData.newPlainText("AI Walking Guide", guide.account.registrationName))
+                android.widget.Toast.makeText(context, "Имя скопировано", android.widget.Toast.LENGTH_SHORT).show()
+            }) { Text("Скопировать имя подключения") }
+        } else {
+            Text("При входе будет использовано прежнее подключение ChatGPT.", style=MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { confirmReset = true }) { Text("Забыть привязку на телефоне") }
+        }
+        if (confirmReset) AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Забыть привязку?") },
+            text = { Text("Используйте для смены аккаунта или после удаления подключения в ChatGPT. Следующий вход может создать ещё одну запись. Старая запись в ChatGPT не удалится.") },
+            confirmButton = { TextButton(onClick = {
+                guide.account.forgetRegistration()
+                registered = guide.account.hasRegistration()
+                confirmReset = false
+            }) { Text("Забыть") } },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Отмена") } }
+        )
+    } else Text("У старых подключений в ChatGPT может остаться имя без кода.", style=MaterialTheme.typography.bodySmall)
     Text(if(s.connected)"Аккаунт ChatGPT подключён. ${if(s.planEnabled)"Разрешение использовать подписку подтверждено." else "Разрешение использовать подписку пока не предоставлено."}" else "Вход через официальный OAuth с PKCE. Пароли, cookie и API-ключи не запрашиваются.")
     if(s.authStatus.isNotBlank())Text("Статус входа: ${s.authStatus}",style=MaterialTheme.typography.bodyMedium)
     if(s.authenticating) {

@@ -32,10 +32,17 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
 
     private fun rememberClient(tokens: JSONObject?) {
         val client = tokens?.optString("client_id") ?: return
+        val subject = tokens.optString("subject").takeIf { it.isNotBlank() } ?: return
         if (client.startsWith("oaiapp_") && client.length > 7 && client != prefs.getString("client", null)) {
-            prefs.edit().putString("client", client).apply()
+            prefs.edit().putString("client", client).putString("identity", identityHash(subject)).apply()
         }
     }
+    fun hasRegistration() = prefs.contains("client")
+
+    @Synchronized fun forgetRegistration() {
+        if (pending == null && !connected()) prefs.edit().remove("client").remove("identity").apply()
+    }
+
     // Migrate authenticated installations before logout can clear the encrypted file.
     init { rememberClient(store.load()) }
 
@@ -46,9 +53,9 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
     @Volatile private var pending: ChatGptPkce.Attempt?=null
 
     fun connected(): Boolean = store.load()?.let { it.optString("subject").isNotBlank() && it.optString("id_token").isNotBlank() }==true
-    internal fun preferenceIdentity(): String? = store.load()?.optString("subject")?.takeIf(String::isNotBlank)?.let { subject ->
+    internal fun preferenceIdentity(): String? = store.load()?.optString("subject")?.takeIf(String::isNotBlank)?.let(::identityHash)
+    private fun identityHash(subject: String) =
         java.security.MessageDigest.getInstance("SHA-256").digest(subject.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
     fun planEnabled(): Boolean = store.load()?.let(::hasPlan)==true
     private fun hasPlan(t: JSONObject)=t.optString("scope").split(Regex("\\s+")).contains("chatgpt.tokens.use.direct") &&
         t.optString("access_token").isNotBlank() && t.optString("token_type").equals("Bearer",true)
@@ -157,8 +164,10 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
                 "redirect_uri" to a.redirectUri,"resource" to "https://api.openai.com/v1")),form=true)
             progress(AuthStage.VERIFY)
             val subject=validateId(tokens.getString("id_token"),issuedClient,a.nonce)
-            val saved=store.load()
-            if(a.issuedClient!=null && saved?.optString("subject")!=subject)throw IdentityCheckFailure(AuthError.ID_SUBJECT)
+            if (a.issuedClient != null) {
+                val expected = preferenceIdentity() ?: prefs.getString("identity", null)
+                if (expected != identityHash(subject)) throw IdentityCheckFailure(AuthError.ID_SUBJECT)
+            }
             tokens.put("client_id",issuedClient).put("subject",subject)
                 .put("expires_at",System.currentTimeMillis()+tokens.optLong("expires_in",3600).coerceAtLeast(0)*1000)
             // Identity and plan permission are separate. A verified identity must survive declined plan use.

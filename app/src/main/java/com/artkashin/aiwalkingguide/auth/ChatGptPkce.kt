@@ -38,7 +38,7 @@ object ChatGptPkce {
         val verifier = randomValue()
         val params = linkedMapOf(
             "client_id" to (issuedClient ?: "dynamic_agent_client"),
-            "agent_name_hint" to registrationName(hostId),
+            "agent_name_hint" to "AI Walking Guide",
             "ext_agent_host_id" to hostId,
             "response_type" to "code",
             "redirect_uri" to redirect,
