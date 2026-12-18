@@ -6,9 +6,11 @@
 
 **[APK 0.3.0 — прямая загрузка](https://github.com/artkashin/ai-walking-guide/releases/download/v0.3.0/ai-walking-guide-0.3.0.apk)** · [Все выпуски](https://github.com/artkashin/ai-walking-guide/releases) · [Инструкция на русском](docs/USER_GUIDE_RU.md)
 
-Android 8.0 и новее. Это личная тестовая debug-сборка. GitHub Actions собирает APK и проверяет код; реальный вход вашего аккаунта ChatGPT, качество голоса и прогулка проверяются на телефоне. При несовпадении debug-подписи предыдущую тестовую сборку может потребоваться удалить — это удалит её локальные данные.
+[Google Play Internal testing · инструкция для владельца](docs/PLAY_INTERNAL_RU.md). Для Play используется release AAB из **Play internal AAB**. Автоматическая публикация отключена.
 
-Тестовую сборку для конкретного PR берите из **Android debug APK** → **Artifacts** в GitHub Actions. В архиве `ai-walking-guide-debug-…` находятся `app-debug.apk` и `SHA256SUMS`; сверяйте коммит запуска с PR. Ссылка на 0.3.0 выше ведёт на опубликованную сборку.
+Android 8.0 и новее. Для прямой установки доступна личная тестовая debug-сборка. GitHub Actions собирает APK и проверяет код; реальный вход вашего аккаунта ChatGPT, качество голоса и прогулка проверяются на телефоне. При несовпадении debug-подписи предыдущую тестовую сборку может потребоваться удалить — это удалит её локальные данные.
+
+Тестовую сборку для конкретного PR берите из **Android debug APK** → **Artifacts** в GitHub Actions. В архиве `test-only-ai-walking-guide-debug-…` находятся `app-debug.apk` и `SHA256SUMS`; сверяйте коммит запуска с PR. Ссылка на 0.3.0 выше ведёт на опубликованную сборку.
 
 ## Возможности
 
@@ -31,7 +33,7 @@ Android 8.0 и новее. Это личная тестовая debug-сборк
 
 ## Cloud-first
 
-Push в main или pull request запускает **Android debug APK**: JVM-тесты, lint, assembleDebug, APK + SHA256SUMS и отчёты как workflow artifacts. Артефакты ZIP хранятся 14 дней; APK в Releases скачивается отдельно. **Android emulator smoke test** запускается вручную и проверяет API 26 и 35 с реальными Android SQLite/Keystore/фото/GPS-адаптерами на синтетических данных. Аккаунты, реальные фотографии и оплачиваемые ключи в CI не нужны.
+Push в main или pull request запускает **Android debug APK**: JVM-тесты, lint, assembleDebug, APK + SHA256SUMS и отчёты как workflow artifacts. Артефакты ZIP хранятся 14 дней; APK в Releases скачивается отдельно. **Android emulator smoke test** запускается вручную и проверяет API 26, 35 и 36 с реальными Android SQLite/Keystore/фото/GPS-адаптерами на синтетических данных. Аккаунты, реальные фотографии и оплачиваемые ключи в CI не нужны.
 
 ```sh
 ./gradlew testDebugUnitTest lintDebug assembleDebug

@@ -6,16 +6,16 @@ plugins {
 
 android {
     namespace = "com.artkashin.aiwalkingguide"
-    compileSdk = 35
+    compileSdk = 36
     buildToolsVersion = "35.0.0"
     defaultConfig {
         applicationId = "com.artkashin.aiwalkingguide"
         manifestPlaceholders["guideLabel"] = "AI Walking Guide"
         manifestPlaceholders["returnScheme"] = "aiwalkingguide"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.1"
+        targetSdk = 36
+        versionCode = 6
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     if (providers.gradleProperty("voiceModelSmoke").isPresent) {
