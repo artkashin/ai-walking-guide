@@ -10,6 +10,8 @@ android {
     buildToolsVersion = "35.0.0"
     defaultConfig {
         applicationId = "com.artkashin.aiwalkingguide"
+        manifestPlaceholders["guideLabel"] = "AI Walking Guide"
+        manifestPlaceholders["returnScheme"] = "aiwalkingguide"
         minSdk = 26
         targetSdk = 35
         versionCode = 5
@@ -26,7 +28,13 @@ android {
     }
     buildTypes {
         debug {
-            buildConfigField("boolean", "PERSONAL_TTS", (providers.gradleProperty("personalTts").orNull == "true").toString())
+            val personal = providers.gradleProperty("personalTts").orNull == "true"
+            buildConfigField("boolean", "PERSONAL_TTS", personal.toString())
+            if (personal) {
+                applicationIdSuffix = ".lab"
+                manifestPlaceholders["guideLabel"] = "Гид рядом · Тест"
+                manifestPlaceholders["returnScheme"] = "aiwalkingguidelab"
+            }
         }
         release { buildConfigField("boolean", "PERSONAL_TTS", "false") }
     }

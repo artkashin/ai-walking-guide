@@ -19,6 +19,7 @@ import java.net.URI
 import java.util.UUID
 
 class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenAiAuthNetwork) {
+    private val returnScheme = if (com.artkashin.aiwalkingguide.BuildConfig.PERSONAL_TTS) "aiwalkingguidelab" else "aiwalkingguide"
     private val store=SecureAccount(context)
     private val prefs=context.getSharedPreferences("auth-host",Context.MODE_PRIVATE)
     private val lock=Mutex()
@@ -83,7 +84,7 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
             fun escape(text: String)=text.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
             val html=("<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+
                 "<title>Гид рядом — вход</title><style>body{font:18px sans-serif;padding:28px;line-height:1.5}a{display:block;margin-top:24px;padding:16px;background:#176b59;color:white;text-decoration:none;border-radius:12px}</style>"+
-                "<h1>Гид рядом</h1><p>${escape(message)}</p><a href='aiwalkingguide://auth-complete'>Вернуться в приложение</a>"+
+                "<h1>Гид рядом</h1><p>${escape(message)}</p><a href='$returnScheme://auth-complete'>Вернуться в приложение</a>"+
                 "<p>Можно также вернуться обычной кнопкой «Назад».</p></html>").toByteArray()
             val reason=if(status==200)"OK" else "Not Found"
             socket.getOutputStream().write(("HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.size}\r\n"+
