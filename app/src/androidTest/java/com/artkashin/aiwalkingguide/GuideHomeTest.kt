@@ -53,6 +53,16 @@ class GuideHomeTest {
         compose.onNodeWithText("Настроить русский голос").performScrollTo().assertHasClickAction()
     }
 
+    @Test fun geminiSetupIsVisibleButOptInOnStandardApp() {
+        compose.onNodeWithContentDescription("Ещё").performClick()
+        compose.onNodeWithText("Настройки").performClick()
+        compose.onNodeWithText("Подключить Gemini TTS").performScrollTo().performClick()
+        compose.onNodeWithText("Ключ Gemini API").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Включить на этот сеанс").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Скрыть настройки Gemini TTS").performScrollTo().performClick()
+        compose.onNodeWithText("Ключ Gemini API").assertDoesNotExist()
+    }
+
     @Test fun replayRunsWithoutLocationOrAccount() {
         compose.onNodeWithContentDescription("Ещё").performClick()
         compose.onNodeWithText("Настройки").performClick()

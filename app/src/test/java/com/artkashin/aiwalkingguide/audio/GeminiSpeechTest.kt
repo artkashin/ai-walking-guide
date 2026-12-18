@@ -13,6 +13,10 @@ class GeminiSpeechTest {
         assertThrows(IllegalArgumentException::class.java) { provider.enable("a".repeat(32), true, false) }
         assertThrows(IllegalArgumentException::class.java) { provider.enable("a".repeat(32), false, true) }
         assertFalse(provider.enabled)
+        provider.enable("a".repeat(32), true, true)
+        assertTrue(provider.enabled)
+        provider.disable()
+        assertFalse(provider.enabled)
     }
     @Test fun sendsOnlyVerbatimSpeechAndControls() {
         for (model in GeminiSpeech.models) for (voice in GeminiSpeech.voices) {
