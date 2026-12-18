@@ -68,7 +68,10 @@ class GuideHomeTest {
         val speaker = requireNotNull((compose.activity.application as GuideApp).guide.speechSettings)
         try {
             compose.runOnIdle { check(!speaker.gemini.enabled) }
-            enable.performScrollTo().assertIsEnabled().performClick()
+            // Keep the tap clear of the temporary snackbar at the bottom of the screen.
+            compose.onNodeWithText("Обновить список голосов").performScrollTo()
+            enable.performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+            compose.waitUntil(5000) { speaker.gemini.enabled }
             compose.onNodeWithText("Ключ Gemini API").assertDoesNotExist()
             compose.onNodeWithText("Gemini включён на этот сеанс.", substring = true).assertExists()
             compose.runOnIdle { check(speaker.gemini.enabled) }
