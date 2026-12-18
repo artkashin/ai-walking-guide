@@ -24,7 +24,8 @@ class OdenseSourcesTest {
         val places = catalog.nearby(river, emptyList())
         val visible = GuidePolicy.nearby(river, places)
         val titles = mapOf("638984" to "Место стирки белья на реке Оденсе",
-            "664944" to "Бывшая школа для бедных", "638996" to "Бумажный кораблик")
+            "664944" to "Бывшая школа для бедных", "638996" to "Бумажный кораблик",
+            "633857" to "Стойкий оловянный солдатик")
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -53,7 +54,7 @@ class OdenseSourcesTest {
         val other = school.copy(id = "wiki:da:2", position = Position(55.402,10.392))
         val church = Poi("wd:Q492584", "Domkirke", river, "Церковь на площади. ".repeat(10), "https://da.wikipedia.org/")
         val result = catalog().nearby(river, listOf(school, other, church))
-        assertEquals(7, result.size)
+        assertEquals(8, result.size)
         assertTrue(other in result)
         assertTrue(school.id in result.single { it.id == "odense:visit:664944" }.aliases)
         assertEquals(church, result.single { it.id == church.id })
