@@ -42,7 +42,9 @@ class ArtCatalog(private val references: List<Reference>) {
         fun known(poi: Poi) = references.firstOrNull { matches(poi, it.subjectId) }
             ?: references.firstOrNull { matches(poi, it.localityId) }
         current?.let { poi ->
-            known(poi)?.let { return Illustration(it, Crop.DETAIL) }
+            // Never show a different stop or a different city during a story.
+            return references.firstOrNull { matches(poi, it.subjectId) }?.let { Illustration(it, Crop.DETAIL) }
+                ?: references.firstOrNull { matches(poi, it.localityId) }?.let { Illustration(it, Crop.COVER) }
         }
         plan.firstNotNullOfOrNull(::known)?.let { return Illustration(it, Crop.COVER) }
         val cities = nearby.mapNotNull(::known).map { it.localityId }.distinct()

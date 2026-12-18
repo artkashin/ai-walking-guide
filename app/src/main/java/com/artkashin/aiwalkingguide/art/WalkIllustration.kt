@@ -41,6 +41,7 @@ internal fun WalkIllustration(s: GuideState) {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
             }
         }
+        if (bitmap == null) return@key
         Box(Modifier.fillMaxWidth().aspectRatio(request.crop.ratio).background(Color(0xFFFFF9EA))) {
             bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }

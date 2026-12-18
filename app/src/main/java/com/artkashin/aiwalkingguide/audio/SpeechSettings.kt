@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 internal fun SpeechSettings(guide: TourController, state: GuideState) {
     val speaker = guide.speechSettings ?: return
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     var options by remember { mutableStateOf<List<SpeechChoice>?>(null) }
     var selected by remember { mutableStateOf(speaker.local.choice) }
     var preview by remember { mutableStateOf<Job?>(null) }
@@ -110,6 +111,16 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
                 }
             }
         }
+        if (options?.isEmpty() == true) {
+            TextButton(onClick = {
+                try {
+                    context.startActivity(android.content.Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+                } catch (_: Exception) {
+                    error = "Установка недоступна. Откройте настройки Android и найдите «Синтез речи». Если движка нет, установите его из магазина приложений."
+                }
+            }) { Text("Установить голосовые данные") }
+            if (error.isNotBlank()) Text(error)
+        }
         TextButton(enabled = idle, onClick = {
             cancel()
             options = null
@@ -121,7 +132,7 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
     if (state.active) Text("Для проверки звука завершите прогулку.")
     if (current != null) {
         Delivery.entries.forEach { style ->
-            FilterChip(selected = selected?.delivery == style, enabled = idle,
+            FilterChip(selected = current.delivery == style, enabled = idle,
                 onClick = { choose(current.copy(delivery = style)) }, label = { Text(style.label) })
         }
         if (!state.active && idle) {
@@ -129,6 +140,11 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
                 TextButton(onClick = {
                     cancel()
                     error = ""
+                    val audio = context.getSystemService(android.media.AudioManager::class.java)
+                    if (audio?.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0) {
+                        error = "Громкость мультимедиа на нуле. Прибавьте звук и повторите."
+                        return@TextButton
+                    }
                     preview = scope.launch {
                         try { speaker.preview(sample) }
                         catch (e: CancellationException) { throw e }

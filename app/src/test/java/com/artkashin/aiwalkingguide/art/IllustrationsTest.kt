@@ -19,6 +19,8 @@ class IllustrationsTest {
 
     @Test fun canonicalGrounding() {
         assertNull(cover(city.copy(id = "unknown")))
+        assertNull(travelCatalog.resolve(city.copy(id = "unknown"), listOf(tower), listOf(city)))
+        assertEquals(Crop.COVER, travelCatalog.resolve(city, listOf(tower), emptyList())?.crop)
         assertNull(travelCatalog.resolve(null, emptyList(), listOf(city, tower)))
         assertEquals(a, cover(city.copy(position = Position(55.4001, 10.4))))
         assertEquals(b, travelCatalog.resolve(null, listOf(tower), listOf(city)))
