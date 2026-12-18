@@ -159,6 +159,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     fun resetLearning() { prefs.edit().remove("ignored").putLong("learn-from",System.currentTimeMillis()+1).apply() }
     fun programs()=db.versions()
+    internal fun importedRoutes() = db.importedSummaries()
+    internal fun importRoute(route: com.artkashin.aiwalkingguide.routes.WalkFile, copy: Boolean) = db.importRoute(route,copy)
     fun knownPlaces()=db.readableDatabase.rawQuery("SELECT payload FROM cache ORDER BY rowid DESC LIMIT 50",null).use {
         buildList { while(it.moveToNext()) add(db.decode(it.getString(0))) }
     }
