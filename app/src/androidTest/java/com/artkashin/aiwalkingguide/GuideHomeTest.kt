@@ -74,16 +74,18 @@ class GuideHomeTest {
             compose.onNodeWithContentDescription("Ещё").performClick()
             compose.onNodeWithText("Настройки").performClick()
             compose.onNodeWithText(saved.voice).assertIsSelected()
+            // Leave room under the chip for the app's temporary snackbar on small emulators.
+            compose.onNodeWithText("Проверить звук").performScrollTo()
             compose.onNodeWithText(trial).performScrollTo().assertIsDisplayed().performClick()
             compose.onNodeWithText(trial).assertIsSelected()
             compose.onNodeWithText("Применить голос").performScrollTo().assertIsEnabled()
-            compose.onNodeWithText("Офлайн").performScrollTo().performClick()
+            compose.onNodeWithText("Офлайн").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.runOnIdle { check(speaker.gemini.enabled && speaker.cloud == saved) }
-            compose.onNodeWithText("Gemini").performScrollTo().performClick()
+            compose.onNodeWithText("Gemini").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.onNodeWithText(trial).assertIsSelected()
-            compose.onNodeWithText("Применить голос").performScrollTo().performClick()
+            compose.onNodeWithText("Применить голос").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.runOnIdle { check(speaker.cloud.voice == trial) }
-            compose.onNodeWithText("Отключить Gemini и вернуться к офлайн-голосу").performScrollTo().performClick()
+            compose.onNodeWithText("Отключить Gemini и вернуться к офлайн-голосу").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.onNodeWithText("Подключить Gemini TTS").assertExists()
             compose.runOnIdle { check(!speaker.gemini.enabled) }
         } finally {
