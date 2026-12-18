@@ -301,8 +301,10 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             } })
                         GuideDestination.QUESTION -> ConversationPanel(guide, s, onAsk = { shareLocation ->
                             withAccess {
-                                guide.askQuestion(shareLocation = shareLocation)
-                                goBack()
+                                if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                                    guide.askQuestion(shareLocation = shareLocation)
+                                    goBack()
+                                } else guide.notice("Разрешите микрофон для голосового вопроса.")
                             }
                         }, onCancel = { guide.cancelQuestion(); goBack() })
                         GuideDestination.ROUTE -> {
@@ -409,7 +411,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
 private fun WalkShortcuts(microphoneEnabled: Boolean, s: GuideState, guide: TourController, navigate: (GuideDestination) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onClick = { navigate(GuideDestination.QUESTION) }) { Text("Спросить") }
+        TextButton(onClick = { navigate(GuideDestination.QUESTION) }, enabled = !s.replay && !s.questionBusy) { Text("Спросить") }
         if(s.active && s.storyInProgress) TextButton(onClick={ if(s.playing)guide.pause() else guide.resume() }) {
             Text(if(s.playing)"Пауза" else "Продолжить")
         }

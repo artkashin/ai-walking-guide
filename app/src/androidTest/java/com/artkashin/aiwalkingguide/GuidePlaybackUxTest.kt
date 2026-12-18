@@ -110,9 +110,11 @@ class GuidePlaybackUxTest {
             compose.onNodeWithContentDescription("Продолжить рассказ").assertIsDisplayed()
             screenshot("after-paused")
             compose.onNodeWithText("Спросить").assertIsDisplayed().performClick()
-            compose.onNodeWithText("Вопрос гиду").assertIsDisplayed()
+            compose.onNodeWithText("Спросить гида").assertIsDisplayed()
             screenshot("after-question")
-            compose.onNodeWithText("Вопрос гиду").performClick().performTextInput("Что было здесь раньше?")
+            compose.onNodeWithText("Вопрос гиду").assertDoesNotExist()
+            compose.onNodeWithText("Спросить и озвучить").assertDoesNotExist()
+            compose.onNodeWithText("Разрешить микрофон").assertExists()
             compose.onNodeWithText("Отменить вопрос").performScrollTo().performClick()
             compose.onNodeWithContentDescription("Продолжить рассказ").performClick()
             compose.runOnIdle {

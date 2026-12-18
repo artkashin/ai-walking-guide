@@ -148,6 +148,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         location.start()
     }
     fun stop() {
+        voiceEngine.manualQuestion(false)
         photos.take()
         clearPhotoBookmark()
         retained=null
@@ -493,17 +494,20 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         skip()
     }
     fun cancelQuestion() {
+        voiceEngine.manualQuestion(false)
         if(answering)detach()
         mutable.update{it.copy(questionOpen=false,questionDraft="")}
         returnFromQuestion()
     }
     fun openQuestion() {
+        voiceEngine.manualQuestion(true)
         nextStory.cancel()
         questions.capture(state.value,manualPlayback)
         if(questions.saved!=null)speaker.pause()
         mutable.update{it.copy(questionOpen=true)}
     }
     fun closeQuestion() {
+        voiceEngine.manualQuestion(false)
         mutable.update{it.copy(questionOpen=false)}
         if(!answering)returnFromQuestion()
     }
@@ -547,7 +551,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if(modelJob?.isActive==true)return
         mutable.update{it.copy(modelDownload=0)}
         modelJob=scope.launch {
-            try { offlineModel.install{percent->mutable.update{it.copy(modelDownload=percent)}};mutable.update{it.copy(voiceModelReady=true)};notice("Русская офлайн-модель готова. Включите hands-free во время прогулки.") }
+            try { offlineModel.install{percent->mutable.update{it.copy(modelDownload=percent)}};mutable.update{it.copy(voiceModelReady=true)};notice("Русская офлайн-модель готова. Можно задать вопрос голосом.") }
             catch(e: CancellationException){throw e}
             catch(_: Exception){notice("Не удалось загрузить и проверить модель. Проверьте интернет и свободное место; микрофон не включён.")}
             finally { mutable.update{it.copy(modelDownload=null)} }
@@ -573,7 +577,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun stopHandsFree() { voiceEngine.stop();mutable.update{it.copy(voice=it.voice.copy(enabled=false,phase=VoicePhase.OFF))} }
     fun editQuestion(value: String) {mutable.update{it.copy(questionDraft=value.take(2000))} }
     fun handleVoiceCommand(text: String) {
-        if(!state.value.active || !state.value.voice.enabled)return
+        if(!state.value.active || !state.value.voice.enabled || state.value.questionOpen)return
         when(VoiceCommands.classify(text)) {
             LocalVoiceCommand.PAUSE->{pause();notice("Рассказ на паузе. Продолжите его, когда будете готовы.");voiceEngine.responseDone();scheduleAutomatic()}
             LocalVoiceCommand.STOP_AUDIO->{stopPlayback();notice("Звук остановлен.");voiceEngine.responseDone();scheduleAutomatic()}
