@@ -21,11 +21,6 @@ internal interface SpeechProvider {
     fun cancel() {}
 }
 
-internal class ExperimentalGemini : SpeechProvider {
-    override suspend fun synthesize(choice: SpeechChoice, approvedText: String, output: File) {
-        throw ServiceFailure("Gemini TTS отключён. Право на бесплатное использование не подтверждено.")
-    }
-}
 
 internal class SpeechProviders(
     private val android: SpeechProvider,

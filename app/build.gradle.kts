@@ -20,7 +20,16 @@ android {
         sourceSets.getByName("androidTest").java.srcDir("src/voiceModelSmoke/java")
         sourceSets.getByName("androidTest").assets.srcDir(rootProject.file(".voice-model"))
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    buildTypes {
+        debug {
+            buildConfigField("boolean", "PERSONAL_TTS", (providers.gradleProperty("personalTts").orNull == "true").toString())
+        }
+        release { buildConfigField("boolean", "PERSONAL_TTS", "false") }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

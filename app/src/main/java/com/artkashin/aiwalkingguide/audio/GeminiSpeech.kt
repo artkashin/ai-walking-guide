@@ -1,0 +1,109 @@
+package com.artkashin.aiwalkingguide.audio
+
+import com.artkashin.aiwalkingguide.BuildConfig
+import com.artkashin.aiwalkingguide.net.ServiceFailure
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URL
+import java.util.Base64
+import javax.net.ssl.HttpsURLConnection
+
+internal object GeminiSpeech {
+    val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
+    val voices = listOf("Kore", "Puck", "Zephyr", "Charon", "Fenrir")
+
+    fun request(choice: SpeechChoice, text: String): JSONObject {
+        require(choice.source == SpeechSource.GEMINI && choice.model in models && choice.voice in voices)
+        require(text.isNotBlank())
+        val style = if (choice.delivery == Delivery.RELAXED) "slow, calm and friendly" else "natural, conversational"
+        val annotation = JSONObject().put("type", "speech_metadata").put("style", style)
+        val part = JSONObject().put("type", "text").put("text", text).put("annotations", JSONArray().put(annotation))
+        val turn = JSONObject().put("type", "user_input").put("content", JSONArray().put(part))
+        return JSONObject().put("model", choice.model).put("store", false)
+            .put("input", JSONArray().put(turn))
+            .put("response_format", JSONObject().put("type", "audio").put("mime_type", "audio/wav"))
+            .put("generation_config", JSONObject().put("speech_config",
+                JSONArray().put(JSONObject().put("voice", choice.voice))))
+    }
+
+    fun decode(response: JSONObject): ByteArray {
+        require(response.optString("status") == "completed")
+        val steps = response.getJSONArray("steps")
+        for (i in steps.length()-1 downTo 0) {
+            val step = steps.getJSONObject(i)
+            if (step.optString("type") != "model_output") continue
+            val parts = step.getJSONArray("content")
+            for (j in parts.length()-1 downTo 0) {
+                val part = parts.getJSONObject(j)
+                if (part.optString("type") != "audio") continue
+                val wav = Base64.getDecoder().decode(part.getString("data"))
+                require(wav.size > 44 && String(wav,0,4,Charsets.US_ASCII) == "RIFF" &&
+                    String(wav,8,4,Charsets.US_ASCII) == "WAVE")
+                return wav
+            }
+        }
+        throw ServiceFailure("Gemini не вернул звук.")
+    }
+}
+
+internal class ExperimentalGemini : SpeechProvider {
+    @Volatile private var credential: String? = null
+    @Volatile private var pending: HttpsURLConnection? = null
+    val enabled get() = credential != null
+
+    fun enable(key: String, freeProject: Boolean, consent: Boolean) {
+        require(BuildConfig.PERSONAL_TTS && freeProject && consent && key.matches(Regex("[A-Za-z0-9_-]{20,256}")))
+        credential = key
+    }
+    fun disable() {
+        credential = null
+        cancel()
+    }
+    override fun cancel() { pending?.disconnect() }
+
+    override suspend fun synthesize(choice: SpeechChoice, approvedText: String, output: File) {
+        val key = credential ?: throw ServiceFailure("Gemini TTS выключен.")
+        val payload = GeminiSpeech.request(choice, approvedText).toString().toByteArray()
+        withContext(Dispatchers.IO) {
+            val c = URL("https://generativelanguage.googleapis.com/v1beta/interactions")
+                .openConnection() as HttpsURLConnection
+            pending = c
+            try {
+                c.instanceFollowRedirects = false
+                c.useCaches = false
+                c.connectTimeout = 12_000
+                c.readTimeout = 60_000
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.setFixedLengthStreamingMode(payload.size)
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("x-goog-api-key", key)
+                ensureActive()
+                if (credential !== key) throw CancellationException()
+                c.outputStream.use { it.write(payload) }
+                val status = c.responseCode
+                if (status !in 200..299) throw ServiceFailure("Gemini TTS недоступен (HTTP $status). Проверьте проект и квоту.", status)
+                val bytes = ByteArrayOutputStream()
+                c.inputStream.use { input ->
+                    val buffer = ByteArray(16384)
+                    while (true) {
+                        ensureActive()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        require(bytes.size() + n <= 16 * 1024 * 1024)
+                        bytes.write(buffer,0,n)
+                    }
+                }
+                ensureActive()
+                if (credential !== key) throw CancellationException()
+                output.writeBytes(GeminiSpeech.decode(JSONObject(bytes.toString("UTF-8"))))
+            } catch (e: CancellationException) { throw e }
+            catch (e: ServiceFailure) { throw e }
+            catch (_: Exception) { throw ServiceFailure("Не удалось получить звук Gemini. Проверьте сеть или выберите офлайн-голос.") }
+            finally { pending = null; c.disconnect() }
+        }
+    }
+}
