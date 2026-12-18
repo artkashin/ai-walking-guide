@@ -96,6 +96,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     var automaticApproved by rememberSaveable { mutableStateOf(false) }
     var automaticStart by rememberSaveable { mutableStateOf(false) }
     var permissionsDenied by rememberSaveable { mutableStateOf(false) }
+    var lengthSheet by remember { mutableStateOf<Poi?>(null) }
     var textSheet by rememberSaveable { mutableStateOf(false) }
     var placeDetails by remember { mutableStateOf<Poi?>(null) }
     var clearConfirm by rememberSaveable { mutableStateOf(false) }
@@ -202,9 +203,11 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         if (guide.state.value.inferenceBlocker == null) action()
         else { pendingAction = action; request = AccessRequest.ACTION }
     }
-    fun narrate(poi: Poi) {
-        if (s.replay || s.savedNarrations.any { it.id == poi.id || it.id in poi.aliases }) guide.narrate(poi)
-        else withAccess { guide.narrate(poi) }
+    fun narrate(poi: Poi, length: String?) {
+        val saved = s.savedNarrations.forPlace(poi)
+        val ready = saved.any { it.lengthChoice == (length ?: s.detail) || (length == null && it.lengthChoice == null) }
+        if (s.replay || ready) guide.narrate(poi, length = length)
+        else withAccess { guide.narrate(poi, length = length) }
     }
 
     LaunchedEffect(s.feedback) {
@@ -237,6 +240,9 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             withAccess(guide::resume)
                         else guide.resume()
                     }, onPause = guide::pause, onStop = guide::stopPlayback, onSeek = guide::seekTo,
+                        onLength = s.selectedNarration?.takeIf { it.kind != "FOLLOW_UP" }?.poi?.let { place ->
+                            { lengthSheet = place }
+                        },
                         onText = if (s.selectedNarration == null) null else { { textSheet = true } })
                 }
                 if (editing) {
@@ -272,7 +278,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         onHistory = { openChild(GuideDestination.LIBRARY) }
                     )
                 } else if (destination == GuideDestination.LIBRARY) {
-                    StoryLibrary(s) { guide.playNarrationItem(it) }
+                    StoryLibrary(s, ::narrate, guide::playNarrationItem)
                 } else Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -287,6 +293,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             },
                             onRecover = { request = AccessRequest.AUTOMATIC },
                             onStop = { stopWalk(true) },
+                            onDirections = { open(GuidePolicy.mapsUrl(it)) },
                             onNarrate = ::narrate, onDetails = { placeDetails = it },
                             onRetry = guide::searchAgain, onCancelQuestion = guide::cancelQuestion, onVoiceSettings = { openChild(GuideDestination.SETTINGS) },
                             onPermissionSettings = if (!permissionsDenied) null else { {
@@ -377,6 +384,14 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                     } else guide.automatic(true)
                 }
             })
+    }
+    lengthSheet?.let { place ->
+        ReadingDialog(place.title, "Выберите длину рассказа. Сохранённые версии отмечены галочкой.", { lengthSheet = null }) {
+            StoryButtons(place, s) { poi, length ->
+                lengthSheet = null
+                narrate(poi, length)
+            }
+        }
     }
     if (textSheet) ReadingDialog(s.selectedNarration?.title.orEmpty(), s.selectedNarration?.text.orEmpty(), { textSheet = false })
     placeDetails?.let { place ->
@@ -482,8 +497,8 @@ private fun GuideSettings(
         Button(onClick={guide.testSubscription()},enabled=s.creditsDisabled && s.model.isNotBlank()) { Text("Проверить связь по подписке") }
     }
     HorizontalDivider()
-    Text("Объём рассказа: ${s.detail}. Длительность зависит от содержания.")
-    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Краткий","Обычный","Подробный").forEach { detail -> FilterChip(selected=s.detail==detail,onClick={guide.detail(detail)},label={Text(detail)}) } }
+    Text("По умолчанию для новых рассказов · ${StoryLengths.target(s.detail)}. Для каждого места можно выбрать другую длину.")
+    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) { StoryLengths.all.forEach { detail -> FilterChip(selected=s.detail==detail,onClick={guide.detail(detail)},label={Text(StoryLengths.label(detail))}) } }
     HorizontalDivider()
     VoiceSettingsPanel(guide,s)
     Text("Данные и тестирование",style=MaterialTheme.typography.titleLarge)
@@ -497,7 +512,7 @@ private fun GuideSettings(
 }
 
 @Composable
-private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> Unit) -> Unit,onNarrate: (Poi) -> Unit,
+private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> Unit) -> Unit,onNarrate: (Poi, String?) -> Unit,
     capturePhoto: ((Uri) -> Unit)?, captureOnEntry: Boolean, accessPending: Boolean, onCaptureStarted: () -> Unit) {
     val context=LocalContext.current
     var includeRoute by remember { mutableStateOf(false) }
@@ -548,7 +563,10 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
     if(s.museumBusy) { LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={guide.cancelMuseum()}) { Text("Отменить распознавание") } }
     if(s.museumAnswer.isNotBlank()) {
         Card { Text(s.museumAnswer,Modifier.padding(16.dp)) }
-        s.museumCandidate?.let { p -> Button(onClick={onNarrate(p)},enabled=!s.replay) {
+        s.museumCandidate?.let { p ->
+            var length by remember(p) { mutableStateOf<String?>(null) }
+            StoryButtons(p, s, selected = length ?: s.detail) { _, choice -> length = choice }
+            Button(onClick={onNarrate(p, length)},enabled=!s.replay) {
             Text(if(s.storyInProgress)"Подтверждаю — переключить рассказ" else "Подтверждаю — рассказать")
         } }
         TextButton(onClick={guide.cancelMuseum()}) { Text("Не подтверждаю — очистить") }

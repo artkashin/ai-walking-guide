@@ -17,16 +17,36 @@ internal object WalkEditor {
         } * 2 >= lines.size
     }
 
-    suspend fun choose(primary: Poi, alternate: suspend () -> Poi?, write: suspend (Poi) -> String): Pair<Poi, String> {
-        suspend fun attempt(material: Poi): String? {
-            if (reject(material.extract)) return null
-            return write(material).takeUnless(::reject)
+    private val words = Regex("""\p{L}+(?:-\p{L}+)*""")
+
+    // At most two requests, even if a different article is needed.
+    suspend fun choose(primary: Poi, alternate: suspend () -> Poi?, detail: String = "Обычный",
+                       write: suspend (Poi, Boolean) -> String): Pair<Poi, String> {
+        val museum = primary.id.startsWith("art:")
+        val minimum = StoryLengths.minimum(detail)
+        var fallback = primary to "SILENCE"
+        var best = 0
+        fun usable(p: Poi) = museum || !reject(p.extract)
+        suspend fun attempt(p: Poi, rewrite: Boolean): Boolean {
+            val text = write(p, rewrite)
+            if (if (museum) text.trim().trimEnd('.').equals("SILENCE", true) else reject(text)) return false
+            val count = words.findAll(text).count()
+            if (count > best) {
+                best = count
+                fallback = p to text
+            }
+            return count >= minimum
         }
-        attempt(primary)?.let { return primary to it }
-        val other = alternate()
-        if (other != null && other.extract != primary.extract) {
-            attempt(other)?.let { return other to it }
+        val tried = usable(primary)
+        if (tried && attempt(primary, false)) return fallback
+        if (museum && best == 0) return fallback
+        val other = if (museum) null else alternate()?.takeIf { it.extract != primary.extract && usable(it) }
+        val richer = other?.takeIf { best == 0 || it.extract.length > primary.extract.length }
+        if (richer != null) {
+            attempt(richer, false)
+        } else if (best > 0 && words.findAll(primary.extract).take(100).count() >= 100) {
+            attempt(primary, true)
         }
-        return primary to "SILENCE"
+        return fallback
     }
 }

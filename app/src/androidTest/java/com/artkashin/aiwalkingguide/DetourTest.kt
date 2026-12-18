@@ -58,12 +58,15 @@ class DetourTest {
 
     @Test fun walkOffersReturnAndDistance() {
         val p=Poi("1","Hall",Position(55.4,10.4),"","")
+        var destination: Poi? = null
         compose.setContent {
             MaterialTheme {
                 WalkScreen(GuideState(active=true,position=p.position,goals=listOf(p)),
-                    {},{},{},{},{},{},{},{},{},null)
+                    {},{},{},{},{ destination = it },{ _, _ -> },{},{},{},{},null)
             }
         }
-        compose.onNodeWithText("Следующая цель · Hall · 0 м · осталось 1").assertExists()
+        compose.onNodeWithText("Следующая цель · Hall · осталось 1").assertExists()
+        compose.onNodeWithText("0 м по прямой · Маршрут пешком").performClick()
+        compose.runOnIdle { assertEquals(p, destination) }
     }
 }

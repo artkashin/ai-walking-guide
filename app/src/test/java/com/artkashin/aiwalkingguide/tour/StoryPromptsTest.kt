@@ -38,7 +38,7 @@ class StoryPromptsTest {
         val full = StoryPrompts.evidence("Описание", "Наблюдения", "История заказа", "high")
         val story = StoryPrompts.story(place.copy(id="art:2", extract=full), "Обычный")
         assertTrue(story.contains("История заказа"))
-        assertTrue(story.contains("200–300"))
+        assertTrue(story.contains("230–290"))
         assertTrue(StoryPrompts.evidence("Этикетка", "", "", "low").contains("Этикетка"))
     }
 

@@ -89,7 +89,7 @@ private fun WalkSummary(guide: TourController, walk: WalkReview, refresh: ()->Un
         }
     }
     guide.stories(walk.id).forEach { item ->
-        Text(item.title)
+        Text(item.title + (item.lengthChoice?.let { " · ${StoryLengths.label(it)}" } ?: ""))
         item.poi?.let { Text(it.source) }
         if(!guide.state.value.active || guide.review().id==walk.id)TextButton({ guide.replayFromJournal(walk.id,item) }) { Text("Прослушать") }
     }

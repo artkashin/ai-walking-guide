@@ -25,7 +25,10 @@ internal object WalkSource {
             if (body.isEmpty()) return@mapNotNull null
             interesting.containsMatchIn(heading) to (heading.take(80) + "\n" + body.take(1850))
         }.sortedByDescending { it.first }.take(3)
-        if (selected.isEmpty()) return intro
+        if (selected.isEmpty()) {
+            val lead = article.substringBefore("\n==").trim()
+            return (if (lead.length > intro.length) lead else intro).take(5500)
+        }
         return (intro.take(850) + "\n" + selected.joinToString("\n") { it.second }).take(5500)
     }
 }

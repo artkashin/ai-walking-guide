@@ -93,7 +93,7 @@ internal fun AccessDialog(
 internal fun WalkScreen(
     s: GuideState,
     onStart: () -> Unit, onAutomatic: () -> Unit, onRecover: () -> Unit, onStop: () -> Unit,
-    onNarrate: (Poi) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
+    onDirections: (Poi) -> Unit, onNarrate: (Poi, String?) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
     onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?
 ) {
     Text("Гид рядом", style = MaterialTheme.typography.headlineMedium)
@@ -136,7 +136,10 @@ internal fun WalkScreen(
         }
     if (s.playback.phase == PlaybackPhase.ERROR) TextButton(onClick = onVoiceSettings) { Text("Проверить настройки голоса") }
     if (s.questionBusy) TextButton(onClick = onCancelQuestion) { Text("Отменить ответ") }
-    s.goals.firstOrNull()?.let { Text("Следующая цель · ${it.title} · ${s.position?.distance(it.position)?.toInt() ?: "—"} м · осталось ${s.goals.size}", style = MaterialTheme.typography.titleSmall) }
+    s.goals.firstOrNull()?.let { goal ->
+        Text("Следующая цель · ${goal.title} · осталось ${s.goals.size}", style = MaterialTheme.typography.titleSmall)
+        Directions(goal, s, onDirections)
+    }
     if (s.active) com.artkashin.aiwalkingguide.art.WalkIllustration(s)
     val places = s.pois.sortedBy { s.position?.distance(it.position) ?: 0.0 }
     if (s.active || places.isNotEmpty()) Text("Рядом", style = MaterialTheme.typography.titleLarge)
@@ -144,28 +147,24 @@ internal fun WalkScreen(
     if (s.active) TextButton(onClick = onRetry, enabled = !s.busy && s.position != null) { Text("Обновить места") }
     places.forEach { place ->
         val heard = place.id in s.listened || place.aliases.any(s.listened::contains)
-        val visited = place.id in s.excluded || place.aliases.any(s.excluded::contains)
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text(place.title, style = MaterialTheme.typography.titleMedium)
-                val distance = s.position?.distance(place.position)?.toInt()
-                val metadata = listOfNotNull(distance?.let { "$it м по прямой" }, if (heard) "Прослушано" else null)
-                if (metadata.isNotEmpty()) Text(metadata.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { onNarrate(place) }, enabled = !s.replay) { Text(if (visited) "Повторить" else "Рассказать") }
-                    TextButton(onClick = { onDetails(place) }) { Text("Подробнее") }
-                }
+                Directions(place, s, onDirections)
+                if (heard) Text("Прослушано", style = MaterialTheme.typography.bodySmall)
+                StoryButtons(place, s, onChoose = onNarrate)
+                TextButton(onClick = { onDetails(place) }) { Text("О месте и маршруте") }
             }
         }
     }
 }
 
 @Composable
-internal fun StoryLibrary(s: GuideState, play: (NarrationItem) -> Unit) {
+internal fun StoryLibrary(s: GuideState, onNarrate: (Poi, String?) -> Unit, play: (NarrationItem) -> Unit) {
     LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Истории прогулки", style = MaterialTheme.typography.headlineMedium) }
         if (s.savedNarrations.isEmpty()) item { Text("Сохранённых рассказов пока нет.") }
-        items(s.savedNarrations, key = { it.id }) { story ->
+        items(s.savedNarrations.distinctBy { if (it.kind == "FOLLOW_UP") it.id else it.poi?.id ?: it.id }, key = { it.id }) { story ->
             val label = when (story.kind) {
                 "FOLLOW_UP" -> "Ответ гида"
                 "MUSEUM" -> "Музей"
@@ -176,7 +175,12 @@ internal fun StoryLibrary(s: GuideState, play: (NarrationItem) -> Unit) {
                     Text(story.title, style = MaterialTheme.typography.titleMedium)
                     Text("$label · ${if (story.listened) "Прослушано" else "Сохранено"}", style = MaterialTheme.typography.bodySmall)
                     if (story.kind == "FOLLOW_UP") Text(story.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { play(story) }, enabled = !s.replay) {
+                    if (story.poi != null && story.kind != "FOLLOW_UP") {
+                        StoryButtons(story.poi, s, onChoose = onNarrate)
+                        s.savedNarrations.forPlace(story.poi).firstOrNull { it.lengthChoice == null }?.let { old ->
+                            TextButton(onClick = { play(old) }, enabled = !s.replay) { Text("Повторить прежнюю запись") }
+                        }
+                    } else TextButton(onClick = { play(story) }, enabled = !s.replay) {
                         Text(if (story.listened) "Повторить рассказ" else "Воспроизвести рассказ")
                     }
                 }
@@ -232,4 +236,28 @@ internal fun ReadingDialog(title: String, text: String, close: () -> Unit, actio
                 actions()
             }
         }, confirmButton = { TextButton(onClick = close) { Text("Закрыть") } })
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StoryButtons(place: Poi, s: GuideState, selected: String? = null, onChoose: (Poi, String) -> Unit) {
+    val versions = s.savedNarrations.forPlace(place)
+    val current = selected ?: versions.firstOrNull()?.lengthChoice ?: s.detail
+    Text(if (selected != null) "Длина рассказа" else "Слушать · ${StoryLengths.target(current)}",
+        style = MaterialTheme.typography.labelMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        StoryLengths.all.forEach { length ->
+            val saved = versions.any { it.lengthChoice == length }
+            FilterChip(selected = current == length, enabled = !s.replay, onClick = { onChoose(place, length) },
+                label = { Text(StoryLengths.label(length) + if (saved) " ✓" else "") })
+        }
+    }
+}
+
+@Composable
+private fun Directions(place: Poi, s: GuideState, onDirections: (Poi) -> Unit) {
+    val distance = s.position?.distance(place.position)?.toInt()
+    TextButton(onClick = { onDirections(place) }, enabled = !s.replay) {
+        Text((distance?.let { "$it м по прямой · " } ?: "") + "Маршрут пешком")
+    }
 }

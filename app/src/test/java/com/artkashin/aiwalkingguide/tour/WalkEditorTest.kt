@@ -25,13 +25,13 @@ class WalkEditorTest {
     }
     @Test fun thinFirstSourceCostsNoGeneration() = runBlocking {
         var calls = 0
-        val chosen = WalkEditor.choose(place, { other }) { calls++; it.extract }
+        val chosen = WalkEditor.choose(place, { other }) { p, _ -> calls++; p.extract }
         assertEquals(other to story, chosen)
         assertEquals(1, calls)
     }
     @Test fun weakDraftGetsOnlyOneRetry() = runBlocking {
         var calls = 0
-        val chosen = WalkEditor.choose(place.copy(extract="Старый город"), { other }) {
+        val chosen = WalkEditor.choose(place.copy(extract="Старый город"), { other }) { _, _ ->
             calls++
             if (calls == 1) stats else "SILENCE"
         }
@@ -39,7 +39,30 @@ class WalkEditorTest {
         assertEquals(2, calls)
     }
     @Test fun strongFirstDraftStopsImmediately() = runBlocking {
-        val chosen = WalkEditor.choose(other, { error("Unexpected lookup") }) { story }
+        val chosen = WalkEditor.choose(other, { error("Unexpected lookup") }, "Краткий") { _, _ -> story }
         assertEquals(story, chosen.second)
+    }
+
+    @Test fun fullArticleWithoutSectionsIsKept() {
+        assertEquals(story, WalkSource.select(story, "Мельница"))
+    }
+
+    @Test fun shortMuseumAndStreetDraftsGetOneRewriteWithoutInventingSources() = runBlocking {
+        for (id in listOf("art:1", "wd:Q1")) {
+            val material = other.copy(id = id, extract = story.repeat(14))
+            val attempts = mutableListOf<Boolean>()
+            val result = WalkEditor.choose(material, { check(id != "art:1"); null }) { _, rewrite ->
+                attempts.add(rewrite)
+                if (rewrite) story.repeat(16) else story
+            }
+            assertEquals(listOf(false, true), attempts)
+            assertEquals(material to story.repeat(16), result)
+        }
+    }
+
+    @Test fun richerSourceCanReplaceAOneFactDraft() = runBlocking {
+        val rich = other.copy(extract = story.repeat(16))
+        val selected = WalkEditor.choose(place.copy(extract = story), { rich }, "Подробный") { p, _ -> p.extract }
+        assertEquals(rich, selected.first)
     }
 }
