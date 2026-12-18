@@ -56,9 +56,9 @@ internal class PiperSpeech(private val context: Context) : SpeechProvider {
             val job = currentCoroutineContext().job
             val audio = synchronized(this@PiperSpeech) {
                 job.ensureActive()
-                load(choice).generateWithCallback(approvedText, speed = choice.delivery.rate) {
-                    if (job.isActive) 1 else 0
-                }
+                // Avoid the JNI callback ABI (Kotlin lambdas may lack the expected boxed invoke method).
+                // Cancellation is checked between the short chunks and before publishing the WAV.
+                load(choice).generate(approvedText, speed = choice.delivery.rate)
             }
             ensureActive()
             check(audio.samples.isNotEmpty() && audio.save(output.absolutePath))
