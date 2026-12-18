@@ -39,4 +39,19 @@ class GeminiSpeechTest {
         assertThrows(IllegalArgumentException::class.java) { GeminiSpeech.decode(response(wav).put("status","failed")) }
         assertThrows(ServiceFailure::class.java) { GeminiSpeech.decode(JSONObject("""{"status":"completed","steps":[]}""")) }
     }
+
+    @Test fun dottedAuthKeysAreAcceptedWithoutAllowingTrailingPunctuationOrWhitespace() {
+        val provider = ExperimentalGemini()
+        val dotted = "AQ." + "test_7-".repeat(7)
+        for (invalid in listOf("$dotted.", "AQ..$dotted", "$dotted other", "$dotted\r\nheader",
+            "\"$dotted\"", "AQ." + "a".repeat(16), "AQ." + "a".repeat(254))) {
+            assertThrows(IllegalArgumentException::class.java) { provider.enable(invalid, true) }
+        }
+        assertFalse(provider.enabled)
+        for (key in listOf(dotted, "AQ." + "a".repeat(17), "AQ." + "a".repeat(253))) {
+            provider.enable(key, true)
+            assertTrue(provider.enabled)
+            provider.disable()
+        }
+    }
 }

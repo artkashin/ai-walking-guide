@@ -74,8 +74,8 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
             var key by remember { mutableStateOf("") }
             val validKey = GeminiSpeech.keyFormat.matches(key)
             val hint = when {
-                key.isEmpty() -> "Вставьте ключ из Google AI Studio."
-                !validKey -> "Проверьте ключ. Нужно от 20 до 256 латинских букв, цифр или знаков «-» и «_», без пробелов и кавычек."
+                key.isEmpty() -> "Вставьте ключ из Google AI Studio целиком. Если он начинается с AQ., оставьте точку."
+                !validKey -> "Проверьте ключ. Нужно от 20 до 256 символов без пробелов и кавычек. Сохраните точку после AQ и проверьте, нет ли лишней точки в конце."
                 state.current != null -> "Завершите воспроизведение, чтобы включить Gemini."
                 !idle -> "Дождитесь ответа гида, чтобы включить Gemini."
                 else -> null

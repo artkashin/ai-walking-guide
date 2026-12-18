@@ -64,7 +64,10 @@ class GuideHomeTest {
         key.performTextReplacement("short")
         compose.onNodeWithText("Проверьте ключ.", substring = true).assertExists()
         enable.assertIsNotEnabled()
-        key.performTextReplacement("  " + "fixture".repeat(4) + "  ")
+        val dotted = "AQ." + "fixture_7-".repeat(5)
+        key.performTextReplacement(dotted + ".")
+        enable.assertIsNotEnabled()
+        key.performTextReplacement("  $dotted  ")
         val speaker = requireNotNull((compose.activity.application as GuideApp).guide.speechSettings)
         try {
             compose.runOnIdle { check(!speaker.gemini.enabled) }
