@@ -48,11 +48,13 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
         if(it.moveToFirst())decodeNarration(it.getString(0),it.getInt(1)==1) else null
     }
     @Synchronized fun markListened(session: String,id: String) { writableDatabase.execSQL("UPDATE narration SET listened=1,touched=(SELECT COALESCE(MAX(touched),0)+1 FROM narration WHERE session=?) WHERE session=? AND id=?",arrayOf(session,session,id)) }
-    @Synchronized fun listened(session: String): Set<String> = buildSet {
+    @Synchronized fun listened(session: String, stories: List<NarrationItem> = narrations(session)): Set<String> = buildSet {
         readableDatabase.rawQuery("SELECT poi FROM memory WHERE session=? AND state='COMPLETED'", arrayOf(session)).use {
             while (it.moveToNext()) add(canonical(it.getString(0)))
         }
-        narrations(session).filter { it.listened }.forEach { add(canonical(it.poi?.id ?: it.id)) }
+        stories.filter { it.listened }.forEach {
+            add(canonical(if (it.kind == "FOLLOW_UP") it.id else it.poi?.id ?: it.id))
+        }
     }
     @Synchronized fun heardTopics(session: String): List<NarrationItem> = readableDatabase.rawQuery("SELECT payload,listened FROM narration WHERE session=? AND listened=1 ORDER BY touched DESC",arrayOf(session)).use {
         buildList { while(size<3 && it.moveToNext()){val item=decodeNarration(it.getString(0),true);if(item.kind=="POI")add(item)} }

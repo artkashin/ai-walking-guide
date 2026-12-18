@@ -103,7 +103,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun notice(message: String) {
         mutable.update{it.copy(message=message,feedback=GuideFeedback((it.feedback?.id ?: 0)+1,message))}
     }
-    private fun refreshMemory() { mutable.update{it.copy(excluded=db.excluded(session),history=db.history(session),listened=db.listened(session),savedNarrations=db.narrations(session),heardTopics=db.heardTopics(session),voiceTurns=db.voiceTurns(session))} }
+    private fun refreshMemory() {
+        val stories = db.narrations(session)
+        mutable.update { it.copy(excluded = db.excluded(session), history = db.history(session),
+            listened = db.listened(session, stories), savedNarrations = stories,
+            heardTopics = db.heardTopics(session), voiceTurns = db.voiceTurns(session)) }
+    }
     fun consentSearch(value: Boolean) { prefs.edit().putBoolean("wiki-consent",value).apply() }
     fun searchConsent()=prefs.getBoolean("wiki-consent",false)
     fun billingConfirmed(value: Boolean) {

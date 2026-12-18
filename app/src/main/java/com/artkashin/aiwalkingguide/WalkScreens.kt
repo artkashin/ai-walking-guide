@@ -243,13 +243,21 @@ internal fun ReadingDialog(title: String, text: String, close: () -> Unit, actio
 internal fun StoryButtons(place: Poi, s: GuideState, selected: String? = null, onChoose: (Poi, String) -> Unit) {
     val versions = s.savedNarrations.forPlace(place)
     val current = selected ?: versions.firstOrNull()?.lengthChoice ?: s.detail
-    Text(if (selected != null) "Длина рассказа" else "Слушать · ${StoryLengths.target(current)}",
+    val action = if (selected == null) "Слушать" else "Длина рассказа"
+    Text("$action · ${StoryLengths.label(current)} · ${StoryLengths.target(current)}",
         style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         StoryLengths.all.forEach { length ->
             val saved = versions.any { it.lengthChoice == length }
-            FilterChip(selected = current == length, enabled = !s.replay, onClick = { onChoose(place, length) },
-                label = { Text(StoryLengths.label(length) + if (saved) " ✓" else "") })
+            val label = StoryLengths.label(length) + if (saved) " ✓" else ""
+            val choose = { onChoose(place, length) }
+            if (selected != null) {
+                FilterChip(selected = selected == length, enabled = !s.replay, onClick = choose, label = { Text(label) })
+            } else {
+                val padding = PaddingValues(horizontal = 10.dp)
+                if (current == length) Button(onClick = choose, enabled = !s.replay, contentPadding = padding) { Text(label) }
+                else OutlinedButton(onClick = choose, enabled = !s.replay, contentPadding = padding) { Text(label) }
+            }
         }
     }
 }

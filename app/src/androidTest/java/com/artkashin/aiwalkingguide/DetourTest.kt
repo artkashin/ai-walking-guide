@@ -1,5 +1,6 @@
 package com.artkashin.aiwalkingguide
 
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -68,5 +69,29 @@ class DetourTest {
         compose.onNodeWithText("Следующая цель · Hall · осталось 1").assertExists()
         compose.onNodeWithText("0 м по прямой · Маршрут пешком").performClick()
         compose.runOnIdle { assertEquals(p, destination) }
+    }
+
+    @Test fun listenedNearbyPlaceStillOffersThreeLengthsAndDirections() {
+        val place = Poi("wd:one","Мост",Position(55.40117,10.4),"","")
+        val version = NarrationItem(StoryLengths.id(place.id, "Краткий"), place, "Текст", listened = true)
+        val choices = mutableListOf<String?>()
+        var destination: Poi? = null
+        compose.setContent {
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    WalkScreen(GuideState(position = Position(55.4,10.4), pois = listOf(place),
+                        savedNarrations = listOf(version), listened = setOf(place.id), excluded = setOf(place.id)),
+                        {}, {}, {}, {}, { destination = it }, { _, length -> choices.add(length) }, {}, {}, {}, {}, null)
+                }
+            }
+        }
+        compose.onNodeWithText("130 м по прямой · Маршрут пешком").performScrollTo().performClick()
+        for (label in listOf("Подробный", "Средний", "Краткий ✓")) {
+            compose.onNodeWithText(label).performScrollTo().performClick()
+        }
+        compose.runOnIdle {
+            assertEquals(place, destination)
+            assertEquals(listOf("Подробный", "Обычный", "Краткий"), choices)
+        }
     }
 }
