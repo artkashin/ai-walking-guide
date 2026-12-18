@@ -96,4 +96,21 @@ class DetourTest {
             assertEquals(listOf("Подробный", "Обычный", "Краткий"), choices)
         }
     }
+
+    @Test fun radiusChangesOnlyOnApplyAndSupportsReset() {
+        val radius = androidx.compose.runtime.mutableIntStateOf(20)
+        compose.setContent {
+            MaterialTheme { AutoRadiusButton(radius.intValue) { radius.intValue = it } }
+        }
+        compose.onNodeWithText("Радиус автостарта · 20 м").performClick()
+        compose.onNodeWithText("−5 м").performClick()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithText("Радиус автостарта · 20 м").performClick()
+        compose.onNodeWithText("+5 м").performClick()
+        compose.onNodeWithText("Применить").performClick()
+        compose.onNodeWithText("Радиус автостарта · 25 м").performClick()
+        compose.onNodeWithText("По умолчанию · 20 м").performScrollTo().performClick()
+        compose.onNodeWithText("Применить").performClick()
+        compose.onNodeWithText("Радиус автостарта · 20 м").assertIsDisplayed()
+    }
 }

@@ -94,4 +94,26 @@ class SpeechPreparationTest {
         assertFalse(ready.copy(creditsDisabled = false).canStartPrepared(p, 0))
         assertFalse(ready.copy(active = false).canStartPrepared(p, 0))
     }
+
+    @Test fun radiusControlsSelectionAndFinalCheckIndependentlyOfNearbyList() {
+        val p = Poi("one", "story", Position(55.0, 10.0), "История места. ".repeat(12), "fixture")
+        val fix = Position(55.00025, 10.0) // 28 m
+        val s = GuideState(active = true, automatic = true, connected = true, planEnabled = true,
+            creditsDisabled = true, model = "fixture", voiceReady = true, position = fix,
+            previousFix = fix, pois = listOf(p))
+        fun selected(state: GuideState) = buildList<Poi> {
+            state.dispatchNearby(100, 100, false) { add(it) }
+        }
+        assertEquals(20, s.autoMetres)
+        assertEquals(listOf(p), GuidePolicy.nearby(fix, s.pois))
+        assertTrue(selected(s).isEmpty())
+        val wider = s.copy(autoMetres = 30)
+        assertEquals(listOf(p), selected(wider))
+        assertTrue(selected(wider.copy(previousFix = Position(55.0004, 10.0))).isEmpty())
+        assertTrue(selected(wider.copy(position = fix.copy(accuracy = 16f))).isEmpty())
+        val buffered = wider.copy(current = p, excluded = setOf(p.id),
+            playback = PlaybackState(phase = PlaybackPhase.BUFFERING))
+        assertTrue(buffered.canStartPrepared(p, 0))
+        assertFalse(buffered.copy(autoMetres = 15).canStartPrepared(p, 0))
+    }
 }

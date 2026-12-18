@@ -23,5 +23,5 @@ internal class Interruptions {
 
 internal fun GuideState.dispatchNearby(now: Long, fix: Long, handlingCommand: Boolean, speak: (Poi)->Unit) {
     if(!canAutoNarrate || handlingCommand || now-fix !in 0L..12000L)return
-    GuidePolicy.candidate(position?:return,pois,excluded,previous = previousFix)?.let(speak)
+    GuidePolicy.candidate(position?:return,pois,excluded,radius = autoMetres.toDouble(), previous = previousFix)?.let(speak)
 }

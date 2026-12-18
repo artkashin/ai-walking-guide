@@ -288,6 +288,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                 ) {
                     when (destination) {
                         GuideDestination.WALK -> WalkScreen(s,
+                            onAutoMetres = guide::setAutoMetres,
                             onStart = { request = AccessRequest.WALK },
                             onAutomatic = {
                                 if (s.automatic && !s.automaticHeld) guide.automatic(false)
@@ -443,6 +444,7 @@ private fun GuideSettings(
     open: (String) -> Unit, openVoiceSettings: () -> Unit,
     onNew: () -> Unit, onClear: () -> Unit, onReplay: () -> Unit
 ) {
+    AutoRadiusButton(s.autoMetres, guide::setAutoMetres)
     Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
     SpeechSettings(guide, s)
     OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }

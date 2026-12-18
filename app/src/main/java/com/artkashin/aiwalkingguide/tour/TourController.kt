@@ -38,7 +38,7 @@ data class GuideState(
     val connected: Boolean=false,val planEnabled: Boolean=false,val authStatus: String="",val authenticating: Boolean=false,val models: List<Pair<String,String>> = emptyList(),val model: String="",
     val automatic: Boolean=false,val automaticHeld: Boolean=false,val questionOpen: Boolean=false,
     val modelsLoading: Boolean=false,val modelError: String="",val accountNeedsLogin: Boolean=false,val voiceReady: Boolean?=null,
-    val detail: String="Обычный",val creditsDisabled: Boolean=false,
+    val autoMetres: Int = GuidePolicy.AUTO_METRES, val detail: String="Обычный",val creditsDisabled: Boolean=false,
     val museumBusy: Boolean=false,val museumCandidate: Poi?=null,val museumAnswer: String="",val replay: Boolean=false
 )
 
@@ -55,7 +55,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private val preferences=GuidePreferences(prefs)
     private var session=db.session()
     val account=ChatGptAccount(context)
-    private val mutable=MutableStateFlow(GuideState(connected=account.connected(),planEnabled=account.planEnabled(),authStatus=account.diagnostic(),detail=preferences.detail))
+    private val mutable=MutableStateFlow(GuideState(connected=account.connected(),planEnabled=account.planEnabled(),authStatus=account.diagnostic(),detail=preferences.detail, autoMetres=preferences.autoMetres))
     val state=mutable.asStateFlow()
     private val wiki=WikipediaPois()
     private val citySources by lazy {
@@ -130,6 +130,13 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         nextStory.cancel()
         mutable.update{it.copy(automatic=value,automaticHeld=false)}
         if(value)maybeNarrate()
+    }
+    fun setAutoMetres(value: Int) {
+        if (value == state.value.autoMetres) return
+        preferences.autoMetres = value
+        nextStory.cancel()
+        mutable.update { it.copy(autoMetres = value) }
+        maybeNarrate()
     }
     fun detail(value: String) { nextStory.cancel(); preferences.detail=value;mutable.update{it.copy(detail=value)} }
     fun model(value: String) {
@@ -311,7 +318,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             nextStory.cancel()
             return
         }
-        val next = GuidePolicy.candidate(position, s.pois, s.excluded + listOfNotNull(s.current?.id), previous = s.previousFix)
+        val next = GuidePolicy.candidate(position, s.pois, s.excluded + listOfNotNull(s.current?.id), radius = s.autoMetres.toDouble(), previous = s.previousFix)
         if (next == null) { nextStory.cancel(); return }
         val file = textCache(next, s)
         // Reuse only previously generated text. No speculative ChatGPT or cloud synthesis requests.
@@ -816,9 +823,10 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun replay() {
         stop();val center=Position(55.7415,37.6208)
         val sample=Poi("replay:tretyakov","Третьяковская галерея",center,"Это тестовые данные GPS-реплея. Реальный объект: Третьяковская галерея. Сетевые запросы и озвучка в реплее отключены; тест проверяет отбор ближайшего объекта и память завершённых рассказов.","https://www.tretyakovgallery.ru/")
-        val before=GuidePolicy.candidate(center,listOf(sample),emptySet())!=null
-        val after=GuidePolicy.candidate(center,listOf(sample),setOf(sample.id))==null
-        val off=GuidePolicy.candidate(center.copy(lon=center.lon+0.0003),listOf(sample),emptySet())!=null
+        val radius = state.value.autoMetres.toDouble()
+        val before=GuidePolicy.candidate(center,listOf(sample),emptySet(),radius)!=null
+        val after=GuidePolicy.candidate(center,listOf(sample),setOf(sample.id),radius)==null
+        val off=GuidePolicy.candidate(center.copy(lon=center.lon+0.0003),listOf(sample),emptySet(),radius)!=null
         mutable.update{it.copy(replay=true,position=center,pois=listOf(sample),replayResult="GPS-реплей (не реальная позиция): найден=$before, после завершения молчание=$after, при отклонении найден=$off. Выйти: начните обычную прогулку.")}
     }
     fun exitReplay() { mutable.update{it.copy(replay=false,position=null,pois=emptyList())};notice("GPS-реплей завершён.") }
