@@ -102,6 +102,15 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
         }
     }
     if (cloud) {
+        val requests by speaker.gemini.requests.collectAsState()
+        val restriction by speaker.gemini.restriction.collectAsState()
+        Text("Запросов озвучки за сеанс — $requests. Длинный рассказ может состоять из нескольких запросов. Пробы голоса тоже учитываются.")
+        restriction?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        TextButton(onClick = {
+            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://aistudio.google.com/rate-limit"))) }
+                .onFailure { error = "Откройте раздел Rate limits в Google AI Studio." }
+        }) { Text("Лимиты проекта в AI Studio") }
         Text("Gemini включён на этот сеанс. Нажмите «Проверить звук». Для новых записей нужен интернет.")
         TextButton(onClick = {
             cancel()

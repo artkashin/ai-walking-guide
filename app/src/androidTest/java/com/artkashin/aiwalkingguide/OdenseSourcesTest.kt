@@ -54,9 +54,18 @@ class OdenseSourcesTest {
         val other = school.copy(id = "wiki:da:2", position = Position(55.402,10.392))
         val church = Poi("wd:Q492584", "Domkirke", river, "Церковь на площади. ".repeat(10), "https://da.wikipedia.org/")
         val result = catalog().nearby(river, listOf(school, other, church))
-        assertEquals(8, result.size)
+        assertEquals(10, result.size)
         assertTrue(other in result)
         assertTrue(school.id in result.single { it.id == "odense:visit:664944" }.aliases)
         assertEquals(church, result.single { it.id == church.id })
+    }
+
+    @Test fun threeAndersenStopsHaveSeparateArrivalZones() {
+        val places = catalog().nearby(river, emptyList())
+        for ((id, fix) in mapOf("wd:Q490485" to Position(55.39836, 10.39038),
+            "wd:Q1522203" to Position(55.39866, 10.3906),
+            "odense:visit:631940" to Position(55.394565, 10.387407))) {
+            assertEquals(id, GuidePolicy.candidate(fix, places, emptySet())?.id)
+        }
     }
 }

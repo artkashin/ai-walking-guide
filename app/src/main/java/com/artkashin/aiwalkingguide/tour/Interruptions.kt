@@ -25,3 +25,13 @@ internal fun GuideState.dispatchNearby(now: Long, fix: Long, handlingCommand: Bo
     if(!canAutoNarrate || handlingCommand || now-fix !in 0L..12000L)return
     GuidePolicy.candidate(position?:return,pois,excluded,radius = autoMetres.toDouble(), previous = previousFix)?.let(speak)
 }
+
+internal fun GuideState.upcomingStory(ageMs: Long, handlingCommand: Boolean): Poi? {
+    val fix = position ?: return null
+    val playingStory = playback.phase == PlaybackPhase.PLAYING && selectedNarration?.kind == "POI"
+    if (!active || !automatic || automaticHeld || detour || questionOpen || questionBusy ||
+        inferenceBlocker != null || voiceReady != true || gpsUncertain || handlingCommand ||
+        ageMs !in 0L..12_000L || !(canAutoNarrate || playingStory)) return null
+    return GuidePolicy.candidate(fix, pois.filterNot { current?.matchesPlace(it) == true }, excluded,
+        radius = (autoMetres + GuidePolicy.PREPARE_AHEAD_METRES).toDouble(), previous = previousFix)
+}

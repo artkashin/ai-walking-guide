@@ -62,7 +62,7 @@ class SpeechPreparationTest {
 
     @Test fun priorityCancelsOnePredictionAndFencesLateWrites() = runBlocking {
         val cache = cache()
-        val queue = NextStory(this)
+        val queue = NextStory<Unit>(this)
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val slow = object : SpeechProvider {
@@ -115,5 +115,27 @@ class SpeechPreparationTest {
             playback = PlaybackState(phase = PlaybackPhase.BUFFERING))
         assertTrue(buffered.canStartPrepared(p, 0))
         assertFalse(buffered.copy(autoMetres = 15).canStartPrepared(p, 0))
+    }
+
+    @Test fun arrivalAdoptsInflightGenerationAndReusesAudio() = runBlocking {
+        val queue = NextStory<String>(this)
+        val cache = cache()
+        val fake = Fake()
+        val ready = CompletableDeferred<Unit>()
+        var attempts = 0
+        queue.offer("house") {
+            attempts++
+            ready.await()
+            cache.prepare(voice, 1, SAMPLE, fake)
+            SAMPLE
+        }
+        yield()
+        queue.offer("house") { error("duplicate") }
+        val pending = requireNotNull(queue.claim("house"))
+        queue.cancel()
+        ready.complete(Unit)
+        cache.prepare(voice, 1, pending.await().getOrThrow(), fake)
+        assertEquals(1, attempts)
+        assertEquals(1, fake.requests)
     }
 }

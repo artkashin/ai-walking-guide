@@ -39,4 +39,30 @@ class AutomaticGuideTest {
         assertFalse(ready.copy(voiceReady = false).canAutoNarrate)
         assertNull(ready.inferenceBlocker)
     }
+
+    @Test fun prepareFiftyMetresEarlierButOnlyPlayOnArrival() {
+        val p = Poi("one", "Дом", Position(55.0,10.0), "факты ".repeat(30), "fixture")
+        fun at(m: Int): GuideState {
+            val pos = p.position.copy(lat = p.position.lat + m / 111195.0)
+            return ready.copy(pois = listOf(p), position = pos, previousFix = pos)
+        }
+        assertNull(at(71).upcomingStory(0, false))
+        val near = at(69)
+        assertEquals(p, near.upcomingStory(0, false))
+        assertNull(near.copy(autoMetres = 15).upcomingStory(0, false))
+        assertNull(near.copy(automaticHeld = true).upcomingStory(0, false))
+        assertNull(near.copy(previousFix = null).upcomingStory(0, false))
+        assertNull(near.copy(excluded = setOf(p.id)).upcomingStory(0, false))
+        assertNull(near.upcomingStory(12001, false))
+        assertNull(near.upcomingStory(0, true))
+        near.dispatchNearby(1, 0, false) { fail("Premature playback") }
+        var selected: Poi? = null
+        at(19).dispatchNearby(1, 0, false) { selected = it }
+        assertEquals(p, selected)
+        assertFalse(ready.needsPreparationCpu)
+        assertTrue(ready.copy(preparingAhead = "Дом").needsPreparationCpu)
+        assertFalse(ready.copy(active = false, preparingAhead = "Дом").needsPreparationCpu)
+        assertTrue(ready.copy(playback = PlaybackState(phase = PlaybackPhase.GENERATING)).needsPreparationCpu)
+        assertFalse(ready.copy(playback = PlaybackState(phase = PlaybackPhase.PLAYING)).needsPreparationCpu)
+    }
 }

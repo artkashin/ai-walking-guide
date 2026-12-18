@@ -45,7 +45,7 @@ internal fun AccessDialog(
         blocker == InferenceBlocker.MODEL -> s.modelError.ifBlank { "Доступная модель ChatGPT не выбрана." }
         else -> buildString {
             if (starting && !searchConsent) append("Для поиска мест текущая позиция передаётся Wikipedia. Точки пути сохраняются на телефоне до очистки истории. GPS продолжит работать с уведомлением.\n\n")
-            if (automatic) append("Гид будет автоматически отправлять факты о новых местах в ChatGPT с использованием лимита подписки, в том числе поверх Google Maps.\n\n")
+            if (automatic) append("Гид будет автоматически отправлять факты о новых местах в ChatGPT с использованием лимита подписки, в том числе поверх Google Maps. Для ближайшего места подготовка начнётся за 50 м до радиуса автостарта. Даже если пройти мимо, это расходует лимиты ChatGPT и выбранной облачной озвучки.\n\n")
             if (confirmCredits) append("Подтвердите, что дополнительные кредиты и автопокупки отключены для гида в ChatGPT. Приложение не может проверить это на сервере. Если отключить их нельзя, оставьте AI-запросы выключенными.")
         }.trim()
     }
@@ -125,6 +125,7 @@ internal fun WalkScreen(
             s.gpsUncertain -> "Проверяем точность GPS. Автоматические рассказы ждут новой позиции."
             s.position == null -> "Ждём свежую позицию GPS…"
             s.position.accuracy > 15 -> "Ждём более точную позицию GPS (сейчас ±${s.position.accuracy.toInt()} м)."
+            s.preparingAhead != null -> "Заранее готовим «${s.preparingAhead}». Автостарт в пределах ${s.autoMetres} м."
             s.busy -> "Ищем места поблизости…"
             s.automatic -> if (s.pois.none { it.id !in s.excluded && it.aliases.none(s.excluded::contains) })
                 "Новых мест для рассказа пока нет." else "Рассказ начнётся после двух замеров в пределах ${s.autoMetres} м."
@@ -301,7 +302,7 @@ internal fun AutoRadiusButton(metres: Int, onSave: (Int) -> Unit) {
         title = { Text("Радиус автостарта · $value м") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Гид начнёт готовить рассказ после двух замеров GPS в этом радиусе. Перед озвучкой расстояние проверяется снова.")
+                Text("Подготовка текста и звука для ближайшего места — в пределах ${value + GuidePolicy.PREPARE_AHEAD_METRES} м. Воспроизведение — после двух точных замеров в пределах $value м.")
                 Slider(
                     value = value.toFloat(),
                     onValueChange = { n -> draft = radii.minBy { kotlin.math.abs(it - n) } },

@@ -54,4 +54,16 @@ class GeminiSpeechTest {
             provider.disable()
         }
     }
+
+    @Test fun rateLimitUsesStructuredDetailsAndNeverEchoesServerText() {
+        val body = """{"error":{"message":"private","details":[{"violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel"}]},{"retryDelay":"3.1s"}]}}"""
+        val minute = GeminiLimit.parse(body, null)
+        assertTrue(minute.explanation.contains("минутный лимит запросов"))
+        assertTrue(minute.explanation.contains("4 с"))
+        assertFalse(minute.explanation.contains("private"))
+        val day = GeminiLimit.parse(body.replace("RequestsPerMinute","TokensPerDay"), "23")
+        assertTrue(day.explanation.contains("дневной лимит токенов"))
+        assertTrue(day.explanation.contains("23 с"))
+        assertTrue(GeminiLimit.parse("invalid",null).explanation.contains("не уточнил"))
+    }
 }
