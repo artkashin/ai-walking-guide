@@ -3,7 +3,7 @@ package com.artkashin.aiwalkingguide.audio
 import com.artkashin.aiwalkingguide.net.ServiceFailure
 import java.io.File
 
-internal enum class SpeechSource { ANDROID, GEMINI }
+internal enum class SpeechSource { ANDROID, GEMINI, PIPER }
 internal enum class Delivery(val rate: Float, val label: String) {
     NORMAL(1f, "Обычный"), RELAXED(.88f, "Спокойный")
 }
@@ -24,11 +24,13 @@ internal interface SpeechProvider {
 
 internal class SpeechProviders(
     private val android: SpeechProvider,
-    private val gemini: SpeechProvider = ExperimentalGemini()
+    private val gemini: SpeechProvider = ExperimentalGemini(),
+    private val piper: SpeechProvider? = null
 ) {
     fun select(choice: SpeechChoice?, consent: Boolean = false): SpeechProvider = when (choice?.source) {
         null -> throw ServiceFailure("Выберите голос в настройках гида.")
         SpeechSource.ANDROID -> android
+        SpeechSource.PIPER -> piper ?: throw ServiceFailure("Локальная нейросеть недоступна.")
         SpeechSource.GEMINI -> if (consent) gemini else throw ServiceFailure("Нет согласия на облачную озвучку.")
     }
 }
@@ -51,10 +53,10 @@ internal data class VoiceDraft(val local: SpeechChoice?, val gemini: SpeechChoic
     val current get() = if (source == SpeechSource.GEMINI) gemini else local
 
     fun pick(choice: SpeechChoice): VoiceDraft = when (choice.source) {
-        SpeechSource.ANDROID -> copy(local = choice, source = choice.source)
+        SpeechSource.ANDROID, SpeechSource.PIPER -> copy(local = choice, source = choice.source)
         SpeechSource.GEMINI -> copy(gemini = choice, source = choice.source)
     }
 }
 
 internal fun SpeechChoice.description() =
-    (if (source == SpeechSource.ANDROID) "Офлайн" else "Gemini") + " · $voice · ${delivery.label}"
+    (when (source) { SpeechSource.ANDROID -> "Android"; SpeechSource.PIPER -> "Piper"; SpeechSource.GEMINI -> "Gemini" }) + " · $voice · ${delivery.label}"

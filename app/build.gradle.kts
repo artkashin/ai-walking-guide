@@ -1,3 +1,6 @@
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -67,3 +70,44 @@ val collectWalkCaptures by tasks.registering(Copy::class) {
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     finalizedBy(collectWalkCaptures)
 }
+// Download only on build hosts. Both the engine and Russian model ship inside the APK.
+val piperDir = layout.buildDirectory.dir("piper")
+val piperAar = piperDir.map { it.file("sherpa.aar") }
+val voiceAssets = piperDir.map { it.dir("assets") }
+val preparePiper by tasks.registering {
+    val engineHash = "9f065fe6f2cab09fd48eaa580097293e077637ad53a5e89c5c58a36509386ac7"
+    val voiceHash = "7636793307f634ce54c6e65528a91a61683114f1a6635a08caf64ba6c54e6a63"
+    inputs.property("engine", engineHash)
+    inputs.property("voice", voiceHash)
+    outputs.file(piperAar)
+    outputs.dir(voiceAssets)
+    doLast {
+        fun download(path: String, expected: String): File {
+            val file = File(gradle.gradleUserHomeDir, "caches/walking-voice/$expected")
+            file.parentFile.mkdirs()
+            fun valid(f: File) = f.isFile && MessageDigest.getInstance("SHA-256")
+                .digest(f.readBytes()).joinToString("") { "%02x".format(it) } == expected
+            if (valid(file)) return file
+            check(!gradle.startParameter.isOffline) { "Build once online to cache the voice." }
+            val temp = File.createTempFile("voice", ".tmp", file.parentFile)
+            try {
+                val url = URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/$path").toURL()
+                url.openConnection().apply { connectTimeout = 30000; readTimeout = 120000 }
+                    .getInputStream().use { src -> temp.outputStream().use { src.copyTo(it) } }
+                check(valid(temp)) { "Invalid SHA-256 for $path" }
+                temp.copyTo(file, overwrite = true)
+            } finally { temp.delete() }
+            return file
+        }
+        download("v1.13.3/sherpa-onnx-static-link-onnxruntime-1.13.3.aar", engineHash)
+            .copyTo(piperAar.get().asFile, overwrite = true)
+        val model = download("tts-models/vits-piper-ru_RU-dmitri-medium-int8.tar.bz2", voiceHash)
+        project.sync {
+            from(tarTree(resources.bzip2(model)))
+            into(voiceAssets)
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(preparePiper) }
+android.sourceSets.getByName("main").assets.srcDir(voiceAssets)
+dependencies { implementation(files(piperAar).builtBy(preparePiper)) }
