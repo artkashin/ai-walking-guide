@@ -113,4 +113,35 @@ class DetourTest {
         compose.onNodeWithText("Применить").performClick()
         compose.onNodeWithText("Радиус автостарта · 20 м").assertIsDisplayed()
     }
+
+    @Test fun requestedLengthWinsOverSavedShortStoryOnlyForItsPlace() {
+        val place = Poi("wiki:da:1", "Мост", Position(55.4,10.4), "", "")
+        val resolved = place.copy(id = "wd:Q1", aliases = setOf(place.id))
+        val short = NarrationItem(StoryLengths.id(place.id, "Краткий"), place, "Короткий текст")
+        val medium = NarrationItem(StoryLengths.id(resolved.id, "Обычный"), resolved, "Новый текст")
+        val state = androidx.compose.runtime.mutableStateOf(GuideState(detail = "Краткий", savedNarrations = listOf(short)))
+        compose.setContent {
+            MaterialTheme {
+                StoryButtons(place, state.value) { _, length ->
+                    state.value = state.value.copy(current = resolved, requestedLength = length,
+                        playback = PlaybackState(phase = PlaybackPhase.GENERATING))
+                }
+            }
+        }
+        compose.onNodeWithText("Краткий ✓").assertIsSelected()
+        compose.onNodeWithText("Средний").performClick()
+        compose.onNodeWithText("Средний").assertIsSelected().assertIsNotEnabled()
+        compose.onNodeWithText("Краткий ✓").assertIsNotSelected()
+        compose.onNodeWithText("Готовим рассказ · Средний · 230–290 слов").assertExists()
+        compose.runOnIdle {
+            state.value = state.value.copy(selectedNarration = medium, savedNarrations = listOf(short, medium),
+                playback = PlaybackState(phase = PlaybackPhase.PLAYING))
+        }
+        compose.onNodeWithText("Средний ✓").assertIsSelected()
+        compose.runOnIdle {
+            state.value = state.value.copy(current = place.copy(id = "other"), selectedNarration = null,
+                playback = PlaybackState(phase = PlaybackPhase.GENERATING))
+        }
+        compose.onNodeWithText("Краткий ✓").assertIsSelected()
+    }
 }

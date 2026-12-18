@@ -20,6 +20,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -232,10 +234,28 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     BackHandler(destination != GuideDestination.HOME) { goBack() }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        topBar = {
+            if (destination != GuideDestination.HOME) {
+                Surface(Modifier.fillMaxWidth().testTag("guide-toolbar")) {
+                    Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+                        if (destination == GuideDestination.WALK) {
+                            WalkShortcuts(s.voice.enabled, s, guide, ::openChild)
+                        } else {
+                            TextButton(onClick = ::goBack, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                Text(if (parent == GuideDestination.WALK) "← Прогулка" else "← На главную")
+                            }
+                        }
+                    }
+                }
+            }
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             val question = destination == GuideDestination.QUESTION
-            Column(Modifier.navigationBarsPadding().imePadding()) {
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(
+                WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
                 val editing = question && WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 if (!editing && (destination != GuideDestination.HOME || s.storyInProgress)) {
                     PersistentPlayer(s.playback, onPlay = {
@@ -255,14 +275,8 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
             }
         }
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            if (destination == GuideDestination.WALK) {
-                WalkShortcuts(s.voice.enabled, s, guide, ::openChild)
-            } else if (destination != GuideDestination.HOME) {
-                TextButton(onClick = ::goBack, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Text(if (parent == GuideDestination.WALK) "← Прогулка" else "← На главную")
-                }
-            }
+        Column(Modifier.padding(padding).consumeWindowInsets(padding)
+            .fillMaxSize().clipToBounds().testTag("guide-viewport")) {
             stateHolder.SaveableStateProvider(destination.name) {
                 if (destination == GuideDestination.HOME) {
                     WalkHome(

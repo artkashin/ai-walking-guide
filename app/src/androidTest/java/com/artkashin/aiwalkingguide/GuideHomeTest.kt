@@ -64,7 +64,10 @@ class GuideHomeTest {
         key.performTextReplacement("short")
         compose.onNodeWithText("Проверьте ключ.", substring = true).assertExists()
         enable.assertIsNotEnabled()
-        key.performTextReplacement("  " + "fixture".repeat(4) + "  ")
+        val dotted = "AQ." + "fixture_7-".repeat(5)
+        key.performTextReplacement(dotted + ".")
+        enable.assertIsNotEnabled()
+        key.performTextReplacement("  $dotted  ")
         val speaker = requireNotNull((compose.activity.application as GuideApp).guide.speechSettings)
         try {
             compose.runOnIdle { check(!speaker.gemini.enabled) }
@@ -117,14 +120,29 @@ class GuideHomeTest {
         }
     }
 
+    private fun checkScrollBounds() {
+        val top = compose.onNodeWithTag("guide-toolbar").fetchSemanticsNode().boundsInRoot
+        val content = compose.onNodeWithTag("guide-viewport").fetchSemanticsNode().boundsInRoot
+        val player = compose.onNodeWithTag("persistent-player").fetchSemanticsNode().boundsInRoot
+        check(content.height > 0 && content.top >= top.bottom - 1 && content.bottom <= player.top + 1) {
+            "Content $content overlaps toolbar $top or player $player"
+        }
+    }
+
     @Test fun replayRunsWithoutLocationOrAccount() {
         compose.onNodeWithContentDescription("Ещё").performClick()
         compose.onNodeWithText("Настройки").performClick()
-        compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo().assertIsDisplayed()
+        checkScrollBounds()
+        compose.onNodeWithText("Русская озвучка").assertIsNotDisplayed()
+        compose.onNodeWithText("Запустить GPS-реплей без сети").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         val guide = (compose.activity.application as GuideApp).guide
         compose.waitUntil(5000) { guide.state.value.replay }
         compose.waitForIdle()
         compose.onNodeWithText("GPS-реплей (не реальная позиция): найден=true, после завершения молчание=true, при отклонении найден=true. Выйти: начните обычную прогулку.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Спросить").assertIsNotEnabled()
+        checkScrollBounds()
+        compose.onNodeWithText("О месте и маршруте").performScrollTo().assertIsDisplayed()
+        checkScrollBounds()
     }
 }

@@ -23,7 +23,8 @@ internal object GeminiSpeech {
         else -> ServiceFailure("Ошибка Gemini TTS (HTTP $status).")
     }
 
-    val keyFormat = Regex("[A-Za-z0-9_-]{20,256}")
+    // Keep dotted auth keys intact for the x-goog-api-key header.
+    val keyFormat = Regex("""(?=.{20,256}$)[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)*""")
     val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
     val voices = listOf("Kore", "Puck", "Zephyr", "Charon", "Fenrir")
 
