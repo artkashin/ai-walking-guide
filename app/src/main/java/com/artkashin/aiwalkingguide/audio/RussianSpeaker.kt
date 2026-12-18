@@ -88,8 +88,9 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
 
     override suspend fun voiceAvailable() = selected() != null
 
-    internal suspend fun preview(text: String) {
-        preview.start({ prepare(text) }) { play(it, "preview", "Пример озвучки") }
+    internal suspend fun preview(text: String, choice: SpeechChoice) {
+        require(text == SAMPLE || text == EXTENDED)
+        preview.start({ prepareVoice(text, choice) }) { play(it, "preview", "Пример озвучки") }
     }
 
     internal fun cancelPreview() {
@@ -99,13 +100,19 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
 
     override suspend fun prepare(text: String): List<File> = withContext(Dispatchers.Main) {
         val choice = selected() ?: throw ServiceFailure("Выберите установленный русский голос в настройках гида.")
+        val files = prepareVoice(text, choice)
+        if (choice != selected()) throw ServiceFailure("Голос изменён. Повторите озвучку.")
+        files
+    }
+
+    private suspend fun prepareVoice(text: String, choice: SpeechChoice): List<File> {
         val provider = providers.select(choice, gemini.enabled)
         val engineVersion = if (choice.source == SpeechSource.ANDROID) local.version(choice.model) else 1
         val prepared = preparation.prepare(choice, engineVersion, text, provider,
             minOf(1800, TextToSpeech.getMaxSpeechInputLength() - 1))
-        if (choice != selected()) throw ServiceFailure("Голос изменён. Повторите озвучку.")
+        if (choice.source == SpeechSource.GEMINI && !gemini.enabled) throw ServiceFailure("Gemini отключён.")
         fileDurations.clear()
-        prepared.map { (file, ms) -> fileDurations[file.path] = ms; file }
+        return prepared.map { (file, ms) -> fileDurations[file.path] = ms; file }
     }
     private fun duration(file: File): Long {
         val reader=MediaMetadataRetriever()

@@ -2,6 +2,7 @@ package com.artkashin.aiwalkingguide.audio
 
 import com.artkashin.aiwalkingguide.net.ServiceFailure
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -11,6 +12,17 @@ import java.util.Base64
 import javax.net.ssl.HttpsURLConnection
 
 internal object GeminiSpeech {
+    // Only quota errors share a status with the guide. Authentication failures here
+    // must not invalidate the independent ChatGPT account.
+    fun failure(status: Int) = when (status) {
+        400 -> ServiceFailure("Gemini отклонил запрос. Проверьте ключ и выбранную модель.")
+        401, 403 -> ServiceFailure("Нет доступа к Gemini TTS. Проверьте разрешения ключа и проекта в AI Studio.")
+        404 -> ServiceFailure("Эта модель Gemini недоступна. Выберите другую модель.")
+        429 -> ServiceFailure("Лимит озвучки Gemini исчерпан. Повторите позже или выберите офлайн-голос.", 429)
+        in 500..599 -> ServiceFailure("Gemini временно недоступен. Повторите позже или выберите офлайн-голос.")
+        else -> ServiceFailure("Ошибка Gemini TTS (HTTP $status).")
+    }
+
     val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
     val voices = listOf("Kore", "Puck", "Zephyr", "Charon", "Fenrir")
 
@@ -51,14 +63,18 @@ internal object GeminiSpeech {
 internal class ExperimentalGemini : SpeechProvider {
     @Volatile private var credential: String? = null
     @Volatile private var pending: HttpsURLConnection? = null
-    val enabled get() = credential != null
+    private val authorized = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val authorization = authorized.asStateFlow()
+    val enabled get() = authorized.value
 
     fun enable(key: String, freeProject: Boolean, consent: Boolean) {
         require(freeProject && consent && key.matches(Regex("[A-Za-z0-9_-]{20,256}")))
         credential = key
+        authorized.value = true
     }
     fun disable() {
         credential = null
+        authorized.value = false
         cancel()
     }
     override fun cancel() { pending?.disconnect() }
@@ -84,7 +100,7 @@ internal class ExperimentalGemini : SpeechProvider {
                 if (credential !== key) throw CancellationException()
                 c.outputStream.use { it.write(payload) }
                 val status = c.responseCode
-                if (status !in 200..299) throw ServiceFailure("Gemini TTS недоступен (HTTP $status). Проверьте проект и квоту.", status.takeIf { it == 429 })
+                if (status !in 200..299) throw GeminiSpeech.failure(status)
                 val bytes = ByteArrayOutputStream()
                 c.inputStream.use { input ->
                     val buffer = ByteArray(16384)

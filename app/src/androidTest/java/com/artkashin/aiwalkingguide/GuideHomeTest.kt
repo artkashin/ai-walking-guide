@@ -63,6 +63,40 @@ class GuideHomeTest {
         compose.onNodeWithText("Ключ Gemini API").assertDoesNotExist()
     }
 
+    @Test fun comparingVoicesDoesNotSwitchNarratorOrForgetGemini() {
+        val guide = (compose.activity.application as GuideApp).guide
+        val speaker = requireNotNull(guide.speechSettings)
+        val saved = speaker.cloud
+        val trial = if (saved.voice == "Puck") "Kore" else "Puck"
+        // No synthesis or network call. Only visit the selector with a synthetic session.
+        try {
+            compose.runOnIdle { speaker.gemini.enable("fixture".repeat(4), true, true) }
+            compose.onNodeWithContentDescription("Ещё").performClick()
+            compose.onNodeWithText("Настройки").performClick()
+            compose.onNodeWithText(saved.voice).assertIsSelected()
+            // Leave room under the chip for the app's temporary snackbar on small emulators.
+            compose.onNodeWithText("Проверить звук").performScrollTo()
+            compose.onNodeWithText(trial).performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithText(trial).assertIsSelected()
+            compose.onNodeWithText("Применить голос").performScrollTo().assertIsEnabled()
+            compose.onNodeWithText("Офлайн").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.runOnIdle { check(speaker.gemini.enabled && speaker.cloud == saved) }
+            compose.onNodeWithText("Gemini").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onNodeWithText(trial).assertIsSelected()
+            compose.onNodeWithText("Применить голос").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.runOnIdle { check(speaker.cloud.voice == trial) }
+            compose.onNodeWithText("Отключить Gemini и вернуться к офлайн-голосу").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onNodeWithText("Подключить Gemini TTS").assertExists()
+            compose.runOnIdle { check(!speaker.gemini.enabled) }
+        } finally {
+            compose.runOnIdle {
+                speaker.cloud = saved
+                speaker.gemini.disable()
+                guide.refreshVoice()
+            }
+        }
+    }
+
     @Test fun replayRunsWithoutLocationOrAccount() {
         compose.onNodeWithContentDescription("Ещё").performClick()
         compose.onNodeWithText("Настройки").performClick()

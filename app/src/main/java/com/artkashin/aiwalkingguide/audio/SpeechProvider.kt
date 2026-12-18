@@ -45,3 +45,16 @@ internal class Preview {
 
 internal const val SAMPLE = "Мы в Оденсе. Здесь, на острове Фюн, 2 апреля 1805 года родился Ханс Кристиан Андерсен."
 internal const val EXTENDED = SAMPLE + " Давайте немного замедлим шаг. Присмотритесь к кирпичной кладке собора Святого Кнуда, по-датски Sankt Knuds Kirke. Заметили стрельчатые арки? А теперь переведите взгляд выше. В готической архитектуре вертикальные линии ведут взгляд от основания здания к сводам. Представьте, как меняется свет на красном кирпиче, когда из-за облаков выходит солнце. Если захотите сделать паузу, я подожду."
+
+// A comparison changes only the draft. The narrator is updated by an explicit action.
+internal data class VoiceDraft(val local: SpeechChoice?, val gemini: SpeechChoice?, val source: SpeechSource) {
+    val current get() = if (source == SpeechSource.GEMINI) gemini else local
+
+    fun pick(choice: SpeechChoice): VoiceDraft = when (choice.source) {
+        SpeechSource.ANDROID -> copy(local = choice, source = choice.source)
+        SpeechSource.GEMINI -> copy(gemini = choice, source = choice.source)
+    }
+}
+
+internal fun SpeechChoice.description() =
+    (if (source == SpeechSource.ANDROID) "Офлайн" else "Gemini") + " · $voice · ${delivery.label}"
