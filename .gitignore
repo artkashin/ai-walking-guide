@@ -13,3 +13,6 @@ __pycache__/
 
 # Optional public Russian model for native CI smoke; never committed.
 .voice-model/
+
+*.p12
+*.pass
