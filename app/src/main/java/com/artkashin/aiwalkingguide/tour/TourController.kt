@@ -58,6 +58,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private val mutable=MutableStateFlow(GuideState(connected=account.connected(),planEnabled=account.planEnabled(),authStatus=account.diagnostic(),detail=preferences.detail))
     val state=mutable.asStateFlow()
     private val wiki=WikipediaPois()
+    private val citySources by lazy {
+        CitySources(context.assets.open("places/odense.json").bufferedReader().use { it.readText() })
+    }
     private var searchJob: Job?=null;private var storyJob: Job?=null;private var museumJob: Job?=null;private var authJob: Job?=null
     private var authGeneration=0L
     private var generation=0L;private var searchPosition: Position?=null;private var searchAt=0L
@@ -267,18 +270,28 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun searchAgain() { state.value.position?.let { if(!state.value.replay)search(it) }?:notice("Сначала дождитесь позиции GPS.") }
     private fun search(position: Position) {
         if(!searchConsent() || !state.value.active)return
-        searchJob?.cancel();val epoch=generation
+        searchJob?.cancel()
         searchJob=scope.launch {
             searchAt=android.os.SystemClock.elapsedRealtime();searchPosition=position
-            mutable.update{it.copy(busy=true)}
+            fun combined(found: List<Poi>) = citySources.nearby(position, found)
+                .map(db::resolve).distinctBy { it.id }
+            val local = citySources.nearby(position, emptyList())
+            val initial = if (local.isEmpty()) null else combined(db.cached(position))
+            mutable.update { it.copy(busy = true, pois = initial ?: it.pois) }
             try {
-                val pois=wiki.nearby(position).map{db.resolve(it)}.distinctBy{it.id};db.cache(pois)
-                if(epoch!=generation || !state.value.active)return@launch
-                mutable.update{it.copy(pois=pois,message=if(pois.isEmpty())"Новых мест не найдено. Гид молчит." else "Места найдены. Источники — Wikipedia; точность и полнота могут различаться.")}
+                val found = wiki.nearby(position)
+                ensureActive()
+                db.cache(found)
+                val pois = combined(found)
+                mutable.update { it.copy(pois = pois, message = if (pois.isEmpty())
+                    "Новых мест не найдено. Гид молчит." else "Места найдены. Источник указан в карточке места.") }
                 refreshMemory();maybeNarrate()
             } catch(e: CancellationException) { throw e }
             catch(e: Exception) {
-                mutable.update{it.copy(pois=db.cached(position))};notice("Поиск недоступен. Показаны сохранённые места, если они есть.")
+                val saved = initial ?: combined(db.cached(position))
+                mutable.update { it.copy(pois = saved) }
+                notice("Сетевой поиск недоступен. Показаны сохранённые места, если они есть.")
+                refreshMemory();maybeNarrate()
             } finally { mutable.update{it.copy(busy=false)} }
         }
     }

@@ -402,7 +402,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     if (textSheet) ReadingDialog(s.selectedNarration?.title.orEmpty(), s.selectedNarration?.text.orEmpty(), { textSheet = false })
     placeDetails?.let { place ->
         ReadingDialog(place.title, place.extract, { placeDetails = null }) {
-            TextButton(onClick = { open(place.source) }) { Text("Wikipedia · CC BY-SA") }
+            TextButton(onClick = { open(place.source) }) { Text(place.sourceLabel()) }
             TextButton(onClick = { guide.addGoal(place, true); placeDetails = null }, enabled = !s.replay) { Text("Добавить в маршрут") }
         }
     }

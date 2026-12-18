@@ -153,6 +153,7 @@ internal fun WalkScreen(
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text(place.title, style = MaterialTheme.typography.titleMedium)
+                Text(place.sourceLabel(), style = MaterialTheme.typography.bodySmall)
                 Directions(place, s, onDirections)
                 if (heard) Text("Прослушано", style = MaterialTheme.typography.bodySmall)
                 StoryButtons(place, s, onChoose = onNarrate)
