@@ -62,12 +62,14 @@ class DetourTest {
         var destination: Poi? = null
         compose.setContent {
             MaterialTheme {
-                WalkScreen(GuideState(active=true,position=p.position,goals=listOf(p)),
-                    {},{},{},{},{ destination = it },{ _, _ -> },{},{},{},{},null)
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    WalkScreen(GuideState(active=true,position=p.position,goals=listOf(p)),
+                        {},{},{},{},{ destination = it },{ _, _ -> },{},{},{},{},null)
+                }
             }
         }
         compose.onNodeWithText("Следующая цель · Hall · осталось 1").assertExists()
-        compose.onNodeWithText("0 м по прямой · Маршрут пешком").performClick()
+        compose.onNodeWithText("0 м по прямой · Маршрут пешком").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(p, destination) }
     }
 
