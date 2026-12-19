@@ -21,6 +21,65 @@ import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
 class GuidePlaybackUxTest {
+    @Test fun museumVisitCanSaveAndReopenWithoutAccountCameraOrGps() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = "museum-visit-test.db"
+        ctx.deleteDatabase(database)
+        lateinit var guide: TourController
+        compose.runOnUiThread { guide = TourController(ctx, TourStore(ctx, database), ::Audio) }
+        val original = File.createTempFile("zoo", ".jpg", ctx.cacheDir)
+        try {
+            compose.setContent {
+                val state by guide.state.collectAsState()
+                GuideTheme { GuideHome(guide, state) { error("Unexpected camera launch") } }
+            }
+            compose.onNodeWithText("Музей и зоопарк").performScrollTo().performClick()
+            compose.onNodeWithText("Зоопарк").performScrollTo().performClick()
+            compose.onNodeWithText("Выбрать Odense ZOO").performScrollTo().performClick()
+            val uri = android.net.Uri.fromFile(original)
+            compose.runOnIdle { guide.selectPhoto(uri) }
+            compose.waitUntil(5000) { guide.state.value.photoError.isNotEmpty() }
+            compose.onNodeWithText("Не удалось прочитать фото", substring = true).assertExists()
+            val bmp = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
+            original.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            bmp.recycle()
+            compose.runOnIdle {
+                guide.selectPhoto(uri)
+                guide.interruptPhoto()
+                guide.selectPhoto(uri)
+            }
+            compose.waitUntil(5000) { guide.state.value.photoDraft != null && !guide.state.value.museumBusy }
+            compose.onNodeWithContentDescription("Выбранное фото").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Распознать в ChatGPT").performScrollTo().performClick()
+            compose.onNodeWithText("Отправить фото в ChatGPT?").assertExists()
+            compose.onNodeWithText("Отмена").performClick()
+            compose.onNodeWithText("Сохранить фото на телефоне").performScrollTo().performClick()
+            compose.onNodeWithText("Следующий снимок").performScrollTo().performClick()
+            compose.onNodeWithText("1. Odense ZOO").performScrollTo().performClick()
+            compose.onNodeWithText("Фото сохранено в журнале на телефоне").performScrollTo().assertIsDisplayed()
+            compose.runOnIdle {
+                val s = guide.state.value
+                assertTrue(!s.active && s.museumAnswer.isEmpty() && s.photoError.isEmpty())
+                assertEquals(1, guide.review().events.count { it.hasMedia })
+                assertTrue(original.exists())
+            }
+        } finally {
+            compose.runOnUiThread { guide.release() }
+            ctx.deleteDatabase(database)
+            original.delete()
+        }
+    }
+
+    @Test fun zooRecognitionSeparatesLabelsFromArtAndAllowsUncertainty() {
+        val raw = """{"title":"Жираф","facts":"Видна табличка Giraf","confidence":"high","artist":"неизвестно"}"""
+        val (animal, answer) = photoResult(raw, "Odense ZOO", true, null)
+        assertEquals("Жираф", animal?.title)
+        assertTrue(!answer.contains("неизвестно"))
+        assertTrue(StoryPrompts.story(requireNotNull(animal), "Обычный").contains("натуралист"))
+        assertTrue(photoResult(raw.replace("high","low"), "", true, null).first == null)
+        assertTrue(runCatching { photoResult("{", "", true, null) }.isFailure)
+    }
+
     @get:Rule val compose = createComposeRule()
 
     @Test fun enlargedHomeActionsDispatchOnceEach() {

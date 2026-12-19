@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -92,6 +93,8 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     var showRoute by rememberSaveable { mutableStateOf(false) }
     var replacePlan by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingPlan by rememberSaveable { mutableStateOf<String?>(null) }
+    var museumVisit by rememberSaveable { mutableStateOf(false) }
+    var fromPhoto by rememberSaveable { mutableStateOf(false) }
     var captureOnEntry by rememberSaveable { mutableStateOf(false) }
     var request by rememberSaveable { mutableStateOf<AccessRequest?>(null) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -129,11 +132,15 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
             pendingAction = null
             guide.closeQuestion()
         }
+        if (to == GuideDestination.QUESTION) fromPhoto = destination == GuideDestination.MUSEUM
         if (to == GuideDestination.MUSEUM) {
             guide.beginPhoto()
-            if (s.active && destination != GuideDestination.QUESTION) captureOnEntry = true
+            if (!museumVisit && s.active && destination != GuideDestination.QUESTION) captureOnEntry = true
         }
-        if (destination == GuideDestination.MUSEUM && to != GuideDestination.QUESTION) guide.leavePhoto()
+        if (destination == GuideDestination.MUSEUM && to != GuideDestination.QUESTION) {
+            guide.leavePhoto()
+            museumVisit = false
+        }
         destination = to
         listenOnEntry = to == GuideDestination.QUESTION && s.voiceModelReady &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -146,7 +153,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     fun goBack() {
         val target = when (destination) {
             GuideDestination.WALK -> GuideDestination.HOME
-            GuideDestination.QUESTION -> if(s.detour) GuideDestination.MUSEUM else GuideDestination.WALK
+            GuideDestination.QUESTION -> if(fromPhoto || s.detour) GuideDestination.MUSEUM else GuideDestination.WALK
             else -> parent
         }
         navigate(target)
@@ -287,6 +294,11 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             else request = AccessRequest.WALK
                         },
                         onRoute = { openChild(GuideDestination.ROUTE) },
+                        onMuseum = {
+                            museumVisit = true
+                            captureOnEntry = false
+                            openChild(GuideDestination.MUSEUM)
+                        },
                         onPhoto = {
                             captureOnEntry = !s.museumBusy
                             openChild(GuideDestination.MUSEUM)
@@ -347,19 +359,8 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         }
                         GuideDestination.VOICE -> VoiceSessionPanel(guide, s, onSettings = { navigate(GuideDestination.SETTINGS) })
                         GuideDestination.MUSEUM -> {
-                            if(s.detour) {
-                                var retain by remember { mutableStateOf(guide.retainPhotos) }
-                                Row {
-                                    Checkbox(retain,{ retain=it;guide.retainPhotos=it })
-                                    Text("Хранить копии прикреплённых фото на устройстве. Отправка разрешается отдельно.")
-                                }
-                                if(s.museumAnswer.isNotBlank()) {
-                                    TextButton({ guide.attachPhoto(false) }) { Text("Прикрепить к прогулке") }
-                                    TextButton({ guide.attachPhoto(true) }) { Text("Предложить для программы") }
-                                    TextButton({ navigate(GuideDestination.QUESTION) }) { Text("Спросить о фото") }
-                                }
-                            }
-                            MuseumScreen(guide, s, ::withAccess, ::narrate,
+                            MuseumScreen(guide, s, ::withAccess, ::narrate, museumVisit,
+                            onQuestion = { navigate(GuideDestination.QUESTION) },
                             capturePhoto = capturePhoto, captureOnEntry = captureOnEntry, accessPending = request != null, onCaptureStarted = { captureOnEntry = false })
                         }
                         GuideDestination.SETTINGS -> {
@@ -535,15 +536,17 @@ private fun GuideSettings(
 
 @Composable
 private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> Unit) -> Unit,onNarrate: (Poi, String?) -> Unit,
+    visit: Boolean, onQuestion: () -> Unit,
     capturePhoto: ((Uri) -> Unit)?, captureOnEntry: Boolean, accessPending: Boolean, onCaptureStarted: () -> Unit) {
     val context=LocalContext.current
     var includeRoute by remember { mutableStateOf(false) }
     var museum by rememberSaveable{mutableStateOf("")}
-    var pending by rememberSaveable{mutableStateOf<String?>(null)}
+    var confirm by remember { mutableStateOf(false) }
+    var zoo by rememberSaveable { mutableStateOf(false) }
     var camera by rememberSaveable{mutableStateOf<String?>(null)}
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->pending=uri?.toString()}
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(guide::selectPhoto)}
     val capture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        pending = if (ok) camera else null
+        if (ok) camera?.let { guide.selectPhoto(Uri.parse(it)) }
         if (!ok) {
             camera?.let { uri -> runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) } }
             camera = null
@@ -568,52 +571,88 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
     LaunchedEffect(captureOnEntry) {
         if (captureOnEntry) {
             onCaptureStarted()
-            if (pending == null && !s.museumBusy) takePicture()
+            if (s.photoDraft == null && !s.museumBusy) takePicture()
         }
     }
-    Text("Что на фото?",style=MaterialTheme.typography.headlineMedium)
-    Text("Снимите здание, деталь или экспонат. Гид предложит версию, которую стоит проверить.")
-    Button(onClick = ::takePicture, enabled = !s.museumBusy, modifier = Modifier.fillMaxWidth()) { Text("Сфотографировать") }
-    OutlinedButton(onClick = {
-        picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-    }, enabled = !s.museumBusy, modifier = Modifier.fillMaxWidth()) { Text("Выбрать фотографию") }
-    OutlinedTextField(value=museum,onValueChange={museum=it.take(300)},label={Text("Место или музей (необязательно)")},modifier=Modifier.fillMaxWidth())
-    if (s.active && s.goals.isNotEmpty()) {
-        FilterChip(selected = includeRoute, onClick = { includeRoute = !includeRoute },
-            label = { Text("Добавить к фото названия первых трёх оставшихся целей") })
+    Text(if (visit) "Музей и зоопарк" else "Что на фото?", style = MaterialTheme.typography.headlineMedium)
+    if (s.photoError.isNotEmpty()) Text(s.photoError, color = MaterialTheme.colorScheme.error)
+    if (s.museumBusy) {
+        val reading = s.photoDraft == null
+        AlertDialog(onDismissRequest = { guide.interruptPhoto() },
+            title = { Text(if (reading) "Открываем фото…" else "Ждём ответ ChatGPT…") },
+            text = {
+                Column {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(if (reading) "Уменьшаем снимок на телефоне. Отправки нет."
+                        else "Проверяем снимок. Если за 90 секунд ответа не будет, можно повторить.")
+                }
+            },
+            confirmButton = { TextButton({ guide.interruptPhoto() }) { Text("Отменить обработку") } })
     }
-    if(s.museumBusy) { LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={guide.cancelMuseum()}) { Text("Отменить распознавание") } }
-    if(s.museumAnswer.isNotBlank()) {
+    val draft = s.photoDraft
+    if (draft != null) {
+        val image = remember(draft.key) {
+            android.graphics.BitmapFactory.decodeByteArray(draft.jpeg, 0, draft.jpeg.size)?.asImageBitmap()
+        }
+        image?.let { androidx.compose.foundation.Image(it, "Выбранное фото", Modifier.fillMaxWidth().heightIn(max = 180.dp)) }
+        if (draft.saved) Text("Фото сохранено в журнале на телефоне")
+    }
+    if (s.museumAnswer.isNotBlank()) {
         Card { Text(s.museumAnswer,Modifier.padding(16.dp)) }
         s.museumCandidate?.let { p ->
             var length by remember(p) { mutableStateOf<String?>(null) }
             StoryButtons(p, s, selected = length ?: s.detail) { _, choice -> length = choice }
             Button(onClick={onNarrate(p, length)},enabled=!s.replay) {
-            Text(if(s.storyInProgress)"Подтверждаю — переключить рассказ" else "Подтверждаю — рассказать")
-        } }
-        TextButton(onClick={guide.cancelMuseum()}) { Text("Не подтверждаю — очистить") }
-    }
-    fun discardPhoto() {
-        if (pending != null && pending == camera) {
-            runCatching { context.contentResolver.delete(Uri.parse(pending), null, null) }
-            camera = null
+                Text(if(s.storyInProgress)"Подтверждаю — переключить рассказ" else "Подтверждаю — рассказать")
+            }
         }
-        pending = null
+        TextButton(onClick = onQuestion) { Text("Спросить о фото") }
+        if (s.detour && draft?.saved == true) TextButton({ guide.proposePhoto() }) { Text("Предложить для программы") }
     }
-    if (pending != null && !accessPending) AlertDialog(
-        onDismissRequest = ::discardPhoto,
-        title = { Text("Отправить фото в ChatGPT?") },
-        text = { Text("Фото будет уменьшено, метаданные EXIF удалены. Изображение, указанное место, названия ближайших объектов и выбранный контекст маршрута отправятся OpenAI с использованием выбранной модели и лимита подписки. Не отправляйте фотографии людей и документов без необходимости. После обработки локальная копия снимка камеры удаляется.") },
-        confirmButton = {
-            TextButton(onClick = {
-                withAccess {
-                    pending?.let { uri ->
-                        pending = null
-                        guide.museum(Uri.parse(uri), museum, includeRoute)
-                    }
-                }
-            }) { Text("Отправить") }
-        },
-        dismissButton = { TextButton(onClick = ::discardPhoto) { Text("Отмена") } }
-    )
+    if (draft == null) {
+        Text("Снимите объект или табличку. Фото можно сохранить без сети. Распознавание в ChatGPT — по желанию.")
+        Button(onClick = ::takePicture, enabled = !s.museumBusy, modifier = Modifier.fillMaxWidth()) { Text("Сфотографировать") }
+        OutlinedButton(onClick = {
+            picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }, enabled = !s.museumBusy, modifier = Modifier.fillMaxWidth()) { Text("Выбрать фотографию") }
+    }
+    if (s.museumAnswer.isBlank()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !zoo, onClick = { zoo = false }, label = { Text("Музей") })
+            FilterChip(selected = zoo, onClick = { zoo = true }, label = { Text("Зоопарк") })
+        }
+        if (zoo && museum != "Odense ZOO") TextButton({ museum = "Odense ZOO" }) { Text("Выбрать Odense ZOO") }
+        OutlinedTextField(value=museum,onValueChange={museum=it.take(300)},
+            label={Text(if (zoo) "Зоопарк или вольер" else "Место или музей (необязательно)")},modifier=Modifier.fillMaxWidth())
+        if (s.active && s.goals.isNotEmpty()) {
+            FilterChip(selected = includeRoute, onClick = { includeRoute = !includeRoute },
+                label = { Text("Добавить к фото названия первых трёх оставшихся целей") })
+        }
+    }
+    if (draft != null) {
+        if (!draft.saved) OutlinedButton({ guide.savePhoto(museum) }, enabled = !s.replay && !s.museumBusy) {
+            Text("Сохранить фото на телефоне")
+        }
+        Button({ confirm = true }, enabled = !s.replay && !s.museumBusy) {
+            Text(if (s.photoError.isBlank() && s.museumAnswer.isBlank()) "Распознать в ChatGPT" else "Повторить распознавание")
+        }
+        TextButton({ guide.cancelMuseum() }) { Text(if (draft.saved) "Следующий снимок" else "Убрать без сохранения") }
+        if (confirm && !accessPending) AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Отправить фото в ChatGPT?") },
+            text = { Text("OpenAI получит уменьшенное фото без EXIF, указанное место, названия ближайших объектов и выбранный контекст маршрута. Используется лимит подписки. Избегайте снимков людей и документов.") },
+            confirmButton = { TextButton({
+                confirm = false
+                withAccess { guide.recognizePhoto(draft.key, museum, includeRoute, zoo) }
+            }) { Text("Отправить") } },
+            dismissButton = { TextButton({ confirm = false }) { Text("Отмена") } })
+    } else if (!s.museumBusy) {
+        val photos = remember(guide.sessionKey(), s.photoDraft) {
+            guide.review().events.filter { it.kind == Evidence.PHOTO && it.hasMedia }.asReversed()
+        }
+        if (photos.isNotEmpty()) Text("Фото этой прогулки · ${photos.size}", style = MaterialTheme.typography.titleMedium)
+        photos.forEachIndexed { index, photo ->
+            TextButton({ guide.reopenPhoto(photo.key) }) { Text("${photos.size-index}. ${photo.text.substringBefore('\n').take(70)}") }
+        }
+    }
 }
