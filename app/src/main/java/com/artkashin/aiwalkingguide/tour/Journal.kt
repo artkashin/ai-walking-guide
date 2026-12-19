@@ -64,3 +64,15 @@ fun TourStore.removeEvent(walk: String, key: String, mergeInto: String? = null) 
 
 data class WalkReview(val id: String, val plan: ProgramVersion?, val actual: List<Poi>, val events: List<Observation>)
 fun TourStore.review(id: String) = WalkReview(id,source(id),visits(id),journal(id))
+
+internal fun TourStore.updatePhotoDescription(walk: String, event: Observation) {
+    require(event.kind == Evidence.PHOTO)
+    val fields = android.content.ContentValues().apply {
+        put("description", event.text)
+        put("source", event.source)
+        put("place", event.place?.let(::encode))
+        put("uncertain", if (event.uncertain) 1 else 0)
+    }
+    val count = writableDatabase.update("journal", fields, "session=? AND id=? AND kind='PHOTO'", arrayOf(walk, event.key))
+    if (count != 1) throw android.database.SQLException("Missing photo")
+}

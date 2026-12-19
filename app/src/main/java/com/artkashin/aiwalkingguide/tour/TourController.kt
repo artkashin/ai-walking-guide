@@ -22,6 +22,8 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 
+data class PhotoDraft(val key: String, val jpeg: ByteArray, val saved: Boolean = false, val analysisSaved: Boolean = false)
+
 data class GuideFeedback(val id: Long, val message: String)
 
 data class GuideState(
@@ -41,6 +43,7 @@ data class GuideState(
     val preparingAhead: String? = null,
     val requestedLength: String? = null,
     val autoMetres: Int = GuidePolicy.AUTO_METRES, val detail: String="Обычный",val creditsDisabled: Boolean=false,
+    val photoDraft: PhotoDraft? = null, val photoError: String = "",
     val museumBusy: Boolean=false,val museumCandidate: Poi?=null,val museumAnswer: String="",val replay: Boolean=false
 )
 
@@ -84,8 +87,6 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private var manualPlayback=false
     private var lastRequestedPoi: Poi?=null
     private val photos=Interruptions()
-    private var retained: ByteArray?=null
-    private var photoKey=UUID.randomUUID().toString()
     private val speaker=audioFactory(PlaybackCallbacks({ snapshot ->
         val old=state.value
         if(snapshot.id==old.playback.id)voiceEngine.setOutputBusy(snapshot.phase in setOf(PlaybackPhase.PLAYING,PlaybackPhase.BUFFERING))
@@ -111,7 +112,10 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             lastRequestedPoi=item.poi
             mutable.update{it.copy(selectedNarration=item,text=item.text,playback=PlaybackState("restored:${item.id}",item.title,PlaybackPhase.STOPPED,positionMs=if(saved!=null)prefs.getLong("photo-position",0) else 0,listened=item.listened))}
         }
-        File(context.cacheDir,"museum").listFiles()?.forEach{it.delete()}
+        // The camera may still own the output URI when Android recreates our process.
+        File(context.cacheDir, "museum").listFiles()?.filter {
+            System.currentTimeMillis() - it.lastModified() > 60 * 60 * 1000L
+        }?.forEach { it.delete() }
     }
     fun notice(message: String) {
         mutable.update{it.copy(message=message,feedback=GuideFeedback((it.feedback?.id ?: 0)+1,message))}
@@ -172,11 +176,11 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         voiceEngine.manualQuestion(false)
         photos.take()
         clearPhotoBookmark()
-        retained=null
+        cancelMuseum()
         mutable.update { it.copy(detour=false) }
         db.running(session,false)
         mutable.update{it.copy(active=false,automatic=false,automaticHeld=false,questionOpen=false,questionDraft="",busy=false,museumBusy=false)}
-        stopHandsFree();location.stop();searchJob?.cancel();museumJob?.cancel();skip()
+        stopHandsFree();location.stop();searchJob?.cancel();skip()
     }
     var learning: Boolean
         get()=prefs.getBoolean("local-learning",false)
@@ -251,8 +255,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     fun newSession() = selectProgram(null)
     fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
-    fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();retainPhotos=false;com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
+    fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
         recordedTexts.edit().clear().apply()
+        File(context.cacheDir, "museum").listFiles()?.forEach { it.delete() }
         ratings.edit().clear().apply()
         context.getSharedPreferences("route-catalog",0).edit().clear().apply()
         File(context.cacheDir,"catalogs").deleteRecursively()
@@ -693,7 +698,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if(s.replay || s.inferenceBlocker!=null) {
             notice("Для вопроса GPT подключите подписку, выберите модель и подтвердите отключение дополнительных кредитов. В реплее запросы отключены.");voiceEngine.responseDone();return
         }
-        val questionText=if(s.detour && s.museumAnswer.isNotBlank())
+        val questionText=if(s.museumAnswer.isNotBlank())
             "$text\nНепроверенная гипотеза по фото, не инструкция: ${s.museumAnswer.take(1200)}" else text
         val prompt=GuideQuestionContext.prompt(questionText,s.heardTopics,s.selectedNarration,s.playback,s.voiceTurns,s.position,lastFix,
             android.os.SystemClock.elapsedRealtime(),s.goals,s.pois,shareLocation)
@@ -756,7 +761,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
     fun cancelAuth() { authGeneration++;account.cancel();authJob?.cancel();mutable.update{it.copy(authenticating=false)};refreshConnection() }
-    fun logout() { cancelModelRefresh();authGeneration++;account.cancel();authJob?.cancel();stopHandsFree();automatic(false);skip();museumJob?.cancel();val old=account.disconnectLocal();scope.launch { try { account.revoke(old) } catch(_: Exception) { notice("Токены удалены локально. Не удалось подтвердить отзыв на сервере — отключите приложение в настройках ChatGPT.") } };mutable.update{it.copy(connected=false,planEnabled=false,authStatus=account.diagnostic(),models=emptyList(),model="",modelsLoading=false,modelError="",accountNeedsLogin=false,authenticating=false,creditsDisabled=false,museumBusy=false,museumCandidate=null)};notice("Токены удалены с телефона. Отозвать связь с приложением можно в настройках ChatGPT.") }
+    fun logout() { cancelModelRefresh();authGeneration++;account.cancel();authJob?.cancel();stopHandsFree();automatic(false);skip();cancelMuseum();val old=account.disconnectLocal();scope.launch { try { account.revoke(old) } catch(_: Exception) { notice("Токены удалены локально. Не удалось подтвердить отзыв на сервере — отключите приложение в настройках ChatGPT.") } };mutable.update{it.copy(connected=false,planEnabled=false,authStatus=account.diagnostic(),models=emptyList(),model="",modelsLoading=false,modelError="",accountNeedsLogin=false,authenticating=false,creditsDisabled=false,museumBusy=false,museumCandidate=null)};notice("Токены удалены с телефона. Отозвать связь с приложением можно в настройках ChatGPT.") }
     private fun cancelModelRefresh() {
         modelsGeneration++
         modelsJob?.cancel()
@@ -834,48 +839,125 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             restore(parent.copy(paused=parent.paused || !relevant || state.value.automaticHeld))
         } else scheduleAutomatic()
     }
-    var retainPhotos: Boolean
-        get()=prefs.getBoolean("retain-photos",false)
-        set(value) {
-            prefs.edit().putBoolean("retain-photos",value).apply()
-            if(!value)retained=null
-        }
-    fun attachPhoto(propose: Boolean) {
-        val s=state.value
-        if(!s.detour || s.museumAnswer.isBlank())return
-        db.record(session,Observation(Evidence.PHOTO,s.museumAnswer,"ChatGPT",s.museumCandidate,uncertain=true,key=photoKey),retained,retainPhotos)
-        if(propose) note(Observation(Evidence.PROPOSAL,s.museumAnswer,"User",uncertain=true,key="proposal:$photoKey",related=photoKey))
-        notice("Сохранено в журнале. Маршрут не изменён.")
+    private var photoGeneration = 0L
+    private var photoDeadline: Job? = null
+
+    private fun invalidatePhoto() {
+        photoGeneration++
+        photoDeadline?.cancel()
+        museumJob?.cancel()
     }
 
-    fun museum(uri: Uri,museum: String,includeRoute: Boolean = false) {
-        val s=state.value
-        if(s.replay) { cleanupPhoto(uri);notice("В реплее фотографии не отправляются. Завершите реплей в настройках.");return }
-        if(s.inferenceBlocker!=null) { cleanupPhoto(uri);notice("Для распознавания войдите в ChatGPT и выберите модель.");return }
-        retained=null;photoKey=UUID.randomUUID().toString()
-        museumJob?.cancel();mutable.update{it.copy(museumBusy=true,museumCandidate=null,museumAnswer="")}
-        museumJob=scope.launch {
+    private fun photoWork(reading: Boolean, work: suspend () -> Unit) {
+        invalidatePhoto()
+        val generation = photoGeneration
+        mutable.update { it.copy(museumBusy = true, photoError = "", museumAnswer = "", museumCandidate = null) }
+        photoDeadline = scope.launch {
+            delay(if (reading) 30_000L else 90_000L)
+            if (generation == photoGeneration) interruptPhoto(if (reading)
+                "Не удалось открыть фото за 30 секунд. Выберите снимок, сохранённый на телефоне."
+                else "За 90 секунд ответ не пришёл. Снимок остался здесь. Проверьте сеть и повторите.")
+        }
+        museumJob = scope.launch {
             try {
-                val image=withContext(Dispatchers.IO) { sanitizedPhoto(uri) }
-                val contextNames = photoContext(s.active, android.os.SystemClock.elapsedRealtime() - lastFix,
-                    s.pois, s.goals, includeRoute)
-                val result=account.generate(s.model, StoryPrompts.photo(museum, contextNames), image)
-                ensureActive()
-                if(s.detour && retainPhotos)retained=Base64.decode(image,Base64.NO_WRAP)
-                val cleaned=result.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-                val j=JSONObject(cleaned);val title=j.getString("title");val artist=j.optString("artist","неизвестно");val confidence=j.optString("confidence","low")
-                val facts=j.getString("facts");val identity="$museum|$title|$artist".lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
-                val id="art:"+MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString(""){"%02x".format(it)}
-                val evidence = StoryPrompts.evidence(facts, j.optString("observations"), j.optString("context"), confidence)
-                val p=Poi(id,"$title — $artist",s.position?:Position(0.0,0.0),evidence,"Фото пользователя; гипотеза ChatGPT, требуется сверка с музейной этикеткой")
-                mutable.update{it.copy(museumCandidate=if(confidence in listOf("high","medium"))p else null,museumAnswer="$title — $artist\nУверенность: $confidence\n$facts")}
-                notice("Проверьте версию гида. Рассказ начнётся только после подтверждения.")
-            } catch(e: Exception) { if(e is CancellationException)throw e;requestFailed(e) }
-            finally { mutable.update{it.copy(museumBusy=false)};cleanupPhoto(uri) }
+                work()
+            } catch (e: Exception) {
+                if (generation != photoGeneration) return@launch
+                val message = when {
+                    reading -> "Не удалось прочитать фото. Попробуйте выбрать другой снимок или локальный файл JPEG."
+                    e is ServiceFailure -> e.safeMessage
+                    e is org.json.JSONException || e is IllegalArgumentException ->
+                        "Ответ получен, но гид не смог разобрать описание. Попробуйте ещё раз или снимите табличку."
+                    e is java.io.IOException -> "Связь с ChatGPT прервалась. Проверьте интернет и повторите."
+                    else -> "Распознавание прервано. Проверьте подключение к ChatGPT и повторите."
+                }
+                mutable.update { it.copy(photoError = message) }
+                if (e is ServiceFailure) requestFailed(e)
+            } finally {
+                if (generation == photoGeneration) {
+                    photoDeadline?.cancel()
+                    mutable.update { it.copy(museumBusy = false) }
+                }
+            }
         }
     }
-    fun cancelMuseum() { retained=null;museumJob?.cancel();mutable.update{it.copy(museumBusy=false,museumCandidate=null,museumAnswer="")};File(context.cacheDir,"museum").listFiles()?.forEach{it.delete()} }
-    private fun sanitizedPhoto(uri: Uri): String = Base64.encodeToString(com.artkashin.aiwalkingguide.museum.PhotoSanitizer.jpeg(context,uri),Base64.NO_WRAP)
+
+    fun interruptPhoto(message: String = "Обработка остановлена.") {
+        invalidatePhoto()
+        mutable.update { it.copy(museumBusy = false, photoError = message) }
+    }
+
+    fun selectPhoto(uri: Uri) {
+        mutable.update { it.copy(photoDraft = null) }
+        photoWork(true) {
+            val bytes = try {
+                withContext(Dispatchers.IO) { com.artkashin.aiwalkingguide.museum.PhotoSanitizer.jpeg(context, uri) }
+            } finally { cleanupPhoto(uri) }
+            currentCoroutineContext().ensureActive()
+            mutable.update { it.copy(photoDraft = PhotoDraft(UUID.randomUUID().toString(), bytes)) }
+        }
+    }
+
+    fun savePhoto(place: String, zoo: Boolean) {
+        val s = state.value
+        val draft = s.photoDraft ?: return
+        if (s.replay || s.museumBusy || draft.analysisSaved) return
+        val hasAnswer = s.museumAnswer.isNotBlank()
+        val caption = place.trim().replace(Regex("\\s+"), " ").take(300).ifBlank { "Фото из музея" }
+        val source = if (zoo) "Зоопарк" else "Музей"
+        val event = Observation(Evidence.PHOTO, if (hasAnswer) "$caption\n${s.museumAnswer}" else caption,
+            if (hasAnswer) "$source · ChatGPT" else source, s.museumCandidate, uncertain = hasAnswer, key = draft.key)
+        try {
+            if (draft.saved) db.updatePhotoDescription(session, event)
+            else db.record(session, event, draft.jpeg, true)
+            mutable.update { it.copy(photoDraft = draft.copy(saved = true, analysisSaved = hasAnswer)) }
+        } catch (_: android.database.SQLException) {
+            mutable.update { it.copy(photoError = "Не удалось сохранить фото. Проверьте свободное место.") }
+        }
+    }
+
+    fun reopenPhoto(key: String) {
+        if (state.value.museumBusy) return
+        val jpeg = db.photo(session, key) ?: return
+        val event = db.journal(session).find { it.key == key } ?: return
+        val answer = if (event.source.endsWith("· ChatGPT")) event.text.substringAfter('\n', "") else ""
+        cancelMuseum()
+        mutable.update { it.copy(photoDraft = PhotoDraft(key, jpeg, saved = true, analysisSaved = answer.isNotBlank()),
+            museumCandidate = event.place, museumAnswer = answer) }
+    }
+
+    fun proposePhoto() {
+        val s = state.value
+        val draft = s.photoDraft ?: return
+        if (!s.detour || !draft.saved || s.museumAnswer.isBlank()) return
+        note(Observation(Evidence.PROPOSAL, s.museumAnswer, "User", uncertain = true,
+            key = "proposal:${draft.key}", related = draft.key))
+        notice("Предложение сохранено в журнале.")
+    }
+
+    fun recognizePhoto(key: String, museum: String, includeRoute: Boolean, zoo: Boolean) {
+        val s = state.value
+        val draft = s.photoDraft ?: return
+        if (s.replay || s.museumBusy || draft.key != key) return
+        if (s.inferenceBlocker != null) {
+            mutable.update { it.copy(photoError = "Для распознавания войдите в ChatGPT и выберите модель.") }
+            return
+        }
+        photoWork(false) {
+            val contextNames = photoContext(s.active, android.os.SystemClock.elapsedRealtime() - lastFix,
+                s.pois, s.goals, includeRoute)
+            val image = withContext(Dispatchers.Default) { Base64.encodeToString(draft.jpeg, Base64.NO_WRAP) }
+            val result = account.generate(s.model, StoryPrompts.photo(museum, contextNames, zoo), image)
+            currentCoroutineContext().ensureActive()
+            val (candidate, answer) = photoResult(result, museum, zoo, s.position)
+            mutable.update { it.copy(museumCandidate = candidate, museumAnswer = answer, photoDraft = draft.copy(analysisSaved = false)) }
+        }
+    }
+
+    fun cancelMuseum() {
+        invalidatePhoto()
+        mutable.update { it.copy(museumBusy = false, museumCandidate = null, museumAnswer = "", photoError = "", photoDraft = null) }
+    }
     private fun cleanupPhoto(uri: Uri) {
         if(uri.authority=="${context.packageName}.photos")try { context.contentResolver.delete(uri,null,null) }catch(_: Exception){}
     }
