@@ -22,7 +22,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 
-data class PhotoDraft(val key: String, val jpeg: ByteArray, val saved: Boolean = false)
+data class PhotoDraft(val key: String, val jpeg: ByteArray, val saved: Boolean = false, val analysisSaved: Boolean = false)
 
 data class GuideFeedback(val id: Long, val message: String)
 
@@ -112,7 +112,10 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             lastRequestedPoi=item.poi
             mutable.update{it.copy(selectedNarration=item,text=item.text,playback=PlaybackState("restored:${item.id}",item.title,PlaybackPhase.STOPPED,positionMs=if(saved!=null)prefs.getLong("photo-position",0) else 0,listened=item.listened))}
         }
-        File(context.cacheDir,"museum").listFiles()?.forEach{it.delete()}
+        // The camera may still own the output URI when Android recreates our process.
+        File(context.cacheDir, "museum").listFiles()?.filter {
+            System.currentTimeMillis() - it.lastModified() > 60 * 60 * 1000L
+        }?.forEach { it.delete() }
     }
     fun notice(message: String) {
         mutable.update{it.copy(message=message,feedback=GuideFeedback((it.feedback?.id ?: 0)+1,message))}
@@ -254,6 +257,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
     fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
         recordedTexts.edit().clear().apply()
+        File(context.cacheDir, "museum").listFiles()?.forEach { it.delete() }
         ratings.edit().clear().apply()
         context.getSharedPreferences("route-catalog",0).edit().clear().apply()
         File(context.cacheDir,"catalogs").deleteRecursively()
@@ -894,16 +898,19 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
 
-    fun savePhoto(place: String) {
+    fun savePhoto(place: String, zoo: Boolean) {
         val s = state.value
         val draft = s.photoDraft ?: return
-        if (s.replay || s.museumBusy || draft.saved) return
-        val caption = listOf(place.trim().take(300), s.museumAnswer).filter(String::isNotBlank)
-            .joinToString("\n").ifBlank { "Фото из музея" }
+        if (s.replay || s.museumBusy || draft.analysisSaved) return
+        val hasAnswer = s.museumAnswer.isNotBlank()
+        val caption = place.trim().replace(Regex("\\s+"), " ").take(300).ifBlank { "Фото из музея" }
+        val source = if (zoo) "Зоопарк" else "Музей"
+        val event = Observation(Evidence.PHOTO, if (hasAnswer) "$caption\n${s.museumAnswer}" else caption,
+            if (hasAnswer) "$source · ChatGPT" else source, s.museumCandidate, uncertain = hasAnswer, key = draft.key)
         try {
-            db.record(session, Observation(Evidence.PHOTO, caption, if (s.museumAnswer.isBlank()) "User" else "ChatGPT",
-                s.museumCandidate, uncertain = s.museumAnswer.isNotBlank(), key = draft.key), draft.jpeg, true)
-            mutable.update { it.copy(photoDraft = draft.copy(saved = true)) }
+            if (draft.saved) db.updatePhotoDescription(session, event)
+            else db.record(session, event, draft.jpeg, true)
+            mutable.update { it.copy(photoDraft = draft.copy(saved = true, analysisSaved = hasAnswer)) }
         } catch (_: android.database.SQLException) {
             mutable.update { it.copy(photoError = "Не удалось сохранить фото. Проверьте свободное место.") }
         }
@@ -912,8 +919,11 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun reopenPhoto(key: String) {
         if (state.value.museumBusy) return
         val jpeg = db.photo(session, key) ?: return
+        val event = db.journal(session).find { it.key == key } ?: return
+        val answer = if (event.source.endsWith("· ChatGPT")) event.text.substringAfter('\n', "") else ""
         cancelMuseum()
-        mutable.update { it.copy(photoDraft = PhotoDraft(key, jpeg, saved = true)) }
+        mutable.update { it.copy(photoDraft = PhotoDraft(key, jpeg, saved = true, analysisSaved = answer.isNotBlank()),
+            museumCandidate = event.place, museumAnswer = answer) }
     }
 
     fun proposePhoto() {
@@ -940,7 +950,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             val result = account.generate(s.model, StoryPrompts.photo(museum, contextNames, zoo), image)
             currentCoroutineContext().ensureActive()
             val (candidate, answer) = photoResult(result, museum, zoo, s.position)
-            mutable.update { it.copy(museumCandidate = candidate, museumAnswer = answer) }
+            mutable.update { it.copy(museumCandidate = candidate, museumAnswer = answer, photoDraft = draft.copy(analysisSaved = false)) }
         }
     }
 

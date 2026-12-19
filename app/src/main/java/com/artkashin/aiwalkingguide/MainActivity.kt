@@ -285,6 +285,10 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         Column(Modifier.padding(padding).consumeWindowInsets(padding)
             .fillMaxSize().clipToBounds().testTag("guide-viewport")) {
             stateHolder.SaveableStateProvider(destination.name) {
+                val scroll = rememberScrollState()
+                if (destination == GuideDestination.MUSEUM) {
+                    LaunchedEffect(s.photoDraft?.key, s.photoError, s.museumAnswer) { scroll.scrollTo(0) }
+                }
                 if (destination == GuideDestination.HOME) {
                     WalkHome(
                         active = s.active, next = s.goals.firstOrNull()?.title,
@@ -309,7 +313,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                 } else if (destination == GuideDestination.LIBRARY) {
                     StoryLibrary(s, ::narrate, guide::playNarrationItem, guide)
                 } else Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     when (destination) {
@@ -546,7 +550,12 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
     var camera by rememberSaveable{mutableStateOf<String?>(null)}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(guide::selectPhoto)}
     val capture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok) camera?.let { guide.selectPhoto(Uri.parse(it)) }
+        if (ok) {
+            val result = camera
+            camera = null
+            if (result == null) guide.interruptPhoto("Не удалось получить снимок. Выберите его из галереи.")
+            else guide.selectPhoto(Uri.parse(result))
+        }
         if (!ok) {
             camera?.let { uri -> runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) } }
             camera = null
@@ -565,7 +574,7 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
         } catch (_: Exception) {
             image?.delete()
             camera = null
-            guide.notice("Камера недоступна. Выберите готовую фотографию.")
+            guide.interruptPhoto("Камера недоступна. Выберите готовую фотографию.")
         }
     }
     LaunchedEffect(captureOnEntry) {
@@ -596,6 +605,7 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
         }
         image?.let { androidx.compose.foundation.Image(it, "Выбранное фото", Modifier.fillMaxWidth().heightIn(max = 180.dp)) }
         if (draft.saved) Text("Фото сохранено в журнале на телефоне")
+        if (draft.analysisSaved) Text("Описание сохранено вместе со снимком")
     }
     if (s.museumAnswer.isNotBlank()) {
         Card { Text(s.museumAnswer,Modifier.padding(16.dp)) }
@@ -630,8 +640,8 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
         }
     }
     if (draft != null) {
-        if (!draft.saved) OutlinedButton({ guide.savePhoto(museum) }, enabled = !s.replay && !s.museumBusy) {
-            Text("Сохранить фото на телефоне")
+        if (!draft.saved || (!draft.analysisSaved && s.museumAnswer.isNotBlank())) OutlinedButton({ guide.savePhoto(museum, zoo) }, enabled = !s.replay && !s.museumBusy) {
+            Text(if (draft.saved) "Сохранить описание к фото" else "Сохранить фото на телефоне")
         }
         Button({ confirm = true }, enabled = !s.replay && !s.museumBusy) {
             Text(if (s.photoError.isBlank() && s.museumAnswer.isBlank()) "Распознать в ChatGPT" else "Повторить распознавание")
@@ -652,7 +662,13 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
         }
         if (photos.isNotEmpty()) Text("Фото этой прогулки · ${photos.size}", style = MaterialTheme.typography.titleMedium)
         photos.forEachIndexed { index, photo ->
-            TextButton({ guide.reopenPhoto(photo.key) }) { Text("${photos.size-index}. ${photo.text.substringBefore('\n').take(70)}") }
+            TextButton({
+                if (photo.source.startsWith("Зоопарк") || photo.source.startsWith("Музей")) {
+                    zoo = photo.source.startsWith("Зоопарк")
+                    museum = photo.text.substringBefore('\n').takeUnless { it == "Фото из музея" }.orEmpty()
+                }
+                guide.reopenPhoto(photo.key)
+            }) { Text("${photos.size-index}. ${photo.place?.title ?: photo.text.substringBefore('\n').take(70)}") }
         }
     }
 }
