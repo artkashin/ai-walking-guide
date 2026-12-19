@@ -26,6 +26,42 @@ class SpeechPreparationTest {
 
     private fun cache() = SpeechPreparation(folder.root, { if (it.readBytes().first().toInt() == 1) 500L else 0L })
 
+    @Test fun preparedPlaybackRequiresAllPartsAndNeverCallsGoogle() = runBlocking {
+        val fake = Fake()
+        val cloud = voice.copy(source = SpeechSource.GEMINI)
+        val text = "Здесь стоял театр. ".repeat(120)
+        assertNull(cache().cached(cloud, 1, text))
+        val playlist = cache().prepare(cloud, 1, text, fake)
+        assertEquals(2, playlist.size)
+        assertEquals(playlist, cache().cached(cloud, 1, text))
+        assertNull(cache().cached(cloud.copy(voice = "B"), 1, text))
+        assertNull(cache().cached(cloud, 1, text + "Новый текст."))
+        playlist.last().first.writeBytes(ByteArray(128))
+        assertNull(cache().cached(cloud, 1, text))
+        assertEquals(2, fake.requests)
+        cache().prepare(cloud, 1, text, fake)
+        assertEquals(3, fake.requests)
+    }
+
+    @Test fun liveVoiceFallsBackOnlyOnFailure() = runBlocking {
+        assertEquals("Piper", offlinePlayback({ "Piper" }, { error("Unexpected fallback") }))
+        assertEquals("Android", offlinePlayback({ throw UnsatisfiedLinkError() }, { "Android" }))
+        assertEquals("Android", offlinePlayback({ error("Broken model") }, { "Android" }))
+        try {
+            offlinePlayback({ throw CancellationException() }, { fail("Unexpected fallback") })
+            fail("Cancellation lost")
+        } catch (_: CancellationException) { Unit }
+    }
+
+    @Test fun spontaneousContentCannotUsePreparedCloudRecordings() {
+        val p = Poi("42", "Театр", Position(55.0, 10.0), "", "")
+        val item = NarrationItem("42", p, "Текст")
+        assertTrue(item.recordable)
+        assertFalse(item.copy(kind = "FOLLOW_UP").recordable)
+        assertFalse(item.copy(kind = "MUSEUM").recordable)
+        assertFalse(item.copy(poi = p.copy(id = "art:42")).recordable)
+    }
+
     @Test fun concurrentWorkOfflineHitsCorruptionAndSelection() = runBlocking {
         val fake = Fake()
         val cache = cache()

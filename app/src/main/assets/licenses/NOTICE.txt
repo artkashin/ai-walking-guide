@@ -10,3 +10,14 @@ See JNA-LICENSE.txt and VOSK-APACHE-2.0.txt in this directory.
 
 Recognition runs locally. No model redistribution or idle microphone upload
 is required by the app; the model is downloaded explicitly from its publisher.
+
+Offline speech synthesis
+sherpa-onnx v1.13.3 https://github.com/k2-fsa/sherpa-onnx/tree/v1.13.3
+Apache 2.0 (see VOSK-APACHE-2.0.txt for license text).
+ONNX Runtime https://github.com/microsoft/onnxruntime (ONNXRuntime-MIT.txt).
+eSpeak NG https://github.com/espeak-ng/espeak-ng (ESPEAK-GPL-3.0.txt).
+Piper voices, int8 conversions from https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models
+ru_RU-dmitri-medium dataset https://github.com/NabuCasa/voice-datasets (CC0).
+ru_RU-ruslan-medium dataset https://ruslan-corpus.github.io/ (CC BY-NC-SA 4.0)
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+Upstream MODEL_CARD files are included with the models.

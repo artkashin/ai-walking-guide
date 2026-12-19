@@ -211,7 +211,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     fun narrate(poi: Poi, length: String?) {
         val saved = s.savedNarrations.forPlace(poi)
         val ready = saved.any { it.lengthChoice == (length ?: s.detail) || (length == null && it.lengthChoice == null) }
-        if (s.replay || ready) guide.narrate(poi, length = length)
+        if (s.replay || ready || guide.recordingDraft(poi, length ?: s.detail) != null) guide.narrate(poi, length = length)
         else withAccess { guide.narrate(poi, length = length) }
     }
 
@@ -295,7 +295,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         onHistory = { openChild(GuideDestination.LIBRARY) }
                     )
                 } else if (destination == GuideDestination.LIBRARY) {
-                    StoryLibrary(s, ::narrate, guide::playNarrationItem)
+                    StoryLibrary(s, ::narrate, guide::playNarrationItem, guide)
                 } else Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)

@@ -18,13 +18,15 @@ import com.artkashin.aiwalkingguide.net.ServiceFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.artkashin.aiwalkingguide.tour.spokenText
 import java.util.concurrent.ConcurrentHashMap
 
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class RussianSpeaker(private val context: Context, private val onState: (PlaybackState)->Unit, private val onComplete: (String)->Unit,private val onError: (String)->Unit,transport: PlaybackTransport?=null): NarrationAudio {
     internal val local = AndroidSpeech(context.applicationContext)
     internal val gemini = ExperimentalGemini()
-    private val providers = SpeechProviders(local, gemini)
+    private val piper = PiperSpeech(context.applicationContext)
+    private val providers = SpeechProviders(local, gemini, piper)
     private val preferences = context.getSharedPreferences("speech-settings", Context.MODE_PRIVATE)
     internal var cloud = SpeechChoice(SpeechSource.GEMINI,
         GeminiSpeech.models.find { it == preferences.getString("cloudModel", null) } ?: GeminiSpeech.models.first(),
@@ -35,7 +37,21 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
             preferences.edit().putString("cloudModel", value.model).putString("cloudVoice", value.voice)
                 .putString("cloudStyle", value.delivery.name).apply()
         }
-    private suspend fun selected() = if (gemini.enabled) cloud else local.selected()
+    internal suspend fun liveChoice(): SpeechChoice {
+        val model = preferences.getString("liveModel", null)
+        if (model == "android") local.selected()?.let { return it }
+        val voice = bundledVoices.find { it.model == model } ?: dmitri
+        return voice.copy(delivery = Delivery.entries.find { it.name == preferences.getString("liveStyle", null) } ?: Delivery.NORMAL)
+    }
+
+    internal fun setLive(choice: SpeechChoice) {
+        require(choice.source != SpeechSource.GEMINI)
+        if (choice.source == SpeechSource.ANDROID) local.choice = choice
+        preferences.edit().putString("liveModel", if (choice.source == SpeechSource.ANDROID) "android" else choice.model)
+            .putString("liveStyle", choice.delivery.name).apply()
+    }
+    private val recordings = File(context.noBackupFilesDir, "prepared-gemini").apply { mkdirs() }
+    private val archive = SpeechPreparation(recordings, ::duration, 256L * 1024 * 1024)
     private val preview = Preview()
     private val directory = File(context.cacheDir, "speech").apply { mkdirs() }
     private val preparation = SpeechPreparation(directory, ::duration)
@@ -86,7 +102,7 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
     }
     init { handler.post(ticker) }
 
-    override suspend fun voiceAvailable() = selected() != null
+    override suspend fun voiceAvailable() = true
 
     internal suspend fun preview(text: String, choice: SpeechChoice) {
         require(text == SAMPLE || text == EXTENDED)
@@ -99,18 +115,36 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
     }
 
     override suspend fun prepare(text: String): List<File> = withContext(Dispatchers.Main) {
-        val choice = selected() ?: throw ServiceFailure("Выберите установленный русский голос в настройках гида.")
-        val files = prepareVoice(text, choice)
-        if (choice != selected()) throw ServiceFailure("Голос изменён. Повторите озвучку.")
-        files
+        val choice = liveChoice()
+        if (choice.source == SpeechSource.ANDROID) return@withContext prepareVoice(text, choice)
+        offlinePlayback({ prepareVoice(text, choice) }, {
+            val fallback = local.selected() ?: throw ServiceFailure("Встроенный голос недоступен. Установите русский голос Android.")
+            prepareVoice(text, fallback)
+        })
+    }
+
+    internal suspend fun record(item: NarrationItem, choice: SpeechChoice) {
+        require(item.recordable && gemini.enabled && choice == cloud)
+        archive.prepare(choice, 1, item.spokenText(), gemini)
+    }
+
+    internal suspend fun recorded(item: NarrationItem) = item.recordable && archive.cached(cloud, 1, item.spokenText()) != null
+
+    override suspend fun prepareStory(item: NarrationItem): List<File> {
+        val text = item.spokenText()
+        if (item.recordable) archive.cached(cloud, 1, text)?.let { return rememberFiles(it) }
+        return prepare(text)
     }
 
     private suspend fun prepareVoice(text: String, choice: SpeechChoice): List<File> {
         val provider = providers.select(choice, gemini.enabled)
         val engineVersion = if (choice.source == SpeechSource.ANDROID) local.version(choice.model) else 1
         val prepared = preparation.prepare(choice, engineVersion, text, provider,
-            minOf(1800, TextToSpeech.getMaxSpeechInputLength() - 1))
+            if (choice.source == SpeechSource.PIPER) 320 else minOf(1800, TextToSpeech.getMaxSpeechInputLength() - 1))
         if (choice.source == SpeechSource.GEMINI && !gemini.enabled) throw ServiceFailure("Gemini отключён.")
+        return rememberFiles(prepared)
+    }
+    private fun rememberFiles(prepared: List<Pair<File, Long>>): List<File> {
         fileDurations.clear()
         return prepared.map { (file, ms) -> fileDurations[file.path] = ms; file }
     }
@@ -122,6 +156,7 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
     override fun play(files: List<File>,id: String,title: String) {
         require(files.isNotEmpty())
         preparation.pinned = files.toSet()
+        archive.pinned = preparation.pinned
         itemId=id;this.title=title;explicitlyStopped=false;endedReported=false
         durations=files.map{fileDurations[it.path]?:duration(it)}
         player.setMediaItems(files.map { MediaItem.Builder().setUri(Uri.fromFile(it)).setMediaId(id).setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build() })
@@ -148,9 +183,9 @@ class RussianSpeaker(private val context: Context, private val onState: (Playbac
         preview.cancel();local.cancel();gemini.cancel()
         explicitlyStopped=true;player.pause();player.stop()
         if(player.mediaItemCount>0)player.seekToDefaultPosition(0)
-        if(clear){preparation.pinned = emptySet();itemId="";title="";durations=emptyList();player.clearMediaItems()}
+        if(clear){archive.pinned = emptySet();preparation.pinned = emptySet();itemId="";title="";durations=emptyList();player.clearMediaItems()}
         publish()
     }
-    override fun clearCache() { stop(true);directory.listFiles()?.forEach{it.delete()} }
-    override fun release() { handler.removeCallbacks(ticker);stop(true);gemini.disable();local.release();mediaSession.release();player.release() }
+    override fun clearCache() { stop(true);recordings.listFiles()?.forEach{it.delete()};directory.listFiles()?.forEach{it.delete()} }
+    override fun release() { handler.removeCallbacks(ticker);stop(true);gemini.disable();local.release();piper.release();mediaSession.release();player.release() }
 }

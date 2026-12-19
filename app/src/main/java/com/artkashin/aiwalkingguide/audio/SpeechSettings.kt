@@ -34,11 +34,11 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
     val cloud by speaker.gemini.authorization.collectAsState()
     var appliedLocal by remember { mutableStateOf<SpeechChoice?>(null) }
     var appliedCloud by remember(cloud) { mutableStateOf(speaker.cloud) }
-    val applied = if (cloud) appliedCloud else appliedLocal
     var draft by remember(cloud) {
         mutableStateOf(VoiceDraft(appliedLocal, if (cloud) appliedCloud else null,
-            if (cloud) SpeechSource.GEMINI else SpeechSource.ANDROID))
+            if (cloud) SpeechSource.GEMINI else appliedLocal?.source ?: SpeechSource.PIPER))
     }
+    val applied = if (draft.source == SpeechSource.GEMINI) appliedCloud else appliedLocal
     var preview by remember { mutableStateOf<Job?>(null) }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
@@ -54,18 +54,25 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
     DisposableEffect(speaker, cloud, idle, state.active) { onDispose { cancel() } }
     var scan by remember { mutableIntStateOf(0) }
     LaunchedEffect(scan, cloud, state.voiceReady) {
-        appliedLocal = speaker.local.selected()
+        val live = speaker.liveChoice()
+        appliedLocal = live
+        fun resetLocal() {
+            draft = draft.copy(local = live, source = if (draft.source == SpeechSource.GEMINI) draft.source else live.source)
+        }
+        if (draft.local == null) resetLocal()
         options = speaker.local.options()
         val previous = draft.local
-        val valid = options.orEmpty().any { it.model == previous?.model && it.voice == previous.voice }
-        if (!valid) draft = draft.copy(local = appliedLocal)
+        val valid = previous?.source == SpeechSource.PIPER || options.orEmpty().any { it.model == previous?.model && it.voice == previous.voice }
+        if (!valid) resetLocal()
     }
     fun choose(value: SpeechChoice) {
         cancel()
         draft = draft.pick(value)
     }
     Text("Голос рассказчика", style = MaterialTheme.typography.titleMedium)
-    Text(applied?.description() ?: if (options == null) "Ищем русский голос…" else "Офлайн-голос не найден")
+    Text("На прогулке · " + (appliedLocal?.description() ?: "Загрузка…"))
+    Text("Piper работает на телефоне. Резервный голос — Android. Готовые записи Gemini звучат в первую очередь.")
+    Text("Для записи · " + appliedCloud.description())
     if (!idle) Text("Завершите воспроизведение перед сменой голоса.")
     if (!cloud) {
         var expand by remember { mutableStateOf(false) }
@@ -90,7 +97,7 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
                 color = if (key.isNotEmpty() && !validKey) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             Text("Для тестирования разработчиком 18+. Чтобы избежать расходов, используйте проект без биллинга. Гид не видит ваш тариф.",
                 style = MaterialTheme.typography.bodySmall)
-            Text("При озвучке Google получит текст, включая ответы и названия мест, и параметры голоса.")
+            Text("Google получит только выбранные для записи рассказы и пробы голоса.")
             Button(enabled = hint == null, onClick = {
                 cancel()
                 speaker.gemini.enable(key, consent = true)
@@ -111,18 +118,18 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
                 android.net.Uri.parse("https://aistudio.google.com/rate-limit"))) }
                 .onFailure { error = "Откройте раздел Rate limits в Google AI Studio." }
         }) { Text("Лимиты проекта в AI Studio") }
-        Text("Gemini включён на этот сеанс. Нажмите «Проверить звук». Для новых записей нужен интернет.")
+        Text("Gemini включён на этот сеанс. Для записи откройте «Истории» или сохранённый маршрут.")
         TextButton(onClick = {
             cancel()
             speaker.gemini.disable()
             guide.refreshVoice()
-        }) { Text("Отключить Gemini и вернуться к офлайн-голосу") }
+        }) { Text("Отключить Gemini") }
         Text("Сравните на одном отрывке. Выбор для пробы не меняет рассказчика.")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SpeechSource.entries.forEach { source ->
-                FilterChip(selected = draft.source == source, enabled = idle, onClick = {
+            listOf(SpeechSource.ANDROID, SpeechSource.GEMINI).forEach { source ->
+                FilterChip(selected = (draft.source == SpeechSource.GEMINI) == (source == SpeechSource.GEMINI), enabled = idle, onClick = {
                     cancel()
-                    draft = draft.copy(source = source)
+                    draft = draft.copy(source = if (source == SpeechSource.ANDROID) draft.local?.source ?: SpeechSource.PIPER else source)
                 }, label = { Text(if (source == SpeechSource.ANDROID) "Офлайн" else "Gemini") })
             }
         }
@@ -144,9 +151,19 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
             }
         }
     } else {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            bundledVoices.forEach { voice ->
+                FilterChip(selected = current?.model == voice.model, enabled = idle,
+                    onClick = { choose(voice.copy(delivery = current?.delivery ?: Delivery.NORMAL)) },
+                    label = { Text(voice.voice) })
+            }
+            FilterChip(selected = current?.source == SpeechSource.ANDROID, enabled = idle && !options.isNullOrEmpty(),
+                onClick = { options?.firstOrNull()?.let { choose(speaker.local.choice?.takeIf { old -> options.orEmpty().any { it.voice == old.voice } } ?: it) } },
+                label = { Text("Android TTS") })
+        }
         if (options == null) LinearProgressIndicator()
-        else if (options.isNullOrEmpty()) Text("Русский офлайн-голос не найден. В настройках Android откройте «Синтез речи» → шестерёнка → «Установка голосовых данных» → «Русский». Вернитесь и обновите список.")
-        else if (current != null) {
+        else if (options.isNullOrEmpty()) Text("Нет резервного голоса Android. В настройках Android откройте «Синтез речи» → шестерёнка → «Установка голосовых данных» → «Русский». Вернитесь и обновите список.")
+        else if (current?.source == SpeechSource.ANDROID) {
             val choices = options.orEmpty()
             Text(current.model, style = MaterialTheme.typography.bodySmall)
             VoiceMenu("Голос", current.voice, choices.map { it.voice }, idle) { name ->
@@ -205,6 +222,10 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
                                 delay(250)
                             }
                         } catch (e: CancellationException) { throw e }
+                        catch (_: LinkageError) {
+                            status = ""
+                            error = "Не удалось загрузить встроенный голос. Выберите Android TTS."
+                        }
                         catch (e: Exception) {
                             if (preview == coroutineContext[Job]) {
                                 status = ""
@@ -222,20 +243,17 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
             if (preview != null) TextButton(onClick = { cancel() }) { Text("Остановить пример") }
         }
         if (current != applied) {
-            val disconnect = cloud && current.source == SpeechSource.ANDROID
-            if (disconnect) Text("Применение офлайн-голоса отключит Gemini и удалит ключ из памяти.")
             Button(enabled = idle, onClick = {
                 cancel()
                 if (current.source == SpeechSource.GEMINI) {
                     speaker.cloud = current
                     appliedCloud = current
                 } else {
-                    speaker.local.choice = current
+                    speaker.setLive(current)
                     appliedLocal = current
-                    if (disconnect) speaker.gemini.disable()
                 }
                 guide.refreshVoice()
-            }) { Text(if (disconnect) "Применить офлайн и отключить Gemini" else "Применить голос") }
+            }) { Text("Применить голос") }
             TextButton(onClick = { applied?.let { choose(it) } }) { Text("Вернуть текущий голос") }
         }
     }
