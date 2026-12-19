@@ -93,7 +93,6 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     var showRoute by rememberSaveable { mutableStateOf(false) }
     var replacePlan by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingPlan by rememberSaveable { mutableStateOf<String?>(null) }
-    var museumVisit by rememberSaveable { mutableStateOf(false) }
     var fromPhoto by rememberSaveable { mutableStateOf(false) }
     var captureOnEntry by rememberSaveable { mutableStateOf(false) }
     var request by rememberSaveable { mutableStateOf<AccessRequest?>(null) }
@@ -135,11 +134,9 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         if (to == GuideDestination.QUESTION) fromPhoto = destination == GuideDestination.MUSEUM
         if (to == GuideDestination.MUSEUM) {
             guide.beginPhoto()
-            if (!museumVisit && s.active && destination != GuideDestination.QUESTION) captureOnEntry = true
         }
         if (destination == GuideDestination.MUSEUM && to != GuideDestination.QUESTION) {
             guide.leavePhoto()
-            museumVisit = false
         }
         destination = to
         listenOnEntry = to == GuideDestination.QUESTION && s.voiceModelReady &&
@@ -298,11 +295,6 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             else request = AccessRequest.WALK
                         },
                         onRoute = { openChild(GuideDestination.ROUTE) },
-                        onMuseum = {
-                            museumVisit = true
-                            captureOnEntry = false
-                            openChild(GuideDestination.MUSEUM)
-                        },
                         onPhoto = {
                             captureOnEntry = !s.museumBusy
                             openChild(GuideDestination.MUSEUM)
@@ -363,7 +355,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         }
                         GuideDestination.VOICE -> VoiceSessionPanel(guide, s, onSettings = { navigate(GuideDestination.SETTINGS) })
                         GuideDestination.MUSEUM -> {
-                            MuseumScreen(guide, s, ::withAccess, ::narrate, museumVisit,
+                            MuseumScreen(guide, s, ::withAccess, ::narrate,
                             onQuestion = { navigate(GuideDestination.QUESTION) },
                             capturePhoto = capturePhoto, captureOnEntry = captureOnEntry, accessPending = request != null, onCaptureStarted = { captureOnEntry = false })
                         }
@@ -540,7 +532,7 @@ private fun GuideSettings(
 
 @Composable
 private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> Unit) -> Unit,onNarrate: (Poi, String?) -> Unit,
-    visit: Boolean, onQuestion: () -> Unit,
+    onQuestion: () -> Unit,
     capturePhoto: ((Uri) -> Unit)?, captureOnEntry: Boolean, accessPending: Boolean, onCaptureStarted: () -> Unit) {
     val context=LocalContext.current
     var includeRoute by remember { mutableStateOf(false) }
@@ -583,7 +575,7 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
             if (s.photoDraft == null && !s.museumBusy) takePicture()
         }
     }
-    Text(if (visit) "Музей и зоопарк" else "Что на фото?", style = MaterialTheme.typography.headlineMedium)
+    Text("Что на фото?", style = MaterialTheme.typography.headlineMedium)
     if (s.photoError.isNotEmpty()) Text(s.photoError, color = MaterialTheme.colorScheme.error)
     if (s.museumBusy) {
         val reading = s.photoDraft == null

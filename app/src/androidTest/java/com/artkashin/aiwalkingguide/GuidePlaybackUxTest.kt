@@ -21,7 +21,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
 class GuidePlaybackUxTest {
-    @Test fun museumVisitCanSaveAndReopenWithoutAccountCameraOrGps() {
+    @Test fun walkPhotosCanSaveAndReopenWithoutUploadOrCamera() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val database = "museum-visit-test.db"
         ctx.deleteDatabase(database)
@@ -31,9 +31,9 @@ class GuidePlaybackUxTest {
         try {
             compose.setContent {
                 val state by guide.state.collectAsState()
-                GuideTheme { GuideHome(guide, state) { error("Unexpected camera launch") } }
+                GuideTheme { GuideHome(guide, state.copy(active = true)) { error("Unexpected camera launch") } }
             }
-            compose.onNodeWithText("Музей и зоопарк").performScrollTo().performClick()
+            compose.onNodeWithText("Фото").performClick()
             compose.onNodeWithText("Зоопарк").performScrollTo().performClick()
             compose.onNodeWithText("Выбрать Odense ZOO").performScrollTo().performClick()
             val uri = android.net.Uri.fromFile(original)
@@ -115,6 +115,7 @@ class GuidePlaybackUxTest {
                     }
                 }
             }
+            compose.onNodeWithText("Музей и зоопарк").assertDoesNotExist()
             screenshot("three-actions")
             compose.onNodeWithText("Что на фото?").performClick()
             compose.onNodeWithText("Выбрать фотографию").performScrollTo().assertIsDisplayed()
