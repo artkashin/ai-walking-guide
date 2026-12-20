@@ -16,6 +16,15 @@ class GuidePackTest {
     private val source = a.copy(xrefs = setOf("wd:Q42", "wiki:da:42"),
         locales = mapOf("ru" to Translation("Пример", "Рассказ")), links = setOf("https://example.org/"))
 
+    @Test fun exactWikiMatchesOnly() {
+        val place = com.artkashin.aiwalkingguide.tour.Poi("wd:Q42", "Пример",
+            Position(55.0,10.0), "", "", setOf("wiki:da:42"))
+        assertEquals(source, listOf(source).linkedCard(place))
+        assertNull(listOf(source.copy(xrefs=emptySet())).linkedCard(place))
+        assertNull(listOf(source).linkedCard(place.copy(id="wd:Q40")))
+        assertNull(listOf(source.copy(xrefs=setOf("wd:Q42")), b.copy(xrefs=setOf("wiki:da:42"))).linkedCard(place))
+    }
+
     @Test fun missingFieldsAndDifferentIdentifiers() {
         val addition = b.copy(xrefs = setOf("wiki:da:42"), location = Position(55.1, 10.1),
             locales = mapOf("da" to Translation("Eksempel")))

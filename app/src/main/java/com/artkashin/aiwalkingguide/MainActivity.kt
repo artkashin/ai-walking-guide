@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide
 
 import android.Manifest
+import com.artkashin.aiwalkingguide.pack.linkedCard
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -327,6 +328,9 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                                 },
                                 onRecover = { request = AccessRequest.AUTOMATIC },
                                 onStop = { stopWalk(true) },
+                                linkedObject = { place ->
+                                    remember(s.cards, place) { s.cards.linkedCard(place) }?.let { PackLibrary(guide, s, it.id) }
+                                },
                                 trackMap = {
                                     if (s.cards.isNotEmpty()) PackLibrary(guide, s)
                                     TrackMap(guide, guide.sessionKey(), s.position)

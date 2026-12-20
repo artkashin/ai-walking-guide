@@ -19,7 +19,7 @@ import com.artkashin.aiwalkingguide.audio.NarrationItem
 import com.artkashin.aiwalkingguide.tour.*
 
 @Composable
-internal fun PackLibrary(guide: TourController, s: GuideState) {
+internal fun PackLibrary(guide: TourController, s: GuideState, linked: String? = null) {
     var open by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -29,7 +29,7 @@ internal fun PackLibrary(guide: TourController, s: GuideState) {
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
         it?.let { uri -> guide.transferPack(uri, true) }
     }
-    OutlinedButton(onClick = { selected = null; open = true }) { Text("Объекты гида · ${s.cards.size}") }
+    OutlinedButton(onClick = { selected = linked; open = true }) { Text(if (linked != null) "Открыть из пакета" else "Объекты гида · ${s.cards.size}") }
     if (!open) return
     val links = LocalUriHandler.current
     val card = s.cards.firstOrNull { it.id == selected }
@@ -38,11 +38,11 @@ internal fun PackLibrary(guide: TourController, s: GuideState) {
             (c.locales.values.mapNotNull { it.title } + c.keys).any { it.contains(query.trim(), true) }
         }.sortedBy { it.location?.let { pos -> s.position?.distance(pos) } ?: Double.MAX_VALUE }
     }
-    fun back() { if (card == null) open = false else selected = null }
+    fun back() { if (card == null || linked != null) open = false else selected = null }
     Dialog(onDismissRequest = ::back) {
         Surface(shape = MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                TextButton(onClick = ::back) { Text(if (card == null) "Закрыть" else "← К объектам") }
+                TextButton(onClick = ::back) { Text(if (card == null || linked != null) "Закрыть" else "← К объектам") }
                 if (card == null) {
                     Text("Объекты гида", style = MaterialTheme.typography.titleLarge)
                     Row {

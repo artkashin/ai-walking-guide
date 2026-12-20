@@ -98,6 +98,7 @@ internal fun WalkScreen(
     onDirections: (Poi) -> Unit, onNarrate: (Poi, String?) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
     onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?,
     onAutoMetres: (Int) -> Unit = {},
+    linkedObject: @Composable (Poi) -> Unit = {},
     trackMap: @Composable () -> Unit = {}
 ) {
     Text("Гид рядом", style = MaterialTheme.typography.headlineMedium)
@@ -164,6 +165,7 @@ internal fun WalkScreen(
                 Text(place.sourceLabel(), style = MaterialTheme.typography.bodySmall)
                 Directions(place, s, onDirections)
                 if (heard) Text("Прослушано", style = MaterialTheme.typography.bodySmall)
+                linkedObject(place)
                 StoryButtons(place, s, onChoose = onNarrate)
                 TextButton(onClick = { onDetails(place) }) { Text("О месте и маршруте") }
             }
