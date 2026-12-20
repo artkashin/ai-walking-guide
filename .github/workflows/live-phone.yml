@@ -1,0 +1,81 @@
+name: Live phone update
+on:
+  push:
+    branches: ['experiment/gpt-live-1-2']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'artkashin/ai-walking-guide' && github.event.before == 'aa522495ecf8967ab5db32b27a60f1af7d266eae'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: aa522495ecf8967ab5db32b27a60f1af7d266eae
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install pinned Android SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build, unit tests and lint
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-live-input
+          retention-days: 1
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+  phone:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/experiment/gpt-live-1-2' && github.event.before == 'aa522495ecf8967ab5db32b27a60f1af7d266eae'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 58d967d6074cc14206790693ad1208e33b4ef3cb
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-live-input
+          path: phone
+      - name: Check package and version against main build 115
+        run: |
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging phone/app-debug.apk > badging.txt
+          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='6' versionName='0.4.0'" badging.txt
+      - name: Sign the verified build with the existing phone key
+        env:
+          GUIDE_SIGNING_BUNDLE: ${{ secrets.GUIDE_SIGNING_BUNDLE }}
+        run: bash scripts/sign-apk.sh phone/app-debug.apk
+      - name: Require certificate from main build 115
+        run: |
+          cd phone
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116' CERTIFICATE.txt
+          mv app-debug.apk ai-walking-guide-live.apk
+          sha256sum ai-walking-guide-live.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-phone-update
+          path: |
+            phone/ai-walking-guide-live.apk
+            phone/CERTIFICATE.txt
+            phone/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
