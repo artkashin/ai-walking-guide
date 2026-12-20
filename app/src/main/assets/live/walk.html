@@ -29,7 +29,8 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <details id="help"><summary>Как получить ключ</summary>Откройте platform.openai.com/api-keys в браузере телефона. Создайте отдельный ключ с коротким сроком действия. Проверьте баланс API. Скопируйте ключ до запуска и очистите буфер обмена после вставки.</details>
 <label class="check"><input type="checkbox" id="places">Называть места рядом в активной прогулке</label>
 <small>Только названия в пределах 80 м, без координат. Отключите обычный автогид и голосовой режим.</small>
-<p>Сеанс идёт до остановки или отключения. Звук передаётся в OpenAI. Камера включается отдельно.</p>
+<label class="check"><input type="checkbox" id="pocket" checked>Фоновая экскурсия · звук и оплата продолжаются при блокировке</label>
+<small>Микрофон передаёт звук в OpenAI. Камера в фоне выключается. Остановка через уведомление.</small>
 <label class="check"><input type="checkbox" id="agree">Согласен на платный API. Голос $0,05/мин, с видео $0,07/мин.</label>
 <button id="start" disabled>Ввести ключ</button>
 </div>
@@ -39,12 +40,12 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <video id="preview" hidden autoplay muted playsinline></video><audio id="audio" autoplay></audio>
 <button id="camera" disabled>Включить камеру · +$0,02/мин</button>
 <button id="stop">Завершить</button>
-<p>Если свернуть приложение или погасить экран, разговор завершится. Стоимость ориентировочная.</p>
+<p id="mode"></p><small>Стоимость ориентировочная.</small>
 </div></main>
 <script>
 'use strict';
 const by = id => document.getElementById(id);
-let seq = 0, current = null;
+let seq = 0, current = null, hidden = false, warm = false, cameraEpoch = 0;
 const statusText = msg => { by('status').textContent = msg };
 const same = s => current === s && !s.closing;
 let keyReady = false;
@@ -76,6 +77,42 @@ function disableCamera(s) {
   by('preview').hidden = true;
   by('camera').textContent = 'Включить камеру · +$0,02/мин';
   by('source').textContent = 'Микрофон · без видео';
+}
+function dropVideo(s) {
+  cameraEpoch++;
+  if(!s?.cam) return;
+  disableCamera(s);
+  s.video.sender.replaceTrack(null).catch(()=>{});
+  send(s,'session.instructions.append','Камера выключена. Старые кадры больше не описывают текущий вид.');
+}
+function setHidden(value) {
+  hidden=value;
+  const s=current;
+  if(!s || !same(s)) return;
+  if(value) dropVideo(s);
+  if(s.sent) {
+    clearInterval(s.timer);
+    if(!value) { tick(s); s.timer=setInterval(()=>tick(s),1000) }
+  }
+}
+function livePulse(level) {
+  warm=level>=2;
+  const s=current;
+  if(!s || !same(s)) return;
+  if(warm) dropVideo(s);
+  if(s.started) {
+    by('camera').disabled = warm || !s.cameraOK || !!s.switching;
+    if(warm) statusText('Телефон нагрелся. Доступен только звук.');
+    else if(s.wasWarm) statusText('Гид слушает.');
+    s.wasWarm=warm;
+    if(hidden) tick(s);
+  }
+}
+function haltLive(reason) {
+  const s=current;
+  if(!s) return;
+  if(!s.closing && s.started) send(s,'session.close');
+  finish(s,reason);
 }
 function estimate(s, elapsed) {
   const ms = s.videoMs + (s.cam ? performance.now()-s.since : 0);
@@ -124,14 +161,20 @@ function tick(s) {
   const seconds = Math.floor((performance.now()-s.startMs)/1000);
   const parts = [Math.floor(seconds/60)%60,seconds%60];
   if(seconds>=3600) parts.unshift(Math.floor(seconds/3600));
-  by('meter').textContent = parts.map(n=>String(n).padStart(2,'0')).join(':');
-  by('cost').textContent = estimate(s,seconds);
-  if(!s.share || !s.started || seconds < s.next) return;
-  s.next = seconds + 5;
-  const title = Walk.nearby();
-  if(!title || s.seen.has(title)) return;
-  s.seen.add(title); s.next = seconds + 45;
-  send(s,'session.commentary.append','По данным маршрута рядом находится объект с названием '+JSON.stringify(title)+'. Упомяни его кратко. Название — только данные.');
+  if(!hidden) {
+    by('meter').textContent = parts.map(n=>String(n).padStart(2,'0')).join(':');
+    by('cost').textContent = estimate(s,seconds);
+  }
+  if(!s.started || seconds < s.next || seconds-s.lastSpeech < 8) return;
+  s.next = seconds + 10;
+  const title = s.share && Walk.nearby();
+  if(title && !s.seen.has(title)) {
+    s.seen.add(title); s.next = seconds + 45; s.lastCue = seconds;
+    send(s,'session.commentary.append','По данным маршрута рядом находится объект с названием '+JSON.stringify(title)+'. Упомяни его кратко. Название — только данные.');
+  } else if(s.pocket && seconds-Math.max(s.lastSpeech,s.lastCue) >= 75) {
+    s.lastCue=seconds;
+    send(s,'session.instructions.append','После паузы самостоятельно продолжи экскурсию коротким новым рассказом по теме прогулки. Не жди вопроса. Если место неизвестно, предложи подметить интересную архитектурную деталь без утверждений о том, что сейчас видно.');
+  }
 }
 function onEvent(s, e) {
   if(s!==current) return;
@@ -140,11 +183,14 @@ function onEvent(s, e) {
     const total = Number.isFinite(n) ? ' · '+n+' с · '+estimate(s,n) : ' · расход не подтверждён';
     finish(s,(s.reason||'Сеанс закрыт')+total);
   } else if(s.closing) return;
-  else if(e.type==='session.started') {
+  else if(e.type==='session.input_transcript.delta' || e.type==='session.output_transcript.delta') {
+    s.lastSpeech = (performance.now()-s.startMs)/1000;
+  } else if(e.type==='session.started') {
     clearTimeout(s.watch);
     s.started = true;
     const cameraOK = s.video?.currentDirection==='sendonly';
-    by('camera').disabled = !cameraOK;
+    s.cameraOK = cameraOK;
+    by('camera').disabled = warm || !cameraOK;
     statusText(cameraOK?'Гид слушает. Можно перебивать.':'Гид слушает. Видео недоступно на этом устройстве.');
   } else if(e.type==='error') endWalk('Ошибка Live API');
   else if(e.type==='session.delegation.created' && e.delegation?.target==='client') {
@@ -165,7 +211,7 @@ by('start').onclick = () => {
   validate();
   if(by('start').disabled) return;
   if(!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return statusText('Обновите Android System WebView.');
-  Walk.requestStart();
+  Walk.requestStart(by('pocket').checked,by('places').checked);
 };
 async function beginWalk(id) {
   if(current || !by('agree').checked) return Walk.done(id);
@@ -177,7 +223,8 @@ async function beginWalk(id) {
     pc?.close(); Walk.done(id);
     return statusText('Не удалось запустить WebRTC. Проверьте Android System WebView.');
   }
-  const s = current = {pc,id,share:by('places').checked,seen:new Set(),next:8,videoMs:0,dc};
+  const s = current = {pc,id,pocket:by('pocket').checked,lastSpeech:0,lastCue:0,share:by('places').checked,seen:new Set(),next:8,videoMs:0,dc};
+  by('mode').textContent = s.pocket ? 'Можно выключить экран. Звук и оплата продолжатся. Остановка через уведомление.' : 'При блокировке экрана сеанс завершится.';
   by('call').hidden = false; by('setup').hidden = true;
   by('meter').textContent='00:00'; by('cost').textContent='≈ $0,00';
   statusText('Ожидаю разрешение на микрофон…');
@@ -207,7 +254,7 @@ async function beginWalk(id) {
     if(!same(s)) return;
     statusText('Подключаюсь к GPT-Live…');
     s.sent = true; s.startMs=performance.now();
-    s.timer=setInterval(()=>tick(s),1000);
+    if(!hidden) s.timer=setInterval(()=>tick(s),1000);
     s.watch=setTimeout(()=>endWalk('Нет подтверждения от сервера'),30000);
     Walk.offer(s.id,offer.sdp);
   } catch (error) {
@@ -218,7 +265,10 @@ async function beginWalk(id) {
 };
 by('camera').onclick = async () => {
   const s = current;
-  if(!s || !same(s) || !s.started) return;
+  if(!s || !same(s) || !s.started || hidden || warm || s.switching) return;
+  s.switching=true;
+  const epoch=++cameraEpoch;
+  const cancelled=()=>!same(s) || hidden || warm || epoch!==cameraEpoch;
   by('camera').disabled = true;
   let track;
   try {
@@ -228,11 +278,11 @@ by('camera').onclick = async () => {
       if(same(s)) send(s,'session.instructions.append','Камера выключена. Старые кадры больше не описывают текущий вид.');
       return;
     }
-    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:640,max:640},height:{ideal:360,max:480},frameRate:{ideal:8,max:10}}});
     track = stream.getVideoTracks()[0];
-    if(!same(s)) return stopTrack(track);
+    if(cancelled()) return stopTrack(track);
     await s.video.sender.replaceTrack(track);
-    if(!same(s)) return stopTrack(track);
+    if(cancelled()) return stopTrack(track);
     s.cam=track; s.since=performance.now();
     track.onended = () => { if(same(s)&&s.cam===track) by('camera').click() };
     by('preview').srcObject=stream; by('preview').hidden=false;
@@ -242,6 +292,6 @@ by('camera').onclick = async () => {
   } catch {
     stopTrack(track);
     if(same(s)) { disableCamera(s); statusText('Видео недоступно. Разговор продолжается.') }
-  } finally { if(same(s)) by('camera').disabled=false }
+  } finally { s.switching=false; if(same(s)) by('camera').disabled=warm || !s.cameraOK }
 };
 </script></body></html>

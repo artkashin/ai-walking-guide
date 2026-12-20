@@ -21,12 +21,14 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@drawable/ic_guide" android:label="${guideLabel}"
         android:supportsRtl="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <service android:name=".LiveAudioService" android:exported="false" android:stopWithTask="true"
+            android:foregroundServiceType="microphone|mediaPlayback" />
         <service android:name=".tour.GuideService" android:exported="false" android:foregroundServiceType="location|mediaPlayback|microphone" />
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.photos" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/photo_paths" />
         </provider>
-        <activity android:name=".LiveWalkActivity" android:exported="false"
+        <activity android:name=".LiveWalkActivity" android:launchMode="singleTop" android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
             <intent-filter>

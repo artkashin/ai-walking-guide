@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
+import android.os.PowerManager
 import android.view.WindowManager
 import android.webkit.*
 import androidx.activity.ComponentActivity
@@ -22,7 +24,7 @@ import okhttp3.Call
 import org.json.JSONObject
 
 
-/** Foreground-only experiment. No access to the OAuth adapter or its credentials. */
+/** Live WebRTC stays attached while the foreground audio service owns the call. No access to the OAuth adapter or its credentials. */
 class LiveWalkActivity : ComponentActivity() {
     private val origin = "https://appassets.androidplatform.net"
     private val guide get() = (application as GuideApp).guide
@@ -41,13 +43,35 @@ class LiveWalkActivity : ComponentActivity() {
     private var request: Call? = null
     private var stopped = false
 
+    private var background = false
+    private var promoted = false
+    private var ending = false
+    private var visible = false
+    private var deferredOffer: String? = null
+    private var monitor: Job? = null
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed && !stopped) askKey() else notificationHint()
+    }
+
+    private fun notificationHint() {
+        page.evaluateJavascript("statusText('Разрешите уведомления для управления фоновым сеансом или снимите флажок фонового режима.')", null)
+    }
+
+    private fun thermalLevel(): Int = if (Build.VERSION.SDK_INT >= 29)
+        getSystemService(PowerManager::class.java).currentThermalStatus else 0
+
     private fun clearAttempt() {
+        monitor?.cancel()
+        monitor = null
+        promoted = false
+        ending = false
+        deferredOffer = null
         activeId = 0
+        LiveAudioService.release(this)
         pendingKey?.fill('\u0000')
         pendingKey = null
         request?.cancel()
         request = null
-        page.keepScreenOn = false
     }
 
     private var keyBusy = false
@@ -69,10 +93,25 @@ class LiveWalkActivity : ComponentActivity() {
             keyBusy = false
             if (stopped || isFinishing || isDestroyed) return@launch
             page.evaluateJavascript("keyState($saved)", null)
-            if (value != null) {
+            if (value != null && visible) {
                 pendingKey = value.toCharArray()
                 activeId = ++sequence
                 page.evaluateJavascript("beginWalk($activeId)", null)
+                monitor = lifecycleScope.launch {
+                    while (isActive) {
+                        val level = thermalLevel()
+                        if (level >= 3) {
+                            stopLive("Сильный нагрев. Сеанс остановлен. Дайте телефону остыть.")
+                            break
+                        }
+                        if (promoted && !LiveAudioService.notificationsAvailable(this@LiveWalkActivity)) {
+                            stopLive("Уведомления отключены. Фоновый сеанс остановлен.")
+                            break
+                        }
+                        page.evaluateJavascript("livePulse($level)", null)
+                        delay(10_000)
+                    }
+                }
             }
         }
     }
@@ -194,7 +233,7 @@ class LiveWalkActivity : ComponentActivity() {
                     PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
                     else -> return request.deny()
                 }
-                if (stopped || pending != null || request.origin.toString().trimEnd('/') != origin) {
+                if (stopped || !visible || pending != null || request.origin.toString().trimEnd('/') != origin) {
                     request.deny()
                 } else if (checkSelfPermission(needed) == PackageManager.PERMISSION_GRANTED) {
                     request.grant(request.resources)
@@ -229,34 +268,35 @@ class LiveWalkActivity : ComponentActivity() {
 
         @JavascriptInterface fun forgetKey() = runOnUiThread { confirmForget() }
 
-        @JavascriptInterface fun requestStart() = runOnUiThread { askKey() }
+        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean) = runOnUiThread {
+            if (!visible || stopped || activeId != 0 || keyBusy || prompt != null) return@runOnUiThread
+            if (thermalLevel() >= 3) {
+                page.evaluateJavascript("statusText('Сильный нагрев. Дайте телефону остыть перед запуском.')", null)
+                return@runOnUiThread
+            }
+            if (places && !guide.state.value.active) {
+                page.evaluateJavascript("statusText('Сначала запустите прогулку через «Что рядом?» или снимите флажок мест рядом.')", null)
+                return@runOnUiThread
+            }
+            background = pocket
+            if (pocket && Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else if (pocket && !LiveAudioService.notificationsAvailable(this@LiveWalkActivity)) {
+                notificationHint()
+            } else askKey()
+        }
 
         @JavascriptInterface fun offer(id: Int, sdp: String) {
             runOnUiThread {
-                if (stopped || activeId != id || request != null) return@runOnUiThread
-                val key = pendingKey ?: return@runOnUiThread
-                pendingKey = null
-                val call = try {
-                    LiveSession.create(http, String(key), sdp)
+                if (stopped || activeId != id || request != null || ending || deferredOffer != null) return@runOnUiThread
+                if (!visible || pendingKey == null) return@runOnUiThread stopLive("Откройте Live для подключения.")
+                if (!background) return@runOnUiThread connect(id, sdp)
+                deferredOffer = sdp
+                try {
+                    LiveAudioService.start(this@LiveWalkActivity)
                 } catch (_: Exception) {
-                    result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
-                    return@runOnUiThread
-                } finally {
-                    key.fill('\u0000')
-                }
-                request = call
-                page.keepScreenOn = true
-                lifecycleScope.launch {
-                    try {
-                        val answer = withContext(Dispatchers.IO) { LiveSession.exchange(call) }
-                        result(id, answer, "")
-                    } catch (e: LiveFailure) {
-                        result(id, "", e.message.orEmpty())
-                    } catch (_: Exception) {
-                        if (isActive) result(id, "", "Нет ответа OpenAI. Проверьте расход перед повтором.")
-                    } finally {
-                        if (request === call) request = null
-                    }
+                    stopLive("Фоновый звук недоступен. Проверьте разрешения.")
                 }
             }
         }
@@ -266,23 +306,86 @@ class LiveWalkActivity : ComponentActivity() {
         }
     }
 
+    internal fun audioReady() {
+        val sdp = deferredOffer ?: return
+        deferredOffer = null
+        if (!visible || ending || stopped || activeId == 0) return stopLive("Запустите Live с открытым экраном.")
+        promoted = true
+        connect(activeId, sdp)
+    }
+
+    private fun connect(id: Int, sdp: String) {
+        val key = pendingKey ?: return
+        pendingKey = null
+        val call = try {
+            LiveSession.create(http, String(key), sdp)
+        } catch (_: Exception) {
+            result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
+            return
+        } finally {
+            key.fill('\u0000')
+        }
+        request = call
+        lifecycleScope.launch {
+            try {
+                val answer = withContext(Dispatchers.IO) { LiveSession.exchange(call) }
+                result(id, answer, "")
+            } catch (e: LiveFailure) {
+                result(id, "", e.message.orEmpty())
+            } catch (_: Exception) {
+                if (isActive) result(id, "", "Нет ответа OpenAI. Проверьте расход перед повтором.")
+            } finally {
+                if (request === call) request = null
+            }
+        }
+    }
+
+    internal fun stopLive(message: String) {
+        if (activeId == 0 || ending) return
+        ending = true
+        val id = activeId
+        request?.cancel()
+        page.evaluateJavascript("haltLive(" + JSONObject.quote(message) + ")", null)
+        lifecycleScope.launch {
+            delay(1800)
+            if (id == activeId) {
+                clearAttempt()
+                finish()
+            }
+        }
+    }
+
     private fun result(id: Int, sdp: String, error: String) {
-        if (!stopped && id == activeId) page.evaluateJavascript("answer($id, " + JSONObject.quote(sdp) + ", " + JSONObject.quote(error) + ")", null)
+        if (!stopped && !ending && id == activeId) page.evaluateJavascript("answer($id, " + JSONObject.quote(sdp) + ", " + JSONObject.quote(error) + ")", null)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        stopped = false
+        visible = true
+        page.evaluateJavascript("window.setHidden && setHidden(false)", null)
+    }
+
+    override fun onPause() {
+        visible = false
+        page.evaluateJavascript("window.setHidden && setHidden(true)", null)
+        super.onPause()
     }
 
     override fun onStop() {
-        stopped = true
-        pending?.deny()
-        pending = null
-        prompt?.dismiss()
-        clearAttempt()
-        page.evaluateJavascript("window.endWalk && endWalk()", null)
-        page.keepScreenOn = false
+        if (!promoted || isFinishing) {
+            stopped = true
+            pending?.deny()
+            pending = null
+            prompt?.dismiss()
+            if (activeId != 0) stopLive("Разговор завершён")
+        }
         super.onStop()
-        finish()
     }
 
     override fun onDestroy() {
+        stopped = true
+        clearAttempt()
         page.removeJavascriptInterface("Walk")
         (page.parent as? android.view.ViewGroup)?.removeView(page)
         page.destroy()
