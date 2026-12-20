@@ -23,11 +23,11 @@ jobs:
       - name: Wait for the matching signed build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run watch 50633203025 --exit-status --interval 10
+        run: gh run watch 50634214392 --exit-status --interval 10
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50633203025
+          run-id: 50634214392
           name: live-phone-update
           path: new
       - name: Verify both APK files
@@ -46,4 +46,5 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: python3 live/verify_update.py || { adb logcat -d -b crash; exit 1; }
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -audio none
+          script: python3 live/verify_update.py || { adb logcat -d -b crash; adb logcat -d | grep -Ei 'webrtc|chromium|cr_media|audiorecord|audiomanager' | tail -60; exit 1; }
