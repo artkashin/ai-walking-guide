@@ -20,7 +20,7 @@ enum class NarrationState { RESERVED, PLAYING, PAUSED, COMPLETED, SKIPPED }
 /** Navigation is intentionally absent from eligibility. */
 object GuidePolicy {
     const val AUTO_METRES = 20
-    const val PREPARE_AHEAD_METRES = 50
+    const val PREPARE_RADIUS_METRES = 500
     val autoRadii = 5..100 step 5
     private val administrativeArea = Regex("""(?i)\b(municipality|kommune|муниципалитет|коммуна)\b""")
     fun administrative(p: Poi) = administrativeArea.containsMatchIn(p.title)

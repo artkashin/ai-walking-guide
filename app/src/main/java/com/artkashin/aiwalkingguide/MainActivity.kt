@@ -215,7 +215,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     fun narrate(poi: Poi, length: String?) {
         val saved = s.savedNarrations.forPlace(poi)
         val ready = saved.any { it.lengthChoice == (length ?: s.detail) || (length == null && it.lengthChoice == null) }
-        if (s.replay || ready || guide.recordingDraft(poi, length ?: s.detail) != null) guide.narrate(poi, length = length)
+        if (s.replay || ready || guide.recordingDraft(poi, length ?: s.detail) != null || guide.cachedStory(poi, length ?: s.detail) != null) guide.narrate(poi, length = length)
         else withAccess { guide.narrate(poi, length = length) }
     }
 
@@ -249,8 +249,11 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         if (screen == GuideDestination.WALK) {
                             WalkShortcuts(s.voice.enabled, s, guide, ::openChild)
                         } else {
-                            TextButton(onClick = ::goBack, modifier = Modifier.padding(horizontal = 8.dp)) {
-                                Text(if (parent == GuideDestination.WALK) "← Прогулка" else "← На главную")
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                TextButton(onClick = ::goBack, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Text(if (parent == GuideDestination.WALK) "← Прогулка" else "← На главную")
+                                }
+                                if (screen == GuideDestination.SETTINGS) Text("Настройки", style = MaterialTheme.typography.titleLarge)
                             }
                         }
                     }
@@ -461,7 +464,6 @@ private fun GuideSettings(
     open: (String) -> Unit, openVoiceSettings: () -> Unit,
     onNew: () -> Unit, onClear: () -> Unit, onReplay: () -> Unit
 ) {
-    Text("Настройки", style = MaterialTheme.typography.headlineMedium)
     AutoRadiusButton(s.autoMetres, guide::setAutoMetres)
     Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
     SpeechSettings(guide, s)

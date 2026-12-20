@@ -45,7 +45,7 @@ internal fun AccessDialog(
         blocker == InferenceBlocker.MODEL -> s.modelError.ifBlank { "Доступная модель ChatGPT не выбрана." }
         else -> buildString {
             if (starting && !searchConsent) append("Для поиска мест текущая позиция передаётся Wikipedia. Точки пути сохраняются на телефоне до очистки истории. GPS продолжит работать с уведомлением.\n\n")
-            if (automatic) append("Гид будет автоматически отправлять факты о новых местах в ChatGPT с использованием лимита подписки, в том числе поверх Google Maps. Для ближайшего места подготовка начнётся за 50 м до радиуса автостарта. Даже если пройти мимо, это может расходовать лимит ChatGPT. Автоозвучка не расходует квоту Gemini.\n\n")
+            if (automatic) append("Гид будет автоматически отправлять факты о новых местах в ChatGPT с использованием лимита подписки, в том числе поверх Google Maps. В пределах 500 м гид готовит все подходящие места по очереди. Даже если пройти мимо, это может расходовать лимит ChatGPT. Автоозвучка не расходует квоту Gemini.\n\n")
             if (confirmCredits) append("Подтвердите, что дополнительные кредиты и автопокупки отключены для гида в ChatGPT. Приложение не может проверить это на сервере. Если отключить их нельзя, оставьте AI-запросы выключенными.")
         }.trim()
     }
@@ -131,6 +131,9 @@ internal fun WalkScreen(
                 "Новых мест для рассказа пока нет." else "Рассказ начнётся после двух замеров в пределах ${s.autoMetres} м."
             else -> "Можно выбрать рассказ вручную."
         })
+        if (s.automatic && s.queueSize > 0) {
+            Text("Готово в радиусе 500 м · ${s.readyAhead.size} из ${s.queueSize}")
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onAutomatic) {
                 Text(if (s.automatic && !s.automaticHeld) "Приостановить гида" else "Продолжить с гидом")
@@ -259,6 +262,7 @@ internal fun StoryButtons(place: Poi, s: GuideState, selected: String? = null, o
     val action = when {
         selected != null -> "Длина рассказа"
         generating -> "Готовим рассказ"
+        place.id in s.readyAhead && current == s.detail -> "Готово · слушать"
         else -> "Слушать"
     }
     Text("$action · ${StoryLengths.label(current)} · ${StoryLengths.target(current)}",
@@ -303,7 +307,7 @@ internal fun AutoRadiusButton(metres: Int, onSave: (Int) -> Unit) {
         title = { Text("Радиус автостарта · $value м") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Подготовка текста и звука для ближайшего места — в пределах ${value + GuidePolicy.PREPARE_AHEAD_METRES} м. Воспроизведение — после двух точных замеров в пределах $value м.")
+                Text("Гид по очереди готовит места в пределах ${GuidePolicy.PREPARE_RADIUS_METRES} м. Это расходует лимит ChatGPT даже для мест, мимо которых вы пройдёте. Воспроизведение — после двух точных замеров в пределах $value м.")
                 Slider(
                     value = value.toFloat(),
                     onValueChange = { n -> draft = radii.minBy { kotlin.math.abs(it - n) } },
