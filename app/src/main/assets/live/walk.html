@@ -189,7 +189,11 @@ by('start').onclick = async () => {
     s.timer=setInterval(()=>tick(s),1000);
     s.watch=setTimeout(()=>endWalk('Нет подтверждения от сервера'),30000);
     Walk.offer(s.id,pairing,offer.sdp);
-  } catch { if(same(s)) endWalk('Проверьте микрофон и поддержку WebRTC') }
+  } catch (error) {
+    const msg = {NotAllowedError:'Разрешите микрофон в настройках приложения.',
+      NotFoundError:'Микрофон не найден.',NotReadableError:'Микрофон недоступен. Закройте другие приложения со звуком.'};
+    if(same(s)) endWalk(msg[error.name] || 'Сбой WebRTC ('+(s.mic?'согласование':'микрофон')+', '+error.name+')');
+  }
 };
 by('camera').onclick = async () => {
   const s = current;
