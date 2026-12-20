@@ -1,0 +1,84 @@
+// Run from the repository root with Node 20+, Playwright and Chromium.
+// A second local WebRTC peer replaces OpenAI. All audio/video is synthetic.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+(async () => {
+  const browser = await chromium.launch({
+    ...(process.env.CHROMIUM ? {executablePath:process.env.CHROMIUM} : {}),
+    args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']
+  });
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:740}});
+    page.setDefaultTimeout(8500);
+    page.on('console', m=>console.log(m.text().slice(0,200)));
+    const errors = [];
+    page.on('pageerror', e => {console.error(e.message);errors.push(e.message)});
+    await page.route('**/*', route => route.fulfill({path:path.resolve('app/src/main/assets/live/walk.html'),contentType:'text/html'}));
+    await page.addInitScript(()=>{
+      window.events = [];
+      window.stopped = 0;
+      window.offers = 0;
+      window.Walk = {
+        back(){}, done(){window.stopped++},
+        nearby(){return 'Odense Slot'},
+        async offer(id, code, sdp) {
+          window.offers++;
+          if(code==='bad-code-for-test') return window.answer(id,'','Ошибка кода');
+          const other = window.other = new RTCPeerConnection();
+          other.ondatachannel = ({channel})=>{
+            window.label = channel.label;
+            channel.onmessage = ({data})=>{
+              const msg = JSON.parse(data); window.events.push(msg);
+              if(msg.type==='session.close') channel.send(JSON.stringify({type:'session.closed', usage:{seconds:18}}));
+            };
+            channel.send(JSON.stringify({type:'session.started'}));
+          };
+          await other.setRemoteDescription({type:'offer',sdp});
+          await other.setLocalDescription(await other.createAnswer());
+          if(other.iceGatheringState!=='complete') await new Promise(resolve=>{
+            other.onicegatheringstatechange=()=>{if(other.iceGatheringState==='complete')resolve()};
+          });
+          await window.answer(id,other.localDescription.sdp,'');
+        }
+      };
+    });
+    await page.goto('https://appassets.androidplatform.net/');
+    assert.equal(await page.evaluate(()=>window.offers),0);
+    await page.fill('#pair','bad-code-for-test');
+    assert(await page.isDisabled('#start'));
+    await page.check('#agree');
+    await page.click('#start');
+    await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ошибка кода');
+    assert(await page.isDisabled('#start'));
+    await page.fill('#pair','one-time-test-code');
+    await page.check('#places');
+    await page.check('#agree');
+    await page.click('#start');
+    await page.waitForFunction(()=>window.label && document.querySelector('#status').innerText.includes('Гид слушает'),null,{timeout:8500});
+    assert.equal(await page.evaluate(()=>window.label),'oai-events');
+    assert.equal(await page.evaluate(()=>current.cam == null),true);
+    if(await page.isEnabled('#camera')){
+      await page.click('#camera');
+      await page.waitForSelector('#preview:visible',{timeout:4000});
+      await page.evaluate(()=>{window.track=current.cam});
+      await page.click('#camera');
+      await page.waitForFunction(()=>window.track.readyState==='ended');
+      console.log('Camera enabled and stopped');
+    } else console.log('Audio only, Chromium H.264 unavailable');
+    await page.evaluate(()=>{
+      current.startMs-=12000; tick(current);
+      current.startMs-=50000; tick(current);
+    });
+    await page.waitForFunction(()=>events.some(e=>e.type==='session.commentary.append'));
+    assert.equal(await page.evaluate(()=>events.filter(e=>e.type==='session.commentary.append').length),1);
+    await page.evaluate(()=>{window.mic=current.mic.getAudioTracks()[0];current.startMs-=300000;tick(current)});
+    await page.waitForFunction(()=>window.stopped===2);
+    assert.equal(await page.evaluate(()=>window.mic.readyState),'ended');
+    assert.equal(await page.evaluate(()=>events.filter(e=>e.type==='session.close').length),1);
+    assert.match(await page.innerText('#status'),/18 с/);
+    assert.equal(await page.evaluate(()=>window.offers),2);
+    assert.deepEqual(errors,[]);
+    console.log('PASS: consent, denial, WebRTC, one place cue, timeout, final usage and cleanup.');
+  } finally {await browser.close()}
+})().catch(err=>{console.error(err);process.exitCode=1});
