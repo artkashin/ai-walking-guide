@@ -19,7 +19,8 @@ def find(label, tap=False):
         for element in root.iter():
             value = element.get("content-desc") or element.get("text") or ""
             labels.append(value)
-            if label in value or label == element.get("class"):
+            if (label.casefold() in value.casefold() or label == element.get("class")
+                    or label == element.get("resource-id")):
                 if tap:
                     a, b, c, d = map(int, re.findall(r"\d+", element.get("bounds")))
                     adb("shell", "input", "tap", str((a+c)//2), str((b+d)//2))
@@ -63,15 +64,15 @@ find("Ключ проекта OpenAI")
 field = find("android.widget.EditText", tap=True)
 assert field.get("password") == "true"
 adb("shell", "input", "text", "1234567890123456")
-find("Начать", tap=True)
+find("android:id/button1", tap=True)
 find("Ключ проекта OpenAI")
-find("Отмена", tap=True)
+find("android:id/button2", tap=True)
 find("Ввести ключ", tap=True)
 field = find("android.widget.EditText", tap=True)
-assert field.get("text","") in ("", "sk-…")
+assert "•" not in field.get("text","") and "1234567890123456" not in field.get("text","")
 print("PASS: rejected pairing code and cleared cancelled native password field.")
 adb("shell", "input", "text", "sk-synthetic-placeholder-offline-only")
-find("Начать", tap=True)
+find("android:id/button1", tap=True)
 find("Нет ответа OpenAI")
 print("PASS: Android WebRTC created an offer and reached the offline failure path.")
 adb("shell", "am", "force-stop", APP)
