@@ -68,8 +68,8 @@ internal object RouteFormat {
         }
     }
 
-    private fun parse(bytes: ByteArray, kind: String): JsonObject {
-        require(bytes.size <= MAX_BYTES)
+    internal fun parse(bytes: ByteArray, kind: String, limit: Int = MAX_BYTES): JsonObject {
+        require(bytes.size <= limit)
         val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
         require(!text.trimStart().startsWith("<")) { "Получена веб-страница. Скачайте файл и нажмите «Открыть файл»." }
         return JsonReader(text.reader()).use {
