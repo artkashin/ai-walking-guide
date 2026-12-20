@@ -50,11 +50,61 @@ class LiveWalkActivity : ComponentActivity() {
         page.keepScreenOn = false
     }
 
+    private var keyBusy = false
+    private var saved = false
+
+    private fun keyAction(error: String, action: () -> String?) {
+        if (stopped || activeId != 0 || prompt != null || keyBusy) return
+        keyBusy = true
+        lifecycleScope.launch {
+            val value = try {
+                withContext(Dispatchers.IO) { action() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (!stopped) page.evaluateJavascript("statusText(" + JSONObject.quote(error) + ")", null)
+                null
+            }
+            saved = withContext(Dispatchers.IO) { LiveKeyStore.present(applicationContext) }
+            keyBusy = false
+            if (stopped || isFinishing || isDestroyed) return@launch
+            page.evaluateJavascript("keyState($saved)", null)
+            if (value != null) {
+                pendingKey = value.toCharArray()
+                activeId = ++sequence
+                page.evaluateJavascript("beginWalk($activeId)", null)
+            }
+        }
+    }
+
+    private fun confirmForget() {
+        if (stopped || activeId != 0 || prompt != null || keyBusy || !saved) return
+        val dialog = AlertDialog.Builder(this).setTitle("Удалить ключ с телефона?")
+            .setMessage("Для следующего разговора понадобится ключ. Привязка ChatGPT сохранится.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Удалить") { _, _ ->
+                prompt = null
+                keyAction("Не удалось удалить ключ. Повторите попытку.") {
+                    LiveKeyStore.forget(applicationContext)
+                    null
+                }
+            }.create()
+        prompt = dialog
+        dialog.setOnDismissListener { if (prompt === dialog) prompt = null }
+        dialog.show()
+    }
+
     private fun askKey() {
-        if (stopped || activeId != 0 || prompt != null) return
+        if (stopped || activeId != 0 || prompt != null || keyBusy) return
         val state = guide.state.value
         if (state.playing || state.busy || state.voice.enabled || state.automatic || state.replay) {
             page.evaluateJavascript("startDenied()", null)
+            return
+        }
+        if (saved) {
+            keyAction("Не удалось прочитать ключ. Удалите его с телефона и введите снова.") {
+                LiveKeyStore.read(applicationContext)
+            }
             return
         }
         val field = EditText(this).apply {
@@ -69,12 +119,12 @@ class LiveWalkActivity : ComponentActivity() {
         }
         val pad = (24 * resources.displayMetrics.density).toInt()
         val dialog = AlertDialog.Builder(this).setTitle("Ключ проекта OpenAI")
-            .setMessage("Только для этого запуска. После подтверждения гид запросит микрофон и начнёт платный сеанс до 5 минут.")
+            .setMessage("Гид сохранит ключ на этом телефоне в зашифрованном виде и начнёт платный сеанс. На разблокированном телефоне ключ можно использовать без повторного ввода.")
             .setView(android.widget.FrameLayout(this).apply {
                 setPadding(pad, 0, pad, 0)
                 addView(field)
             })
-            .setNegativeButton("Отмена", null).setPositiveButton("Начать", null).create()
+            .setNegativeButton("Отмена", null).setPositiveButton("Сохранить и начать", null).create()
         prompt = dialog
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnDismissListener {
@@ -89,11 +139,13 @@ class LiveWalkActivity : ComponentActivity() {
                 field.error = "Нужен секретный ключ проекта OpenAI с префиксом sk-"
                 return@setOnClickListener
             }
-            pendingKey = key.toCharArray()
-            activeId = ++sequence
             field.text.clear()
+            prompt = null
             dialog.dismiss()
-            page.evaluateJavascript("beginWalk($activeId)", null)
+            keyAction("Не удалось сохранить ключ. Сеанс не начат.") {
+                LiveKeyStore.save(applicationContext, key)
+                key
+            }
         }
     }
 
@@ -120,6 +172,10 @@ class LiveWalkActivity : ComponentActivity() {
         }
         // Only a packaged document is ever loaded. No external scripts, frames or navigation.
         page.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                if (url == "$origin/walk.html") keyAction("Не удалось проверить ключ.") { null }
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
                 if (request.isForMainFrame && request.method == "GET" && request.url.toString() == "$origin/walk.html") {
@@ -170,6 +226,8 @@ class LiveWalkActivity : ComponentActivity() {
                 ?.takeIf { fix.distance(it.position) <= 80 }
                 ?.title?.take(100).orEmpty()
         }
+
+        @JavascriptInterface fun forgetKey() = runOnUiThread { confirmForget() }
 
         @JavascriptInterface fun requestStart() = runOnUiThread { askKey() }
 

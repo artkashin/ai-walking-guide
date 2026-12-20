@@ -24,13 +24,14 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <h1>Прогулка в прямом эфире</h1>
 <p role="status" id="status">Начните разговор или дайте гиду заговорить первым.</p>
 <div id="setup">
-<p>Понадобится ключ проекта OpenAI. Введите его на телефоне после нажатия кнопки. Гид не сохраняет ключ между сеансами.</p>
-<details><summary>Как получить ключ</summary>Откройте platform.openai.com/api-keys в браузере телефона. Создайте отдельный ключ с коротким сроком действия. Проверьте баланс API. Скопируйте ключ до запуска и очистите буфер обмена после вставки.</details>
+<p id="keyNote">Проверяю ключ на телефоне…</p>
+<button id="forget" hidden>Удалить ключ</button>
+<details id="help"><summary>Как получить ключ</summary>Откройте platform.openai.com/api-keys в браузере телефона. Создайте отдельный ключ с коротким сроком действия. Проверьте баланс API. Скопируйте ключ до запуска и очистите буфер обмена после вставки.</details>
 <label class="check"><input type="checkbox" id="places">Называть места рядом в активной прогулке</label>
 <small>Только названия в пределах 80 м, без координат. Отключите обычный автогид и голосовой режим.</small>
-<p>До 5 минут на экране. Микрофон передаёт звук в OpenAI. Камера выключена до отдельного нажатия.</p>
+<p>Сеанс идёт до остановки или отключения. Звук передаётся в OpenAI. Камера включается отдельно.</p>
 <label class="check"><input type="checkbox" id="agree">Согласен на платный API. Голос $0,05/мин, с видео $0,07/мин.</label>
-<button id="start" disabled>Ввести ключ · $0,25–0,35 за 5 мин</button>
+<button id="start" disabled>Ввести ключ</button>
 </div>
 <div id="call" hidden>
 <div class="line"><span id="meter">00:00</span><strong id="cost">≈ $0,00</strong></div>
@@ -46,8 +47,18 @@ const by = id => document.getElementById(id);
 let seq = 0, current = null;
 const statusText = msg => { by('status').textContent = msg };
 const same = s => current === s && !s.closing;
+let keyReady = false;
+function keyState(saved) {
+  keyReady = true;
+  by('keyNote').textContent = saved ? 'Ключ сохранён на телефоне.' : 'Ключ проекта OpenAI сохранится на этом телефоне в зашифрованном виде.';
+  by('start').textContent = saved ? 'Начать разговор' : 'Ввести ключ';
+  by('forget').hidden = !saved;
+  by('help').hidden = saved;
+  validate();
+}
+by('forget').onclick = () => { if (!current) Walk.forgetKey() };
 function validate() {
-  by('start').disabled = !!current || !by('agree').checked;
+  by('start').disabled = !keyReady || !!current || !by('agree').checked;
 }
 by('agree').onchange = validate;
 function send(s, type, content, delegation_id = null) {
@@ -111,9 +122,10 @@ by('back').onclick = () => { if(!current) Walk.back(); else { current.back = tru
 function tick(s) {
   if(!same(s)) return;
   const seconds = Math.floor((performance.now()-s.startMs)/1000);
-  by('meter').textContent = [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+  const parts = [Math.floor(seconds/60)%60,seconds%60];
+  if(seconds>=3600) parts.unshift(Math.floor(seconds/3600));
+  by('meter').textContent = parts.map(n=>String(n).padStart(2,'0')).join(':');
   by('cost').textContent = estimate(s,seconds);
-  if(seconds>=300) return endWalk('Пять минут истекли');
   if(!s.share || !s.started || seconds < s.next) return;
   s.next = seconds + 5;
   const title = Walk.nearby();

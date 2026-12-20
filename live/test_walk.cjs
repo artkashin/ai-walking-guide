@@ -20,6 +20,7 @@ const path = require('node:path');
       window.stopped = 0;
       window.offers = 0;
       window.Walk = {
+        forgetKey(){window.keyState(false)},
         back(){}, done(){window.stopped++},
         nearby(){return 'Odense Slot'},
         requestStart() {window.beginWalk(window.offers+1)},
@@ -49,9 +50,14 @@ const path = require('node:path');
     assert.equal(await page.evaluate(()=>window.offers),0);
     assert.equal(await page.locator('input[type=password]').count(),0);
     assert(await page.isDisabled('#start'));
+    await page.evaluate(()=>keyState(false));
+    assert.equal(await page.innerText('#start'),'Ввести ключ');
     await page.check('#agree');
     await page.click('#start');
     await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ключ отклонён');
+    assert(await page.isDisabled('#start'));
+    await page.evaluate(()=>keyState(true));
+    assert.equal(await page.innerText('#start'),'Начать разговор');
     assert(await page.isDisabled('#start'));
     await page.check('#places');
     await page.check('#agree');
@@ -74,12 +80,22 @@ const path = require('node:path');
     await page.waitForFunction(()=>events.some(e=>e.type==='session.commentary.append'));
     assert.equal(await page.evaluate(()=>events.filter(e=>e.type==='session.commentary.append').length),1);
     await page.evaluate(()=>{window.mic=current.mic.getAudioTracks()[0];current.startMs-=300000;tick(current)});
+    assert.equal(await page.evaluate(()=>window.mic.readyState),'live');
+    assert.equal(await page.evaluate(()=>current.closing || false),false);
+    assert.equal(await page.evaluate(()=>events.some(e=>e.type==='session.close')),false);
+    await page.evaluate(()=>{current.startMs=performance.now()-3661000;tick(current)});
+    assert.match(await page.innerText('#meter'),/^01:01:0/);
+    assert.match(await page.innerText('#cost'),/3,0/);
+    await page.click('#stop');
     await page.waitForFunction(()=>window.stopped===2);
     assert.equal(await page.evaluate(()=>window.mic.readyState),'ended');
     assert.equal(await page.evaluate(()=>events.filter(e=>e.type==='session.close').length),1);
     assert.match(await page.innerText('#status'),/18 с/);
     assert.equal(await page.evaluate(()=>window.offers),2);
+    await page.click('#forget');
+    assert.equal(await page.innerText('#start'),'Ввести ключ');
+    assert(await page.isHidden('#forget'));
     assert.deepEqual(errors,[]);
-    console.log('PASS: consent, denial, WebRTC, one place cue, timeout, final usage and cleanup.');
+    console.log('PASS: consent, denial, WebRTC, one place cue, continued past five minutes and one hour, manual stop, final usage and cleanup.');
   } finally {await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});
