@@ -1,4 +1,4 @@
-name: Check Live upgrade from main 115
+name: Check Live with Android emulator audio
 on:
   push:
     branches: ['experiment/gpt-live-1-2']
@@ -42,9 +42,9 @@ jobs:
         run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 36
+          api-level: 35
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -audio none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           script: python3 live/verify_update.py || { adb logcat -d -b crash; adb logcat -d | grep -Ei 'webrtc|chromium|cr_media|audiorecord|audiomanager' | tail -60; exit 1; }
