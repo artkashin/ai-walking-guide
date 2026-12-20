@@ -59,6 +59,7 @@ adb("shell", "run-as", APP, "touch", "files/update-proof")
 adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
 adb("shell", "svc", "wifi", "disable")
 assert adb("shell", "settings", "get", "global", "airplane_mode_on").strip() == "1"
+print(adb("install", "-r", "previous/ai-walking-guide-live-phone.apk"))
 uid = adb("shell", "pm", "list", "packages", "-U", APP).strip()
 print(adb("install", "-r", "new/ai-walking-guide-live-phone.apk"))
 start()
@@ -69,7 +70,7 @@ find("Прогулка в прямом эфире")
 find("Ввести ключ")
 for permission in ("CAMERA", "RECORD_AUDIO"):
     assert "android.permission." + permission + ": granted=true" not in adb("shell", "dumpsys", "package", APP)
-print("PASS: main 115 updated in place without USB pairing or media permission at launch.")
+print("PASS: main 115 and first Live phone build updated in place without USB pairing or media permission at launch.")
 adb("shell", "pm", "grant", APP, "android.permission.RECORD_AUDIO")
 find("Согласен на платный", tap=True)
 find("Ввести ключ", tap=True)
@@ -105,8 +106,45 @@ for attempt in range(3):
         break
     hide_ime()
 find("Нет ответа OpenAI")
+find("Ключ сохранён на телефоне")
 print("PASS: Android WebRTC created an offer and reached the offline failure path.")
 adb("shell", "am", "force-stop", APP)
+# Only a synthetic key exists in this disposable emulator. Check the no-backup
+# record through the signed debuggable main build, then re-install Live.
 print(adb("install", "-r", "old/app-debug.apk"))
+def record():
+    return subprocess.check_output(["adb", "exec-out", "run-as", APP, "cat",
+                                    "no_backup/live-project.enc"], timeout=30)
+
+
+encrypted = record()
+fixture = b"sk-synthetic-placeholder-offline-only"
+assert len(encrypted) == len(fixture) + 12 + 16 and fixture not in encrypted
+print("PASS: separate no-backup record contains no plaintext fixture.")
+print(adb("install", "-r", "new/ai-walking-guide-live-phone.apk"))
+start()
+find("GPT-Live", tap=True)
+find("Ключ сохранён на телефоне")
+adb("shell", "pm", "grant", APP, "android.permission.RECORD_AUDIO")
+find("Согласен на платный", tap=True)
+find("Начать разговор", tap=True)
+find("Нет ответа OpenAI")
+print("PASS: saved key decrypted after process death and signed update without prompting.")
+find("Удалить ключ", tap=True)
+find("Удалить ключ с телефона")
+find("android:id/button2", tap=True)
+find("Ключ сохранён на телефоне")
+find("Удалить ключ", tap=True)
+find("android:id/button1", tap=True)
+find("Ввести ключ")
+adb("shell", "am", "force-stop", APP)
+start()
+find("GPT-Live", tap=True)
+find("Ввести ключ")
+assert "Ключ сохранён на телефоне" not in ui_dump()
+adb("shell", "am", "force-stop", APP)
+print(adb("install", "-r", "old/app-debug.apk"))
+assert "live-project.enc" not in adb("shell", "run-as", APP, "ls", "no_backup")
+print("PASS: cancelled deletion retained key, confirmed deletion survived restart.")
 print(adb("shell", "run-as", APP, "ls", "files/update-proof"))
 print("PASS: signed main 115 restored with data marker intact.")
