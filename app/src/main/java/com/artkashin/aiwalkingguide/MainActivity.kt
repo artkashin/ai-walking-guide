@@ -275,7 +275,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         onLength = s.selectedNarration?.takeIf { it.kind != "FOLLOW_UP" }?.poi?.let { place ->
                             { lengthSheet = place }
                         },
-                        onText = if (s.selectedNarration == null) null else { { textSheet = true } })
+                        onText = if (s.selectedNarration?.text.isNullOrBlank()) null else { { textSheet = true } })
                 }
                 if (editing) {
                     Text("${s.playback.title.ifBlank { "Плеер гида" }} · ${s.playback.phase.label}",

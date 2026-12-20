@@ -40,6 +40,7 @@ data class GuideState(
     val connected: Boolean=false,val planEnabled: Boolean=false,val authStatus: String="",val authenticating: Boolean=false,val models: List<Pair<String,String>> = emptyList(),val model: String="",
     val automatic: Boolean=false,val automaticHeld: Boolean=false,val questionOpen: Boolean=false,
     val modelsLoading: Boolean=false,val modelError: String="",val accountNeedsLogin: Boolean=false,val voiceReady: Boolean?=null,
+    val localTracks: List<NarrationItem> = emptyList(), val importing: Boolean = false, val importStatus: String = "",
     val readyAhead: Set<String> = emptySet(), val queueSize: Int = 0,
     val preparingAhead: String? = null,
     val requestedLength: String? = null,
@@ -63,6 +64,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     val account=ChatGptAccount(context)
     private val mutable=MutableStateFlow(GuideState(connected=account.connected(),planEnabled=account.planEnabled(),authStatus=account.diagnostic(),detail=preferences.detail, autoMetres=preferences.autoMetres))
     val state=mutable.asStateFlow()
+    private val tracks = LocalTracks(context)
     private val wiki=WikipediaPois()
     private val citySources by lazy {
         CitySources(context.assets.open("places/odense.json").bufferedReader().use { it.readText() })
@@ -107,6 +109,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     },{ id -> if(id=="$session:$generation" && id==state.value.playback.id)complete() },{ id -> if(id=="$session:$generation" && id==state.value.playback.id){notice("Ошибка воспроизведения. Повторите рассказ в плеере или проверьте русский голос.");skip(true)} },
         PlaybackTransport({ pause() },{ resume() },{ stopPlayback() })))
     init {
+        mutable.update { it.copy(localTracks = tracks.items()) }
         val interrupted=prefs.getString("photo-walk",null)==session
         val saved=if(interrupted)db.narration(session,prefs.getString("photo-item","").orEmpty()) else null
         db.running(session,false);db.recover(session,saved?.poi);refreshMemory();loadGoals()
@@ -225,7 +228,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             playback=PlaybackState(playbackId,item.title,PlaybackPhase.BUFFERING)) }
         storyJob=scope.launch {
             try {
-                val files=speaker.prepareStory(item)
+                val files=playbackFiles(item)
                 if(epoch==generation)speaker.play(files,playbackId,item.title)
             } catch(e: CancellationException) { throw e }
             catch(e: Exception) { if(epoch==generation)skip(true) }
@@ -263,6 +266,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun newSession() = selectProgram(null)
     fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
     fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
+        importJob?.cancel()
+        tracks.clear()
+        mutable.update { it.copy(localTracks = emptyList(), importStatus = "") }
         recordedTexts.edit().clear().apply()
         File(context.cacheDir, "museum").listFiles()?.forEach { it.delete() }
         ratings.edit().clear().apply()
@@ -397,6 +403,31 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
 
     private fun NarrationItem.isSilent() = text.trim().trimEnd('.').equals("SILENCE", ignoreCase = true)
+
+    private var importJob: Job? = null
+    internal fun importTracks(uris: List<Uri>) {
+        if (importJob?.isActive == true || uris.isEmpty()) return
+        importJob = scope.launch {
+            var added = 0
+            try {
+                uris.forEachIndexed { index, uri ->
+                    mutable.update { it.copy(importing = true, importStatus = "Импорт · ${index + 1} из ${uris.size}") }
+                    try {
+                        tracks.add(uri)
+                        added++
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Continue with the remaining documents. */ }
+                }
+                val all = withContext(Dispatchers.IO) { tracks.items() }
+                mutable.update { it.copy(localTracks = all, importStatus = "Добавлено: $added. Пропущено: ${uris.size - added}.") }
+            } finally {
+                mutable.update { it.copy(importing = false) }
+            }
+        }
+    }
+
+    private suspend fun playbackFiles(item: NarrationItem) =
+        if (item.kind == "LOCAL") listOf(tracks.file(item)) else speaker.prepareStory(item)
 
     private val recordedTexts = context.getSharedPreferences("recorded-stories", 0)
 
@@ -537,9 +568,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if (prediction != null) storyJob?.invokeOnCompletion { prediction.cancel() }
     }
     private suspend fun synthesizeAndPlay(item: NarrationItem,epoch: Long,playbackId: String,automaticSession: String?=null) {
-        db.saveNarration(session,item);refreshMemory()
+        if (item.kind != "LOCAL") {
+            db.saveNarration(session,item)
+            refreshMemory()
+        }
         mutable.update{it.copy(text=item.text,selectedNarration=item,playback=it.playback.copy(phase=PlaybackPhase.BUFFERING),message="Готовим озвучку…")}
-        val files=speaker.prepareStory(item)
+        val files=playbackFiles(item)
         if(epoch!=generation)return
         if (automaticSession != null) {
             val poi = requireNotNull(item.poi)
@@ -599,7 +633,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         voiceEngine.setOutputBusy(true)
         storyJob=scope.launch {
             try {
-                val files=speaker.prepareStory(item)
+                val files=playbackFiles(item)
                 if(epoch!=generation)return@launch
                 speaker.play(files,id,item.title)
                 speaker.seekTo(bookmark.position)
@@ -697,7 +731,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if(s.selectedNarration==null)return
         if(!manualPlayback && s.current!=null)db.state(session,s.current,NarrationState.COMPLETED)
         if(s.active) s.selectedNarration?.let { note(Observation(Evidence.HEARD,it.title,"Player",it.poi,key="heard:${it.id}")) }
-        s.selectedNarration?.let{db.markListened(session,it.id)}
+        s.selectedNarration?.takeUnless { it.kind == "LOCAL" }?.let{db.markListened(session,it.id)}
         mutable.update{it.copy(current=null,playing=false,resumable=true,selectedNarration=it.selectedNarration?.copy(listened=true),playback=it.playback.copy(phase=PlaybackPhase.COMPLETED,listened=true))}
         refreshMemory()
         if(answering)returnFromQuestion() else scheduleAutomatic()
