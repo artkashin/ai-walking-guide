@@ -6,13 +6,13 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'artkashin/ai-walking-guide' && github.event.before == 'aa522495ecf8967ab5db32b27a60f1af7d266eae'
+    if: github.repository == 'artkashin/ai-walking-guide' && github.event.before == 'e0a3133f080e0c820d11fb28032d446ec687a951'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: aa522495ecf8967ab5db32b27a60f1af7d266eae
+          ref: e0a3133f080e0c820d11fb28032d446ec687a951
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -41,7 +41,7 @@ jobs:
             app/build/test-results/
   phone:
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/experiment/gpt-live-1-2' && github.event.before == 'aa522495ecf8967ab5db32b27a60f1af7d266eae'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/experiment/gpt-live-1-2' && github.event.before == 'e0a3133f080e0c820d11fb28032d446ec687a951'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
