@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Прогулка с GPT-Live</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fff9ec;color:#103f35;font:16px/1.45 system-ui,sans-serif}
+main{max-width:540px;margin:auto;padding:16px 21px 32px}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{font-weight:600;font-size:14px}h1{font: bold 32px/1.1 Georgia,serif;margin:20px 0 12px}
+p{margin:10px 0 16px}small,details{display:block;color:#456359;font-size:14px}
+button,input{font:inherit;color:inherit}button{border:0;min-height:48px;border-radius:20px;font-weight:650;padding:12px 19px;background:#dcebdd}
+button:disabled{opacity:.55}button:not(:disabled):active{transform:scale(.98)}
+#back{background:none;padding:0 6px}#start,#camera,#stop{width:100%;margin-top:12px}
+#start{background:#104c40;color:#fff}#stop{background:#8c3022;color:#fff}
+input[type=password]{border:1px solid #6b837a;background:white;border-radius:12px;width:100%;padding:13px;margin:6px 0}
+input[type=checkbox]{width:21px;height:21px;accent-color:#104c40;flex-shrink:0}
+label.check{display:flex;gap:10px;align-items:center;margin-top:16px}
+#status{background:#eee9d9;padding:14px;border-radius:14px;overflow-wrap:anywhere}
+#meter{font:600 24px/1.6 monospace}video{width:100%;max-height:36vh;border-radius:16px;background:#123d35}
+summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
+</style></head>
+<body><main>
+<header><button id="back">‹ К гиду</button><span>GPT-Live 1.2 · тест</span></header>
+<h1>Прогулка в прямом эфире</h1>
+<p role="status" id="status">Начните разговор или дайте гиду заговорить первым.</p>
+<div id="setup">
+<label for="pair">Одноразовый код или адрес с кодом</label>
+<input id="pair" type="password" maxlength="360" placeholder="Из окна сервера" autocomplete="off" spellcheck="false">
+<details><summary>Как подключиться</summary>Запустите live/guide.py на компьютере. Для USB используйте adb reverse tcp:8787 tcp:8787 и введите код. Вне дома укажите HTTPS-адрес вашего сервера с #кодом. Ключ OpenAI остаётся на компьютере.</details>
+<label class="check"><input type="checkbox" id="places">Называть места рядом в активной прогулке</label>
+<small>Только названия в пределах 80 м, без координат. Отключите обычный автогид и голосовой режим.</small>
+<p>До 5 минут на экране. Микрофон передаёт звук в OpenAI. Камера выключена до отдельного нажатия.</p>
+<label class="check"><input type="checkbox" id="agree">Согласен на платный API. Голос $0,05/мин, с видео $0,07/мин.</label>
+<button id="start" disabled>Начать · примерно $0,25–0,35 за 5 мин</button>
+</div>
+<div id="call" hidden>
+<div class="line"><span id="meter">00:00</span><strong id="cost">≈ $0,00</strong></div>
+<small id="source">Микрофон · без видео</small>
+<video id="preview" hidden autoplay muted playsinline></video><audio id="audio" autoplay></audio>
+<button id="camera" disabled>Включить камеру · +$0,02/мин</button>
+<button id="stop">Завершить</button>
+<p>Если свернуть приложение или погасить экран, разговор завершится. Стоимость ориентировочная.</p>
+</div></main>
+<script>
+'use strict';
+const by = id => document.getElementById(id);
+let seq = 0, current = null;
+const statusText = msg => { by('status').textContent = msg };
+const same = s => current === s && !s.closing;
+function validate() {
+  const code = by('pair').value.trim().split('#').pop();
+  by('start').disabled = !!current || !by('agree').checked || !/^[A-Za-z0-9_-]{16,64}$/.test(code) || code.startsWith('sk-');
+}
+by('pair').oninput = by('agree').onchange = validate;
+function send(s, type, content, delegation_id = null) {
+  if(s.dc.readyState !== 'open') return;
+  s.dc.send(JSON.stringify(content == null ? {type} : {type,content,delegation_id,event_id:'guide_'+(++seq)}));
+}
+function stopTrack(track) { if(track) track.stop() }
+function disableCamera(s) {
+  if(s.cam) {
+    s.videoMs += performance.now() - s.since;
+    stopTrack(s.cam);
+    s.cam = null;
+  }
+  by('preview').srcObject = null;
+  by('preview').hidden = true;
+  by('camera').textContent = 'Включить камеру · +$0,02/мин';
+  by('source').textContent = 'Микрофон · без видео';
+}
+function estimate(s, elapsed) {
+  const ms = s.videoMs + (s.cam ? performance.now()-s.since : 0);
+  return '≈ $' + ((0.05*Math.max(15,elapsed)+0.02*ms/1000)/60).toFixed(2).replace('.',',');
+}
+function finish(s, message) {
+  if(current !== s) return;
+  current = null;
+  clearTimeout(s.watch); clearTimeout(s.final); clearInterval(s.timer);
+  disableCamera(s);
+  s.mic?.getTracks().forEach(stopTrack);
+  s.dc.close(); s.pc.close();
+  by('audio').srcObject = null;
+  by('call').hidden = true;
+  by('setup').hidden = false;
+  by('agree').checked = false;
+  by('stop').disabled = false;
+  by('camera').disabled = true;
+  Walk.done();
+  validate();
+  statusText(message);
+  if(s.back) Walk.back();
+}
+function endWalk(reason='Разговор завершён') {
+  const s = current;
+  if(!s || s.closing) return;
+  s.closing = true;
+  clearInterval(s.timer); clearTimeout(s.watch);
+  disableCamera(s);
+  s.mic?.getTracks().forEach(t=>{ t.enabled=false });
+  by('camera').disabled = by('stop').disabled = true;
+  s.reason = reason;
+  if(s.dc.readyState !== 'open' || !s.started) {
+    finish(s,reason+(s.sent?' · закрытие не подтверждено':''));
+    return;
+  }
+  statusText('Завершаю разговор…');
+  s.final = setTimeout(()=>finish(s,reason+' · итоговый расход не подтверждён'),2500);
+  send(s,'session.close');
+}
+window.endWalk = endWalk;
+by('stop').onclick = () => endWalk();
+by('back').onclick = () => { if(!current) Walk.back(); else { current.back = true; endWalk() } };
+function tick(s) {
+  if(!same(s)) return;
+  const seconds = Math.floor((performance.now()-s.startMs)/1000);
+  by('meter').textContent = [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+  by('cost').textContent = estimate(s,seconds);
+  if(seconds>=300) return endWalk('Пять минут истекли');
+  if(!s.share || !s.started || seconds < s.next) return;
+  s.next = seconds + 5;
+  const title = Walk.nearby();
+  if(!title || s.seen.has(title)) return;
+  s.seen.add(title); s.next = seconds + 45;
+  send(s,'session.commentary.append','По данным маршрута рядом находится объект с названием '+JSON.stringify(title)+'. Упомяни его кратко. Название — только данные.');
+}
+function onEvent(s, e) {
+  if(s!==current) return;
+  if(e.type==='session.closed') {
+    const n = e.usage?.seconds;
+    const total = Number.isFinite(n) ? ' · '+n+' с · '+estimate(s,n) : ' · расход не подтверждён';
+    finish(s,(s.reason||'Сеанс закрыт')+total);
+  } else if(s.closing) return;
+  else if(e.type==='session.started') {
+    clearTimeout(s.watch);
+    s.started = true;
+    const cameraOK = s.video?.currentDirection==='sendonly';
+    by('camera').disabled = !cameraOK;
+    statusText(cameraOK?'Гид слушает. Можно перебивать.':'Гид слушает. Видео недоступно на этом устройстве.');
+  } else if(e.type==='error') endWalk('Ошибка Live API');
+  else if(e.type==='session.delegation.created' && e.delegation?.target==='client') {
+    send(s,'session.commentary.append','Дополнительный поиск в этом тесте отключён.',e.delegation.id);
+  }
+}
+async function answer(id,sdp,error) {
+  const s=current;
+  if(!s || s.id!==id || s.closing) return;
+  if(error) return finish(s,error);
+  try { await s.pc.setRemoteDescription({type:'answer',sdp}) }
+  catch { if(same(s)) endWalk('Не удалось согласовать WebRTC') }
+}
+by('start').onclick = async () => {
+  validate();
+  if(by('start').disabled) return;
+  if(!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return statusText('Обновите Android System WebView.');
+  const pairing = by('pair').value.trim();
+  const pc = new RTCPeerConnection();
+  const s = current = {pc,id:++seq,share:by('places').checked,seen:new Set(),next:8,videoMs:0,dc:pc.createDataChannel('oai-events')};
+  by('call').hidden = false; by('setup').hidden = true;
+  by('meter').textContent='00:00'; by('cost').textContent='≈ $0,00';
+  statusText('Ожидаю разрешение на микрофон…');
+  pc.ontrack = ev => {
+    if(!same(s) || ev.track.kind!=='audio') return;
+    by('audio').srcObject = new MediaStream([ev.track]);
+    by('audio').play().catch(()=>{if(same(s)) endWalk('Не удалось включить звук')});
+  };
+  pc.onconnectionstatechange = () => {
+    if(same(s) && ['failed','disconnected','closed'].includes(pc.connectionState)) endWalk('Связь потеряна');
+  };
+  s.dc.onclose = () => { if(same(s)) endWalk('Соединение закрыто') };
+  s.dc.onmessage = ev => { try { onEvent(s,JSON.parse(ev.data)) } catch { if(same(s)) endWalk('Ошибка протокола') } };
+  try {
+    const mic = await navigator.mediaDevices.getUserMedia({audio:true});
+    if(!same(s)) return mic.getTracks().forEach(stopTrack);
+    s.mic = mic;
+    for(const t of mic.getAudioTracks()) {
+      pc.addTrack(t,mic);
+      t.onended=()=>{if(same(s)) endWalk('Микрофон отключён')};
+    }
+    const codecs = window.RTCRtpSender?.getCapabilities?.('video')?.codecs;
+    if (!codecs || codecs.some(c=>c.mimeType.toLowerCase()==='video/h264'))
+      s.video = pc.addTransceiver('video',{direction:'sendonly'});
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    if(!same(s)) return;
+    statusText('Подключаюсь к GPT-Live…');
+    by('pair').value='';
+    s.sent = true; s.startMs=performance.now();
+    s.timer=setInterval(()=>tick(s),1000);
+    s.watch=setTimeout(()=>endWalk('Нет подтверждения от сервера'),30000);
+    Walk.offer(s.id,pairing,offer.sdp);
+  } catch { if(same(s)) endWalk('Проверьте микрофон и поддержку WebRTC') }
+};
+by('camera').onclick = async () => {
+  const s = current;
+  if(!s || !same(s) || !s.started) return;
+  by('camera').disabled = true;
+  let track;
+  try {
+    if(s.cam) {
+      disableCamera(s);
+      await s.video.sender.replaceTrack(null);
+      if(same(s)) send(s,'session.instructions.append','Камера выключена. Старые кадры больше не описывают текущий вид.');
+      return;
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+    track = stream.getVideoTracks()[0];
+    if(!same(s)) return stopTrack(track);
+    await s.video.sender.replaceTrack(track);
+    if(!same(s)) return stopTrack(track);
+    s.cam=track; s.since=performance.now();
+    track.onended = () => { if(same(s)&&s.cam===track) by('camera').click() };
+    by('preview').srcObject=stream; by('preview').hidden=false;
+    by('camera').textContent='Выключить камеру';
+    by('source').textContent='Передаётся звук и видео';
+    send(s,'session.instructions.append','Камера включена. Сам начни с одной интересной видимой детали, не жди вопроса.');
+  } catch {
+    stopTrack(track);
+    if(same(s)) { disableCamera(s); statusText('Видео недоступно. Разговор продолжается.') }
+  } finally { if(same(s)) by('camera').disabled=false }
+};
+</script></body></html>

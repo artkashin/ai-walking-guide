@@ -29,6 +29,7 @@ internal fun WalkHome(
     onNearby: () -> Unit, onRoute: () -> Unit, onPhoto: () -> Unit,
     onSettings: () -> Unit, onHistory: () -> Unit, onMuseum: (() -> Unit)? = null
 ) {
+    val host = androidx.compose.ui.platform.LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFFFF9EC), contentColor = Color(0xFF103F35)) {
         Column(
@@ -44,6 +45,10 @@ internal fun WalkHome(
                     }) { Text("⋮", style = MaterialTheme.typography.headlineMedium) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Истории") }, onClick = { menu = false; onHistory() })
+                        DropdownMenuItem(text = { Text("GPT-Live · эксперимент") }, onClick = {
+                            menu = false
+                            host.startActivity(android.content.Intent(host, LiveWalkActivity::class.java))
+                        })
                         DropdownMenuItem(text = { Text("Настройки") }, onClick = { menu = false; onSettings() })
                     }
                 }

@@ -561,7 +561,7 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
             camera = null
         }
     }
-    fun takePicture() {
+    fun launchCapture() {
         val dir = File(context.cacheDir, "museum")
         var image: File? = null
         try {
@@ -576,6 +576,14 @@ private fun MuseumScreen(guide: TourController,s: GuideState,withAccess: (() -> 
             camera = null
             guide.interruptPhoto("Камера недоступна. Выберите готовую фотографию.")
         }
+    }
+    val photoPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) launchCapture() else guide.interruptPhoto("Нет доступа к камере. Выберите фото из галереи.")
+    }
+    fun takePicture() {
+        if (capturePhoto != null || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+            launchCapture()
+        else photoPermission.launch(Manifest.permission.CAMERA)
     }
     LaunchedEffect(captureOnEntry) {
         if (captureOnEntry) {
