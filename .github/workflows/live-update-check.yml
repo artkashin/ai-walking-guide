@@ -20,16 +20,20 @@ jobs:
           run-id: 50501889771
           name: ai-walking-guide-debug-115
           path: old
+      - name: Wait for the matching signed build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run watch 50633203025 --exit-status --interval 10
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50632373192
+          run-id: 50633203025
           name: live-phone-update
           path: new
       - name: Verify both APK files
         run: |
           echo '1a1a39387bb57b28616b332c27f8bb1b8361e79e5d8d3d159cddbefb78e5ccbb  old/app-debug.apk' | sha256sum -c
-          echo '59159877264470d7f9dd757e5db86062e5c51192952fec48f4d1be876076bedb  new/ai-walking-guide-live.apk' | sha256sum -c
+          (cd new && sha256sum -c SHA256SUMS)
           diff old/CERTIFICATE.txt new/CERTIFICATE.txt
           for apk in old/*.apk new/*.apk; do
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-256 digest'

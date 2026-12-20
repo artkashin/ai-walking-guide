@@ -35,6 +35,7 @@ class BrokerTest(unittest.TestCase):
             con.close()
 
     def test_denials_are_free(self):
+        self.assertRegex(self.srv.code, r"^[0-9]{16}$")
         self.assertEqual(self.send("invalid")[0], 401)
         self.assertEqual(self.send(origin="https://example.org")[0], 403)
         self.assertEqual(self.send(data={"sdp": "invalid"})[0], 400)

@@ -107,7 +107,8 @@ class Server(HTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.connect = connect
         self.timeout = 1
-        self.code = secrets.token_urlsafe(16)
+        # A local user enters these 16 digits on a phone. Remote HTTPS uses a longer token.
+        self.code = f"{secrets.randbelow(10**16):016d}"
         self.used = False
         self.deadline = time.monotonic() + 300
 
@@ -141,11 +142,15 @@ def main():
     if not key or not key.isascii() or any(c.isspace() for c in key):
         parser.error("Set OPENAI_API_KEY or run from a terminal.")
     with Server(PORT, lambda sdp: exchange(key, sdp)) as srv:
+        if base:
+            srv.code = secrets.token_urlsafe(24)
         if adb:
             subprocess.run([adb, "reverse", "--no-rebind", "tcp:8787", "tcp:8787"], check=True)
         try:
             print("Одно подключение за 5 минут. Платный запрос только при старте на телефоне.")
             print(base + srv.code, flush=True)
+            if not base:
+                print("Введите без пробелов:", " ".join(srv.code[i:i+4] for i in range(0, 16, 4)), flush=True)
             while not srv.used and time.monotonic() < srv.deadline:
                 srv.handle_request()
             if not srv.used:
