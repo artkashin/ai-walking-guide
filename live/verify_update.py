@@ -74,7 +74,6 @@ print("PASS: main 115 and first Live phone build updated in place without USB pa
 adb("shell", "pm", "grant", APP, "android.permission.RECORD_AUDIO")
 find("Согласен на платный", tap=True)
 find("Ввести ключ", tap=True)
-find("Ключ проекта OpenAI")
 field = find("android.widget.EditText", tap=True)
 assert field.get("password") == "true"
 adb("shell", "input", "text", "1234567890123456")
@@ -89,7 +88,7 @@ hide_ime()
 find("android:id/button2", tap=True)
 for attempt in range(3):
     xml = ui_dump()
-    if "Ключ проекта OpenAI" not in xml:
+    if 'class="android.widget.EditText"' not in xml:
         break
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
 find("Ввести ключ", tap=True)
@@ -102,7 +101,7 @@ for attempt in range(3):
     find("android:id/button1", tap=True)
     time.sleep(0.8)
     xml = ui_dump()
-    if "Ключ проекта OpenAI" not in xml:
+    if 'class="android.widget.EditText"' not in xml:
         break
     hide_ime()
 find("Нет ответа OpenAI")
