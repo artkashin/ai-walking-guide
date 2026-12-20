@@ -237,14 +237,16 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     }
     BackHandler(destination != GuideDestination.HOME) { goBack() }
 
+    // Scaffold subcomposes its bars and body independently. Render one destination snapshot.
+    val screen = destination
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
         topBar = {
-            if (destination != GuideDestination.HOME) {
+            if (screen != GuideDestination.HOME) {
                 Surface(Modifier.fillMaxWidth().testTag("guide-toolbar")) {
                     Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(
                         WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-                        if (destination == GuideDestination.WALK) {
+                        if (screen == GuideDestination.WALK) {
                             WalkShortcuts(s.voice.enabled, s, guide, ::openChild)
                         } else {
                             TextButton(onClick = ::goBack, modifier = Modifier.padding(horizontal = 8.dp)) {
@@ -257,11 +259,11 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            val question = destination == GuideDestination.QUESTION
+            val question = screen == GuideDestination.QUESTION
             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(
                 WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
                 val editing = question && WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                if (!editing && (destination != GuideDestination.HOME || s.storyInProgress)) {
+                if (!editing && (screen != GuideDestination.HOME || s.storyInProgress)) {
                     PersistentPlayer(s.playback, onPlay = {
                         if (s.playback.phase == PlaybackPhase.ERROR && s.selectedNarration == null && s.inferenceBlocker != null)
                             withAccess(guide::resume)
@@ -281,91 +283,95 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     ) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding)
             .fillMaxSize().clipToBounds().testTag("guide-viewport")) {
-            stateHolder.SaveableStateProvider(destination.name) {
-                val scroll = rememberScrollState()
-                if (destination == GuideDestination.MUSEUM) {
-                    LaunchedEffect(s.photoDraft?.key, s.photoError, s.museumAnswer) { scroll.scrollTo(0) }
-                }
-                if (destination == GuideDestination.HOME) {
-                    WalkHome(
-                        active = s.active, next = s.goals.firstOrNull()?.title,
-                        onNearby = {
-                            showRoute = false
-                            if (s.active || s.replay) navigate(GuideDestination.WALK)
-                            else request = AccessRequest.WALK
-                        },
-                        onRoute = { openChild(GuideDestination.ROUTE) },
-                        onPhoto = {
-                            captureOnEntry = !s.museumBusy
-                            openChild(GuideDestination.MUSEUM)
-                        },
-                        onSettings = { openChild(GuideDestination.SETTINGS) },
-                        onHistory = { openChild(GuideDestination.LIBRARY) }
-                    )
-                } else if (destination == GuideDestination.LIBRARY) {
-                    StoryLibrary(s, ::narrate, guide::playNarrationItem, guide)
-                } else Column(
-                    Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    when (destination) {
-                        GuideDestination.WALK -> WalkScreen(s,
-                            onAutoMetres = guide::setAutoMetres,
-                            onStart = { request = AccessRequest.WALK },
-                            onAutomatic = {
-                                if (s.automatic && !s.automaticHeld) guide.automatic(false)
-                                else if (automaticApproved && s.inferenceBlocker == null && s.voiceReady == true) guide.automatic(true)
-                                else request = AccessRequest.AUTOMATIC
+            key(screen) {
+                stateHolder.SaveableStateProvider(screen.name) {
+                    val scroll = if (screen == GuideDestination.SETTINGS || screen == GuideDestination.VOICE) {
+                        remember { androidx.compose.foundation.ScrollState(0) }
+                    } else rememberScrollState()
+                    if (screen == GuideDestination.MUSEUM) {
+                        LaunchedEffect(s.photoDraft?.key, s.photoError, s.museumAnswer) { scroll.scrollTo(0) }
+                    }
+                    if (screen == GuideDestination.HOME) {
+                        WalkHome(
+                            active = s.active, next = s.goals.firstOrNull()?.title,
+                            onNearby = {
+                                showRoute = false
+                                if (s.active || s.replay) navigate(GuideDestination.WALK)
+                                else request = AccessRequest.WALK
                             },
-                            onRecover = { request = AccessRequest.AUTOMATIC },
-                            onStop = { stopWalk(true) },
-                            trackMap = { TrackMap(guide, guide.sessionKey(), s.position) },
-                            onDirections = { open(GuidePolicy.mapsUrl(it)) },
-                            onNarrate = ::narrate, onDetails = { placeDetails = it },
-                            onRetry = guide::searchAgain, onCancelQuestion = guide::cancelQuestion, onVoiceSettings = { openChild(GuideDestination.SETTINGS) },
-                            onPermissionSettings = if (!permissionsDenied) null else { {
-                                locationSettings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                            } })
-                        GuideDestination.QUESTION -> ConversationPanel(guide, s, listenOnEntry, { listenOnEntry = false }, onAsk = { shareLocation ->
-                            withAccess {
-                                if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
-                                    guide.askQuestion(shareLocation = shareLocation)
-                                    goBack()
-                                } else guide.notice("Разрешите микрофон для голосового вопроса.")
-                            }
-                        }, onCancel = { guide.cancelQuestion(); goBack() })
-                        GuideDestination.ROUTE -> {
-                            val hasPlan = remember(s.goals,s.active,guide.sessionKey()) { guide.hasProgram() }
-                            if (s.goals.isNotEmpty() || hasPlan) {
-                                RouteScreen(guide,s,::open)
-                                if (!s.active && s.goals.isNotEmpty()) {
-                                    Button({ startRoute(null) }) { Text("Продолжить прогулку") }
+                            onRoute = { openChild(GuideDestination.ROUTE) },
+                            onPhoto = {
+                                captureOnEntry = !s.museumBusy
+                                openChild(GuideDestination.MUSEUM)
+                            },
+                            onSettings = { openChild(GuideDestination.SETTINGS) },
+                            onHistory = { openChild(GuideDestination.LIBRARY) }
+                        )
+                    } else if (screen == GuideDestination.LIBRARY) {
+                        StoryLibrary(s, ::narrate, guide::playNarrationItem, guide)
+                    } else Column(
+                        Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        when (screen) {
+                            GuideDestination.WALK -> WalkScreen(s,
+                                onAutoMetres = guide::setAutoMetres,
+                                onStart = { request = AccessRequest.WALK },
+                                onAutomatic = {
+                                    if (s.automatic && !s.automaticHeld) guide.automatic(false)
+                                    else if (automaticApproved && s.inferenceBlocker == null && s.voiceReady == true) guide.automatic(true)
+                                    else request = AccessRequest.AUTOMATIC
+                                },
+                                onRecover = { request = AccessRequest.AUTOMATIC },
+                                onStop = { stopWalk(true) },
+                                trackMap = { TrackMap(guide, guide.sessionKey(), s.position) },
+                                onDirections = { open(GuidePolicy.mapsUrl(it)) },
+                                onNarrate = ::narrate, onDetails = { placeDetails = it },
+                                onRetry = guide::searchAgain, onCancelQuestion = guide::cancelQuestion, onVoiceSettings = { openChild(GuideDestination.SETTINGS) },
+                                onPermissionSettings = if (!permissionsDenied) null else { {
+                                    locationSettings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                                } })
+                            GuideDestination.QUESTION -> ConversationPanel(guide, s, listenOnEntry, { listenOnEntry = false }, onAsk = { shareLocation ->
+                                withAccess {
+                                    if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                                        guide.askQuestion(shareLocation = shareLocation)
+                                        goBack()
+                                    } else guide.notice("Разрешите микрофон для голосового вопроса.")
                                 }
-                                if (s.active) TextButton({ stopWalk(true) }) { Text("Завершить прогулку") }
-                                HorizontalDivider()
+                            }, onCancel = { guide.cancelQuestion(); goBack() })
+                            GuideDestination.ROUTE -> {
+                                val hasPlan = remember(s.goals,s.active,guide.sessionKey()) { guide.hasProgram() }
+                                if (s.goals.isNotEmpty() || hasPlan) {
+                                    RouteScreen(guide,s,::open)
+                                    if (!s.active && s.goals.isNotEmpty()) {
+                                        Button({ startRoute(null) }) { Text("Продолжить прогулку") }
+                                    }
+                                    if (s.active) TextButton({ stopWalk(true) }) { Text("Завершить прогулку") }
+                                    HorizontalDivider()
+                                }
+                                if (!s.replay) ProgramLibrary(guide,s) { version ->
+                                    if (s.active || hasPlan || s.goals.isNotEmpty() || s.history.isNotEmpty() || guide.review().events.isNotEmpty())
+                                        replacePlan=version
+                                    else startRoute(version)
+                                } else Button({guide.exitReplay()}) { Text("Завершить GPS-реплей") }
+                                if (s.goals.isEmpty()) TextButton({
+                                    if(s.active) navigate(GuideDestination.WALK) else request=AccessRequest.WALK
+                                }) { Text("Найти места рядом") }
                             }
-                            if (!s.replay) ProgramLibrary(guide,s) { version ->
-                                if (s.active || hasPlan || s.goals.isNotEmpty() || s.history.isNotEmpty() || guide.review().events.isNotEmpty())
-                                    replacePlan=version
-                                else startRoute(version)
-                            } else Button({guide.exitReplay()}) { Text("Завершить GPS-реплей") }
-                            if (s.goals.isEmpty()) TextButton({
-                                if(s.active) navigate(GuideDestination.WALK) else request=AccessRequest.WALK
-                            }) { Text("Найти места рядом") }
+                            GuideDestination.VOICE -> VoiceSessionPanel(guide, s, onSettings = { navigate(GuideDestination.SETTINGS) })
+                            GuideDestination.MUSEUM -> {
+                                MuseumScreen(guide, s, ::withAccess, ::narrate,
+                                onQuestion = { navigate(GuideDestination.QUESTION) },
+                                capturePhoto = capturePhoto, captureOnEntry = captureOnEntry, accessPending = request != null, onCaptureStarted = { captureOnEntry = false })
+                            }
+                            GuideDestination.SETTINGS -> {
+                                val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+                                GuideSettings(guide, s, version, ::open, ::voiceSettings,
+                                    onNew = { newConfirm = true }, onClear = { clearConfirm = true },
+                                    onReplay = { stopWalk(); guide.replay(); navigate(GuideDestination.WALK) })
+                            }
+                            GuideDestination.HOME, GuideDestination.LIBRARY -> Unit
                         }
-                        GuideDestination.VOICE -> VoiceSessionPanel(guide, s, onSettings = { navigate(GuideDestination.SETTINGS) })
-                        GuideDestination.MUSEUM -> {
-                            MuseumScreen(guide, s, ::withAccess, ::narrate,
-                            onQuestion = { navigate(GuideDestination.QUESTION) },
-                            capturePhoto = capturePhoto, captureOnEntry = captureOnEntry, accessPending = request != null, onCaptureStarted = { captureOnEntry = false })
-                        }
-                        GuideDestination.SETTINGS -> {
-                            val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
-                            GuideSettings(guide, s, version, ::open, ::voiceSettings,
-                                onNew = { newConfirm = true }, onClear = { clearConfirm = true },
-                                onReplay = { stopWalk(); guide.replay(); navigate(GuideDestination.WALK) })
-                        }
-                        GuideDestination.HOME, GuideDestination.LIBRARY -> Unit
                     }
                 }
             }
@@ -455,6 +461,7 @@ private fun GuideSettings(
     open: (String) -> Unit, openVoiceSettings: () -> Unit,
     onNew: () -> Unit, onClear: () -> Unit, onReplay: () -> Unit
 ) {
+    Text("Настройки", style = MaterialTheme.typography.headlineMedium)
     AutoRadiusButton(s.autoMetres, guide::setAutoMetres)
     Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
     SpeechSettings(guide, s)
