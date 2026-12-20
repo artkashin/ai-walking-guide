@@ -22,9 +22,11 @@ const path = require('node:path');
       window.Walk = {
         back(){}, done(){window.stopped++},
         nearby(){return 'Odense Slot'},
-        async offer(id, code, sdp) {
+        requestStart() {window.beginWalk(window.offers+1)},
+        async offer(id, sdp) {
+          if(arguments.length!==2 || !sdp.startsWith('v=0')) throw Error('Unexpected bridge arguments');
           window.offers++;
-          if(code==='bad-code-for-test') return window.answer(id,'','Ошибка кода');
+          if(id===1) return window.answer(id,'','Ключ отклонён');
           const other = window.other = new RTCPeerConnection();
           other.ondatachannel = ({channel})=>{
             window.label = channel.label;
@@ -45,13 +47,12 @@ const path = require('node:path');
     });
     await page.goto('https://appassets.androidplatform.net/');
     assert.equal(await page.evaluate(()=>window.offers),0);
-    await page.fill('#pair','bad-code-for-test');
+    assert.equal(await page.locator('input[type=password]').count(),0);
     assert(await page.isDisabled('#start'));
     await page.check('#agree');
     await page.click('#start');
-    await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ошибка кода');
+    await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ключ отклонён');
     assert(await page.isDisabled('#start'));
-    await page.fill('#pair','one-time-test-code');
     await page.check('#places');
     await page.check('#agree');
     await page.click('#start');

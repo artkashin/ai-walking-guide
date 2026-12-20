@@ -13,7 +13,6 @@ button,input{font:inherit;color:inherit}button{border:0;min-height:48px;border-r
 button:disabled{opacity:.55}button:not(:disabled):active{transform:scale(.98)}
 #back{background:none;padding:0 6px}#start,#camera,#stop{width:100%;margin-top:12px}
 #start{background:#104c40;color:#fff}#stop{background:#8c3022;color:#fff}
-input[type=password]{border:1px solid #6b837a;background:white;border-radius:12px;width:100%;padding:13px;margin:6px 0}
 input[type=checkbox]{width:21px;height:21px;accent-color:#104c40;flex-shrink:0}
 label.check{display:flex;gap:10px;align-items:center;margin-top:16px}
 #status{background:#eee9d9;padding:14px;border-radius:14px;overflow-wrap:anywhere}
@@ -25,14 +24,13 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <h1>Прогулка в прямом эфире</h1>
 <p role="status" id="status">Начните разговор или дайте гиду заговорить первым.</p>
 <div id="setup">
-<label for="pair">Одноразовый код или адрес с кодом</label>
-<input id="pair" type="password" maxlength="360" placeholder="Из окна сервера" autocomplete="off" spellcheck="false">
-<details><summary>Как подключиться</summary>Запустите live/guide.py на компьютере. Для USB используйте adb reverse tcp:8787 tcp:8787 и введите код. Вне дома укажите HTTPS-адрес вашего сервера с #кодом. Ключ OpenAI остаётся на компьютере.</details>
+<p>Понадобится ключ проекта OpenAI. Введите его на телефоне после нажатия кнопки. Гид не сохраняет ключ между сеансами.</p>
+<details><summary>Как получить ключ</summary>Откройте platform.openai.com/api-keys в браузере телефона. Создайте отдельный ключ с коротким сроком действия. Проверьте баланс API. Скопируйте ключ до запуска и очистите буфер обмена после вставки.</details>
 <label class="check"><input type="checkbox" id="places">Называть места рядом в активной прогулке</label>
 <small>Только названия в пределах 80 м, без координат. Отключите обычный автогид и голосовой режим.</small>
 <p>До 5 минут на экране. Микрофон передаёт звук в OpenAI. Камера выключена до отдельного нажатия.</p>
 <label class="check"><input type="checkbox" id="agree">Согласен на платный API. Голос $0,05/мин, с видео $0,07/мин.</label>
-<button id="start" disabled>Начать · примерно $0,25–0,35 за 5 мин</button>
+<button id="start" disabled>Ввести ключ · $0,25–0,35 за 5 мин</button>
 </div>
 <div id="call" hidden>
 <div class="line"><span id="meter">00:00</span><strong id="cost">≈ $0,00</strong></div>
@@ -49,10 +47,9 @@ let seq = 0, current = null;
 const statusText = msg => { by('status').textContent = msg };
 const same = s => current === s && !s.closing;
 function validate() {
-  const code = by('pair').value.trim().split('#').pop();
-  by('start').disabled = !!current || !by('agree').checked || !/^[A-Za-z0-9_-]{16,64}$/.test(code) || code.startsWith('sk-');
+  by('start').disabled = !!current || !by('agree').checked;
 }
-by('pair').oninput = by('agree').onchange = validate;
+by('agree').onchange = validate;
 function send(s, type, content, delegation_id = null) {
   if(s.dc.readyState !== 'open') return;
   s.dc.send(JSON.stringify(content == null ? {type} : {type,content,delegation_id,event_id:'guide_'+(++seq)}));
@@ -86,7 +83,7 @@ function finish(s, message) {
   by('agree').checked = false;
   by('stop').disabled = false;
   by('camera').disabled = true;
-  Walk.done();
+  Walk.done(s.id);
   validate();
   statusText(message);
   if(s.back) Walk.back();
@@ -149,13 +146,26 @@ async function answer(id,sdp,error) {
   try { await s.pc.setRemoteDescription({type:'answer',sdp}) }
   catch { if(same(s)) endWalk('Не удалось согласовать WebRTC') }
 }
-by('start').onclick = async () => {
+function startDenied() {
+  statusText('Отключите автогид и голосовой режим, остановите воспроизведение или GPS-реплей.');
+}
+by('start').onclick = () => {
   validate();
   if(by('start').disabled) return;
   if(!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return statusText('Обновите Android System WebView.');
-  const pairing = by('pair').value.trim();
-  const pc = new RTCPeerConnection();
-  const s = current = {pc,id:++seq,share:by('places').checked,seen:new Set(),next:8,videoMs:0,dc:pc.createDataChannel('oai-events')};
+  Walk.requestStart();
+};
+async function beginWalk(id) {
+  if(current || !by('agree').checked) return Walk.done(id);
+  let pc, dc;
+  try {
+    pc = new RTCPeerConnection();
+    dc = pc.createDataChannel('oai-events');
+  } catch {
+    pc?.close(); Walk.done(id);
+    return statusText('Не удалось запустить WebRTC. Проверьте Android System WebView.');
+  }
+  const s = current = {pc,id,share:by('places').checked,seen:new Set(),next:8,videoMs:0,dc};
   by('call').hidden = false; by('setup').hidden = true;
   by('meter').textContent='00:00'; by('cost').textContent='≈ $0,00';
   statusText('Ожидаю разрешение на микрофон…');
@@ -184,11 +194,10 @@ by('start').onclick = async () => {
     await pc.setLocalDescription(offer);
     if(!same(s)) return;
     statusText('Подключаюсь к GPT-Live…');
-    by('pair').value='';
     s.sent = true; s.startMs=performance.now();
     s.timer=setInterval(()=>tick(s),1000);
     s.watch=setTimeout(()=>endWalk('Нет подтверждения от сервера'),30000);
-    Walk.offer(s.id,pairing,offer.sdp);
+    Walk.offer(s.id,offer.sdp);
   } catch (error) {
     const msg = {NotAllowedError:'Разрешите микрофон в настройках приложения.',
       NotFoundError:'Микрофон не найден.',NotReadableError:'Микрофон недоступен. Закройте другие приложения со звуком.'};

@@ -17,7 +17,7 @@
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
-    <application android:name=".GuideApp" android:networkSecurityConfig="@xml/live_loopback" android:allowBackup="false" android:fullBackupContent="@xml/backup_rules"
+    <application android:name=".GuideApp" android:allowBackup="false" android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@drawable/ic_guide" android:label="${guideLabel}"
         android:supportsRtl="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">

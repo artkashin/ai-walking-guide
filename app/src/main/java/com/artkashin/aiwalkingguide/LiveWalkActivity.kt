@@ -12,13 +12,15 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import android.app.AlertDialog
+import android.text.InputFilter
+import android.text.InputType
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import okhttp3.Call
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
+
 
 /** Foreground-only experiment. No access to the OAuth adapter or its credentials. */
 class LiveWalkActivity : ComponentActivity() {
@@ -31,10 +33,69 @@ class LiveWalkActivity : ComponentActivity() {
         pending = null
         if (allowed && !isFinishing && !isDestroyed) request.grant(request.resources) else request.deny()
     }
-    private val http = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS)
-        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
-    private var connecting = false
+    private val http = LiveSession.client()
+    private var prompt: AlertDialog? = null
+    private var pendingKey: CharArray? = null
+    private var sequence = 0
+    private var activeId = 0
+    private var request: Call? = null
     private var stopped = false
+
+    private fun clearAttempt() {
+        activeId = 0
+        pendingKey?.fill('\u0000')
+        pendingKey = null
+        request?.cancel()
+        request = null
+        page.keepScreenOn = false
+    }
+
+    private fun askKey() {
+        if (stopped || activeId != 0 || prompt != null) return
+        val state = guide.state.value
+        if (state.playing || state.busy || state.voice.enabled || state.automatic || state.replay) {
+            page.evaluateJavascript("startDenied()", null)
+            return
+        }
+        val field = EditText(this).apply {
+            hint = "sk-…"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            filters = arrayOf(InputFilter.LengthFilter(600))
+        }
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val dialog = AlertDialog.Builder(this).setTitle("Ключ проекта OpenAI")
+            .setMessage("Только для этого запуска. После подтверждения гид запросит микрофон и начнёт платный сеанс до 5 минут.")
+            .setView(android.widget.FrameLayout(this).apply {
+                setPadding(pad, 0, pad, 0)
+                addView(field)
+            })
+            .setNegativeButton("Отмена", null).setPositiveButton("Начать", null).create()
+        prompt = dialog
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setOnDismissListener {
+            field.text.clear()
+            prompt = null
+        }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (stopped || activeId != 0) return@setOnClickListener
+            val key = field.text.toString().trim()
+            if (!LiveSession.valid(key)) {
+                field.error = "Нужен секретный ключ проекта OpenAI с префиксом sk-"
+                return@setOnClickListener
+            }
+            pendingKey = key.toCharArray()
+            activeId = ++sequence
+            field.text.clear()
+            dialog.dismiss()
+            page.evaluateJavascript("beginWalk($activeId)", null)
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,70 +171,53 @@ class LiveWalkActivity : ComponentActivity() {
                 ?.title?.take(100).orEmpty()
         }
 
-        @JavascriptInterface fun offer(id: Int, pairing: String, sdp: String) {
+        @JavascriptInterface fun requestStart() = runOnUiThread { askKey() }
+
+        @JavascriptInterface fun offer(id: Int, sdp: String) {
             runOnUiThread {
-                if (stopped || connecting) return@runOnUiThread
-                val state = guide.state.value
-                if (state.playing || state.busy || state.voice.enabled || state.automatic || state.replay) {
-                    result(id, "", "Отключите автогид и голосовой режим, остановите воспроизведение или GPS-реплей.")
+                if (stopped || activeId != id || request != null) return@runOnUiThread
+                val key = pendingKey ?: return@runOnUiThread
+                pendingKey = null
+                val call = try {
+                    LiveSession.create(http, String(key), sdp)
+                } catch (_: Exception) {
+                    result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
                     return@runOnUiThread
+                } finally {
+                    key.fill('\u0000')
                 }
-                connecting = true
+                request = call
                 page.keepScreenOn = true
                 lifecycleScope.launch {
                     try {
-                        val answer = withContext(Dispatchers.IO) { exchange(pairing, sdp) }
+                        val answer = withContext(Dispatchers.IO) { LiveSession.exchange(call) }
                         result(id, answer, "")
-                    } catch (e: BrokerFailure) {
+                    } catch (e: LiveFailure) {
                         result(id, "", e.message.orEmpty())
-                    } catch (e: Exception) {
-                        if (isActive) result(id, "", "Нет ответа от сервера. Проверьте адрес и подключение. Повтора не будет.")
+                    } catch (_: Exception) {
+                        if (isActive) result(id, "", "Нет ответа OpenAI. Проверьте расход перед повтором.")
                     } finally {
-                        connecting = false
+                        if (request === call) request = null
                     }
                 }
             }
         }
 
-        @JavascriptInterface fun done() = runOnUiThread {
-            http.dispatcher.cancelAll()
-            page.keepScreenOn = false
+        @JavascriptInterface fun done(id: Int) = runOnUiThread {
+            if (id == activeId) clearAttempt()
         }
     }
 
     private fun result(id: Int, sdp: String, error: String) {
-        if (!stopped) page.evaluateJavascript("answer($id, " + JSONObject.quote(sdp) + ", " + JSONObject.quote(error) + ")", null)
-    }
-
-    private class BrokerFailure(message: String) : Exception(message)
-
-    private fun exchange(pairing: String, sdp: String): String {
-        val code = pairing.substringAfter('#')
-        val base = pairing.substringBefore('#', "http://127.0.0.1:8787").toHttpUrlOrNull()
-        if (base == null || (!base.isHttps && base.toString() != "http://127.0.0.1:8787/") ||
-            base.username.isNotEmpty() || base.password.isNotEmpty() || base.query != null ||
-            base.encodedPath != "/" || !Regex("[A-Za-z0-9_-]{16,64}").matches(code) || code.startsWith("sk-")) {
-            throw BrokerFailure("Вставьте код подключения гида. Не используйте ключ OpenAI.")
-        }
-        val payload = JSONObject().put("sdp", sdp).toString().toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url(base.newBuilder().addPathSegment("session").build())
-            .header("Authorization", "Bearer $code").post(payload).build()
-        return http.newCall(request).execute().use { response ->
-            if (response.code != 201) throw BrokerFailure(when (response.code) {
-                401, 403 -> "Код неверный или уже использован. Запустите сервер ещё раз."
-                429 -> "Достигнут лимит. Проверьте расходы в проекте OpenAI."
-                else -> "Сервер отклонил запрос (HTTP " + response.code + "). Проверьте окно сервера."
-            })
-            val data = response.peekBody(65536).string()
-            JSONObject(data).getString("sdp").also { require(it.startsWith("v=0")) }
-        }
+        if (!stopped && id == activeId) page.evaluateJavascript("answer($id, " + JSONObject.quote(sdp) + ", " + JSONObject.quote(error) + ")", null)
     }
 
     override fun onStop() {
         stopped = true
         pending?.deny()
         pending = null
-        http.dispatcher.cancelAll()
+        prompt?.dismiss()
+        clearAttempt()
         page.evaluateJavascript("window.endWalk && endWalk()", null)
         page.keepScreenOn = false
         super.onStop()
