@@ -60,8 +60,14 @@ class LiveWalkActivity : ComponentActivity() {
         // Only a packaged document is ever loaded. No external scripts, frames or navigation.
         page.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), null)
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+                if (request.isForMainFrame && request.method == "GET" && request.url.toString() == "$origin/walk.html") {
+                    return WebResourceResponse("text/html", "UTF-8", 200, "OK",
+                        mapOf("Cache-Control" to "no-store"), assets.open("live/walk.html"))
+                }
+                return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(),
+                    java.io.ByteArrayInputStream(byteArrayOf()))
+            }
         }
         page.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
@@ -86,8 +92,7 @@ class LiveWalkActivity : ComponentActivity() {
             }
         }
         page.addJavascriptInterface(Bridge(), "Walk")
-        val html = assets.open("live/walk.html").bufferedReader().use { it.readText() }
-        page.loadDataWithBaseURL("$origin/", html, "text/html", "UTF-8", null)
+        page.loadUrl("$origin/walk.html")
     }
 
     private inner class Bridge {
