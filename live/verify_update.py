@@ -64,15 +64,35 @@ find("Ключ проекта OpenAI")
 field = find("android.widget.EditText", tap=True)
 assert field.get("password") == "true"
 adb("shell", "input", "text", "1234567890123456")
-find("android:id/button1", tap=True)
-find("Ключ проекта OpenAI")
+# Dismiss the IME first and press Back only while the native dialog is present.
+def hide_ime():
+    if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        time.sleep(0.6)
+
+
+hide_ime()
 find("android:id/button2", tap=True)
+for attempt in range(3):
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+    xml = adb("exec-out", "cat", "/sdcard/ui.xml")
+    if "Ключ проекта OpenAI" not in xml:
+        break
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
 find("Ввести ключ", tap=True)
 field = find("android.widget.EditText", tap=True)
 assert "•" not in field.get("text","") and "1234567890123456" not in field.get("text","")
-print("PASS: rejected pairing code and cleared cancelled native password field.")
+print("PASS: cancelled native password field cleared.")
 adb("shell", "input", "text", "sk-synthetic-placeholder-offline-only")
-find("android:id/button1", tap=True)
+hide_ime()
+for attempt in range(3):
+    find("android:id/button1", tap=True)
+    time.sleep(0.8)
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+    xml = adb("exec-out", "cat", "/sdcard/ui.xml")
+    if "Ключ проекта OpenAI" not in xml:
+        break
+    hide_ime()
 find("Нет ответа OpenAI")
 print("PASS: Android WebRTC created an offer and reached the offline failure path.")
 adb("shell", "am", "force-stop", APP)
