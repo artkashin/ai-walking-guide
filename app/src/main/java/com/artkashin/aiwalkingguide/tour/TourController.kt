@@ -424,6 +424,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     internal fun cachedLivePlaces(point: Position) = db.cached(point)
     private var liveSpeaking = false
     private var pausedForLive: String? = null
+    internal fun saveLive(turn: com.artkashin.aiwalkingguide.DiscussionTurn) = db.saveLive(turn)
+    internal fun liveHistory() = db.liveHistory()
+    internal fun clearLiveHistory() {
+        db.clearLiveHistory()
+        mutable.update { it.copy(liveTurn = null) }
+    }
     internal fun liveCatalogue() = citySources.catalogue()
     internal fun liveTranscript(question: String, answer: String) {
         mutable.update { it.copy(liveTurn=VoiceTurn(question.takeLast(1200),"live",answer.takeLast(1600))) }
@@ -494,7 +500,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
 
     internal fun savePlace(id: String, title: String, text: String, point: Position?, sources: Set<String>,
-                           done: (String?) -> Unit) {
+                           existing: GuideCard? = null, done: (String?) -> Unit) {
         if (packJob?.isActive == true) { done("Библиотека занята. Повторите позже."); return }
         if (title.isBlank() || text.isBlank()) { done("Введите название и рассказ."); return }
         val card = GuideCard(id, point?.let { Position(it.lat, it.lon) }, links = sources,
@@ -502,7 +508,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         packJob = scope.launch {
             mutable.update { it.copy(packBusy = true) }
             try {
-                val cards = withContext(Dispatchers.IO) { packs.addCard(card) }
+                val cards = withContext(Dispatchers.IO) { packs.addCard(card, existing) }
                 mutable.update { it.copy(cards = cards) }
                 notice("Место сохранено в «Объектах гида».")
                 done(null)

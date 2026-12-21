@@ -1,5 +1,7 @@
 package com.artkashin.aiwalkingguide.tour
 
+import com.artkashin.aiwalkingguide.DiscussionTurn
+import com.google.gson.Gson
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
@@ -11,7 +13,7 @@ import com.artkashin.aiwalkingguide.audio.NarrationItem
 import com.artkashin.aiwalkingguide.voice.VoiceTurn
 
 /** SQLite transactions keep reservations and alias resolution atomic across process restart. */
-class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(context, name, null, 7) {
+class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(context, name, null, 8) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE session(id TEXT PRIMARY KEY, active INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE memory(session TEXT NOT NULL, poi TEXT NOT NULL, state TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(session,poi))")
@@ -20,6 +22,7 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
         db.execSQL("CREATE TABLE goal(session TEXT NOT NULL, poi TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(session,poi))")
         createNarrations(db)
         createVoiceTurns(db)
+        createLiveHistory(db)
         db.installPrograms()
         db.installTrack()
         db.installJournal()
@@ -27,7 +30,24 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
     }
     private fun createNarrations(db: SQLiteDatabase) { db.execSQL("CREATE TABLE narration(session TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, listened INTEGER NOT NULL DEFAULT 0, touched INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session,id))") }
     private fun createVoiceTurns(db: SQLiteDatabase){db.execSQL("CREATE TABLE voice_turns(session TEXT PRIMARY KEY,payload TEXT NOT NULL)")}
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if(old<2)createNarrations(db);if(old<3)createVoiceTurns(db);if(old<4)db.installPrograms();if(old<5)db.installJournal();if(old<6)db.installRoutes();if(old<7)db.installTrack() }
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if(old<2)createNarrations(db);if(old<3)createVoiceTurns(db);if(old<4)db.installPrograms();if(old<5)db.installJournal();if(old<6)db.installRoutes();if(old<7)db.installTrack();if(old<8)createLiveHistory(db) }
+    private fun createLiveHistory(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS live_history(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+    }
+
+    @Synchronized internal fun saveLive(turn: DiscussionTurn) {
+        writableDatabase.execSQL("INSERT OR REPLACE INTO live_history VALUES(?,?)",
+            arrayOf(turn.id, Gson().toJson(turn)))
+    }
+
+    @Synchronized internal fun liveHistory() =
+        readableDatabase.rawQuery("SELECT payload FROM live_history ORDER BY rowid DESC", null).use {
+            val gson = Gson()
+            buildList { while (it.moveToNext()) add(gson.fromJson(it.getString(0), DiscussionTurn::class.java)) }
+        }
+
+    @Synchronized internal fun clearLiveHistory() { writableDatabase.delete("live_history", null, null) }
+
     @Synchronized fun saveNarration(session: String,item: NarrationItem) {
         val payload=JSONObject().put("id",item.id).put("poi",item.poi?.let{JSONObject(encode(it))}?:JSONObject.NULL).put("text",item.text).put("kind",item.kind).put("title",item.title).toString()
         writableDatabase.execSQL("INSERT OR IGNORE INTO narration(session,id,payload,listened) VALUES(?,?,?,?)",arrayOf(session,item.id,payload,if(item.listened)1 else 0))
@@ -157,7 +177,7 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
         else writableDatabase.execSQL("DELETE FROM goal WHERE session=? AND poi=?",arrayOf(session,p.id))
     }
     @Synchronized fun clear() { writableDatabase.beginTransaction();try {
-        listOf("track","imported_route","journal","media","version","walk","visit","memory","alias","cache","goal","narration","voice_turns","session").forEach { writableDatabase.delete(it,null,null) }
+        listOf("track","imported_route","journal","media","version","walk","visit","memory","alias","cache","goal","narration","voice_turns","live_history","session").forEach { writableDatabase.delete(it,null,null) }
         writableDatabase.setTransactionSuccessful()
     } finally { writableDatabase.endTransaction() } }
 }

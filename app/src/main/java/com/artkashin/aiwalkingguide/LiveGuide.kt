@@ -1,5 +1,6 @@
 package com.artkashin.aiwalkingguide
 
+import com.artkashin.aiwalkingguide.pack.*
 import com.artkashin.aiwalkingguide.tour.GuideState
 import com.artkashin.aiwalkingguide.tour.Poi
 import com.artkashin.aiwalkingguide.tour.Position
@@ -42,21 +43,35 @@ internal object LiveGuide {
         val routeQuestion = query.contains("куда дальше",true) || query.contains("маршрут",true)
         val terms = words(query)
         val route = if (routeQuestion && share && !s.replay) s.goals.take(8).map { it.title.take(100) } else emptyList()
+        val cards = if (share && !s.replay) s.cards else emptyList()
         val candidates = catalogue + if (share && !s.replay)
             (listOfNotNull(s.current,s.selectedNarration?.poi) + s.goals + s.pois + known).map { it to emptyList<String>() }
             else emptyList()
-        val ranked = candidates.distinctBy { it.first.id }.mapNotNull { (p,names) ->
+        val knownKeys = candidates.flatMap { it.first.aliases + it.first.id }.toSet()
+        val saved = cards.mapNotNull { card ->
+            val tr = card.russian() ?: return@mapNotNull null
+            val title = tr.title ?: return@mapNotNull null
+            val facts = tr.text ?: return@mapNotNull null
+            if (card.keys.any { it in knownKeys }) return@mapNotNull null
+            val score = words(title).intersect(terms).size
+            if (score == 0) return@mapNotNull null
+            val obj = JSONObject().put("title",title).put("facts",facts.takeLast(800)).put("matched",true)
+                .put("source",card.links.firstOrNull().orEmpty())
+            Triple(score,Int.MAX_VALUE,obj)
+        }
+        val ranked = (saved + candidates.distinctBy { it.first.id }.mapNotNull { (p,names) ->
             val score = words((names+p.title).joinToString(" ")).intersect(terms).size
             val distance = fix?.distance(p.position)?.let { ceil(it).toInt() }
             // A selected story or destination is not proof of the listener's location.
             if (score == 0 && (distance == null || distance > 40) &&
                 !(routeQuestion && share && !s.replay && s.goals.firstOrNull()?.id == p.id)) return@mapNotNull null
-            val obj = JSONObject().put("title",p.title.take(110)).put("facts",p.extract.take(500))
+            val personal = cards.linkedCard(p)?.russian()?.text
+            val obj = JSONObject().put("title",p.title.take(110)).put("facts",personal?.takeLast(800) ?: p.extract.take(500))
                 .put("source",p.source.takeIf { it.startsWith("https://") }?.take(250).orEmpty())
             if (distance!=null) obj.put("distance_m",distance)
             if (score>0) obj.put("matched",true)
             Triple(score, distance ?: Int.MAX_VALUE,obj)
-        }.sortedWith(compareByDescending<Triple<Int,Int,JSONObject>> { it.first }.thenBy { it.second })
+        }).sortedWith(compareByDescending<Triple<Int,Int,JSONObject>> { it.first }.thenBy { it.second })
         return JSONObject().put("route",JSONArray(route)).put("places",JSONArray(ranked.take(4).map { it.third }))
     }
 

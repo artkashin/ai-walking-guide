@@ -116,7 +116,9 @@ internal object GuidePack {
 // A live place can carry both a Wikidata ID and several language-specific page IDs.
 // Ambiguous metadata must not attach an unrelated recording to the place.
 internal fun List<GuideCard>.linkedCard(place: com.artkashin.aiwalkingguide.tour.Poi): GuideCard? {
-    val keys = place.aliases + place.id
+    val identities = place.aliases + place.id
+    val keys = identities + identities.filter { it.startsWith("odense:") || it.startsWith("wd:") }
+        .map { "awg:${conversationId(it)}" }
     val card = singleOrNull { it.keys.any(keys::contains) } ?: return null
     if ((keys + card.xrefs).count { it.startsWith("wd:") } > 1) return null
     return card
