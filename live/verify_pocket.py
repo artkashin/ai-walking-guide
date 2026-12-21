@@ -51,10 +51,12 @@ def start():
 adb("shell", "wm", "size", "1080x2620")
 adb("shell", "wm", "density", "320")
 print(adb("install", "fixture/test.apk"))
-for permission in ["RECORD_AUDIO", "POST_NOTIFICATIONS", "CAMERA"]:
+for permission in ["RECORD_AUDIO", "POST_NOTIFICATIONS", "CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]:
     adb("shell", "pm", "grant", APP, "android.permission." + permission)
 start()
 
+adb("shell","cmd","location","set-location-enabled","true")
+find("Передавать GPT-Live координаты GPS", tap=True)
 find("Согласен на платный", tap=True)
 find("Ввести ключ", tap=True)
 find("android.widget.EditText", tap=True)
@@ -72,7 +74,9 @@ def foreground():
 assert foreground()
 print("PASS: standby microphone active before synthetic command.")
 adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
-time.sleep(26)
+for _ in range(13):
+    time.sleep(2)
+    adb("emu","geo","fix","10.39274","55.39604")
 assert "mWakefulness=Asleep" in adb("shell", "dumpsys", "power")
 assert foreground()
 adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
@@ -80,6 +84,8 @@ adb("shell", "wm", "dismiss-keyguard")
 report=find("POCKET_OK")
 print("PASS: voice wake with screen off, RTP audio and local landmark response", report.get("text"), report.get("content-desc"))
 find("Бумажный кораблик")
+find("GPS · ±")
+print("PASS: user-enabled live GPS on a locked emulator.")
 time.sleep(17)
 find("соединения нет")
 print("PASS: thirty seconds idle returned to local standby.")

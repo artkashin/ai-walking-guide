@@ -4,7 +4,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 # The native side starts the production foreground service but rejects the dummy SDP
 # before constructing an HTTP call. Keep both audio peers on the emulator.
 peer = """
-let remote, channel, counts=[], checkCount=0, cues=0;
+let remote, channel, counts=[], checkCount=0, cues=0, gps=0;
 async function measure() {
   const s=current;
   if (!s?.started || !hidden || !remote) return;
@@ -32,7 +32,7 @@ setHidden=function(value) {
   if(report) {
     const first=counts[0],last=counts[counts.length-1];
     const ok=counts.length>=2 && last[0]>first[0] && last[1]>first[1] && !current.cam && cues>0;
-    statusText((ok?'POCKET_OK':'POCKET_FAILED')+' '+JSON.stringify([counts,cues,checkCount]));
+    statusText((ok?'POCKET_OK':'POCKET_FAILED')+' '+JSON.stringify([counts,cues,checkCount,gps]));
   }
 };
 async function gather(pc) {
@@ -52,6 +52,7 @@ answer=async function(id,sdp,error) {
       channel.onmessage=({data})=>{
         const msg=JSON.parse(data);
         if(msg.type==='session.commentary.append' && msg.content?.includes('кораблик') && msg.delegation_id==='local-1') cues++;
+        if(msg.type==='session.thinking.append' && msg.content.includes('55.39604')) gps++;
         if(msg.type==='session.close') channel.send(JSON.stringify({type:'session.closed', usage:{seconds:30}}));
       };
       channel.send(JSON.stringify({type:'session.started'}));

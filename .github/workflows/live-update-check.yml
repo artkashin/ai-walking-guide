@@ -81,11 +81,11 @@ jobs:
       - name: Wait for the matching signed build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run watch 50805635234 --exit-status --interval 10
+        run: gh run watch 50806148749 --exit-status --interval 10
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50805635234
+          run-id: 50806148749
           name: live-phone-update
           path: new
       - name: Verify both APK files
