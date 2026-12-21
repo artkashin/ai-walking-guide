@@ -20,6 +20,15 @@ class LiveWebTest {
         assertFalse(LiveWeb.requested("", true, false))
     }
 
+    @Test fun shortFollowUpCarriesOnlyTheNamedPlace() {
+        val subject = LiveWeb.subject("Расскажи о Coworking Plus, где работает Adaptive", "", "")
+        assertEquals("Coworking Plus", subject)
+        assertEquals(subject, LiveWeb.subject("А когда там открыто?", "", subject))
+        assertEquals("Оденсе", LiveWeb.subject("Расскажи об Оденсе", "Оденсе", subject))
+        assertEquals("", LiveWeb.subject("Проверь погоду в Копенгагене", "", subject))
+        assertTrue(LiveWeb.requested("Где найти расписание?", true, true))
+    }
+
     @Test fun planBodyAndTerminalEvents() {
         assertNotNull(LiveWeb.planProblem(GuideState()))
         val req = LiveWeb.planRequest(LiveSession.client(), "test", "selected-model", "Что тут?", "").request()

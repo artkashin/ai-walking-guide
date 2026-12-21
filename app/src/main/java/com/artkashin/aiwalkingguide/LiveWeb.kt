@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide
 
 import com.artkashin.aiwalkingguide.tour.*
+import com.artkashin.aiwalkingguide.pack.suggestedTitle
 import okhttp3.Call
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
@@ -23,10 +24,23 @@ internal class QuestionSearch {
 }
 
 internal object LiveWeb {
+    // Only keep the subject of this exchange. Never forward prior answers or a full transcript.
+    fun subject(text: String, matched: String, previous: String): String {
+        if (matched.isNotBlank()) return matched.take(120)
+        val named = Regex("""(?iu)^(?:расскажи(?:те)?|рассказать|знаешь|знаете|поищи|найди)\s+(?:мне\s+)?(?:о|об|про)\s+""")
+        val followUp = Regex("""(?iu)\b(?:там|тамошн[а-я]+|него|неё|них|он|она|оно|они|его|её|этого|этой|этом|сюда|туда)\b|^(?:а )?(?:часы работы|до скольки|сколько стоит вход|когда открыто|проверь в интернете)[ ?!.,]*$""")
+        val query = text.trim()
+        if (named.containsMatchIn(query)) {
+            val name = suggestedTitle(query)
+            if (!followUp.containsMatchIn(name)) return name
+        }
+        return if (followUp.containsMatchIn(query)) previous.take(120) else ""
+    }
+
     fun requested(text: String, delegated: Boolean, matched: Boolean): Boolean {
-        val explicit = Regex("интернет|поищи|проверь|загугл|найди в сети|сайт|стоимост|сколько стоит|цен[аыу]|открыт|часы работы|до скольки|сегодня|билет", RegexOption.IGNORE_CASE)
+        val explicit = Regex("интернет|поищи|проверь|загугл|найди в сети|сайт|стоимост|сколько стоит|цен[аыу]|открыт|закрыт|когда работа|часы работы|до скольки|сегодня|билет", RegexOption.IGNORE_CASE)
         val landmark = Regex("расскажи(?:те)? (?:мне )?(?:о |об |про )|достопримечательност", RegexOption.IGNORE_CASE)
-        return text.isNotBlank() && (explicit.containsMatchIn(text) || !matched && (delegated || landmark.containsMatchIn(text)))
+        return text.isNotBlank() && (explicit.containsMatchIn(text) || delegated || !matched && landmark.containsMatchIn(text))
     }
 
     fun planProblem(s: GuideState) = when (s.inferenceBlocker) {

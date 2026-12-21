@@ -27,7 +27,7 @@ import okhttp3.Call
 import org.json.JSONObject
 
 
-/** Live WebRTC stays attached while the foreground audio service owns the call. No access to the OAuth adapter or its credentials. */
+/** Live WebRTC stays attached while the foreground audio service owns the call. OAuth stays in the native client, outside the WebView. */
 class LiveWalkActivity : ComponentActivity() {
     private val origin = "https://appassets.androidplatform.net"
     private val guide get() = (application as GuideApp).guide
@@ -39,6 +39,10 @@ class LiveWalkActivity : ComponentActivity() {
         if (allowed && !isFinishing && !isDestroyed) request.grant(request.resources) else request.deny()
     }
     private val http = LiveSession.client()
+    private val searchHttp = http.newBuilder()
+        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
+    private var subject = ""
     private var prompt: AlertDialog? = null
     private var pendingKey: CharArray? = null
     private var sequence = 0
@@ -157,6 +161,7 @@ class LiveWalkActivity : ComponentActivity() {
         pendingKey?.fill('\u0000')
         pendingKey = null
         activeId = 0
+        subject = ""
         ending = false
         question = ""
         response = ""
@@ -274,6 +279,7 @@ class LiveWalkActivity : ComponentActivity() {
                     return@launch
                 }
                 arrival=place
+                subject=place?.title.orEmpty()
                 activeId=++sequence
                 pendingKey=secret.toCharArray()
                 if (sendGps && !autoTour && !guide.state.value.active) tracker.start()
@@ -326,6 +332,7 @@ class LiveWalkActivity : ComponentActivity() {
         val next=arrivals.accept(point,now(),goals,places,state.excluded+state.listened) ?: return
         if (activeId==0) openTurn(next) else {
             arrival=next
+            subject=next.title
             lastSpeech=now()
             page.evaluateJavascript("nextStop($activeId,"+JSONObject.quote(LiveArrivals.card(next))+")",null)
         }
@@ -620,7 +627,11 @@ class LiveWalkActivity : ComponentActivity() {
         previousInput = user
         if (question.isNotBlank()) guide.liveTranscript(question,response)
         if (!user && question.isNotBlank() && response.isNotBlank()) {
-            draft = LivePlaceDraft(answerId, question, response, freshPosition(), links)
+            val state = guide.state.value
+            val point = freshPosition() ?: state.position?.takeIf {
+                share && state.active && !state.replay && !state.gpsUncertain && hasLocation() && it.freshForPlace(now())
+            }
+            draft = LivePlaceDraft(answerId, question, response, point, links)
         }
         if (user) {
             if (com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(question) in
@@ -648,23 +659,24 @@ class LiveWalkActivity : ComponentActivity() {
                 text.contains("куда дальше",true) } ?: arrival?.let { JSONObject(LiveArrivals.card(it)) }
             val turn = search
             val matched = local?.optBoolean("matched") == true
+            if (text.isNotBlank()) subject = LiveWeb.subject(text, if (matched) local?.optString("title").orEmpty() else "", subject)
             val requested = LiveWeb.requested(text, token.isNotEmpty(), matched)
             val packet = JSONObject().put("token",token)
             if (local != null && (matched || !requested)) packet.put("place",local)
             if (internet && requested && turn.claim()) {
                 page.evaluateJavascript("searching($id)",null)
                 try {
-                    val hint = if (matched) local?.optString("title").orEmpty() else ""
+                    val hint = subject
                     val call = if (usePlan) {
                         val state = guide.state.value
                         LiveWeb.planProblem(state)?.let { throw LiveWeb.Failure(it) }
                         val access = guide.account.access()
                         ensureActive()
                         LiveWeb.planProblem(guide.state.value)?.let { throw LiveWeb.Failure(it) }
-                        LiveWeb.planRequest(http, access, state.model, text, hint)
+                        LiveWeb.planRequest(searchHttp, access, state.model, text, hint)
                     } else {
                         val key = withContext(Dispatchers.IO) { LiveKeyStore.read(applicationContext) }
-                        LiveGuide.search(http,key,text,hint)
+                        LiveGuide.search(searchHttp,key,text,hint)
                     }
                     webCall = call
                     val plan = usePlan
