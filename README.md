@@ -8,9 +8,9 @@
 
 [Google Play Internal testing · инструкция для владельца](docs/PLAY_INTERNAL_RU.md). Для Play используется release AAB из **Play internal AAB**. Автоматическая публикация отключена.
 
-Android 8.0 и новее. Для прямой установки доступна личная тестовая debug-сборка. GitHub Actions собирает APK и проверяет код; реальный вход вашего аккаунта ChatGPT, качество голоса и прогулка проверяются на телефоне. При несовпадении debug-подписи предыдущую тестовую сборку может потребоваться удалить — это удалит её локальные данные.
+Android 8.0 и новее. Для проверки на телефоне скачайте подписанный файл `AI-Walking-Guide-<версия>-build-<номер>.apk` из [Android APK для main](https://github.com/artkashin/ai-walking-guide/actions/workflows/android.yml?query=branch%3Amain). В него входит [Окей, Лайв](live/README.md). Версия и номер сборки видны в настройках.
 
-Тестовую сборку для конкретного PR берите из **Android debug APK** → **Artifacts** в GitHub Actions. В архиве `test-only-ai-walking-guide-debug-…` находятся `app-debug.apk` и `SHA256SUMS`; сверяйте коммит запуска с PR. Ссылка на 0.3.0 выше ведёт на опубликованную сборку.
+Файлы с префиксом `test-only-` собираются для проверки PR с временной подписью. Они не подходят для обновления подписанной версии.
 
 ## Возможности
 

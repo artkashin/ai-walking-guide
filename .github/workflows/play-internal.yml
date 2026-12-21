@@ -28,6 +28,7 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
+      - run: bash live/prepare_voice.sh
       - run: ./gradlew --no-daemon testReleaseUnitTest lintRelease bundleRelease
       - name: Validate release bundle and native alignment
         run: |

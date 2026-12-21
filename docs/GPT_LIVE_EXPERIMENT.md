@@ -1,8 +1,8 @@
 # Автоэкскурсия и голосовые вопросы в Live
 
-[Установка и использование](../live/README.md) · [Исходники подписанной сборки](https://github.com/artkashin/ai-walking-guide/commit/88eefa8e287a7654b92696dd3d4d2246311a9ea4)
+[Установка и использование](../live/README.md)
 
-Пакет `com.artkashin.aiwalkingguide`, версия 0.4.0, код 6. Ветка `experiment/gpt-live-1-2` не меняет основную ветку проекта. Для повторной сборки из корня запустите `bash live/prepare_voice.sh`, затем `./gradlew -PlivePhone assembleDebug`. Для установки поверх старого APK требуется та же подпись. Готовый APK с подписью лежит в GitHub Actions.
+Live входит в общую сборку из main. Для локальной сборки выполните `bash live/prepare_voice.sh`, затем `./gradlew assembleRelease`. Для установки поверх старого APK требуется та же подпись.
 
 ## Как это работает
 

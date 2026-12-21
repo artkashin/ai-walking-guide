@@ -1,6 +1,6 @@
 # Окей, Лайв
 
-[ai-walking-guide-live-phone.apk](https://github.com/artkashin/ai-walking-guide/actions/runs/50811798801/artifacts/17442333772) устанавливается поверх предыдущей подписанной сборки. Войдите в GitHub через браузер телефона. Если подпись не подходит, не удаляйте установленного гида.
+Используйте подписанный APK из [Android APK для main](https://github.com/artkashin/ai-walking-guide/actions/workflows/android.yml?query=branch%3Amain). Файл `AI-Walking-Guide-<версия>-build-<номер>.apk` содержит и обычную прогулку, и Live. Номер можно сверить в настройках. При несовпадении подписи сохраните установленного гида.
 
 ## Как слушать гида без вопросов
 

@@ -7,7 +7,7 @@ on:
         required: true
         type: string
       build_run:
-        description: Successful Android debug APK run ID on main
+        description: Successful Android APK run ID on main
         required: true
         type: string
       test_run:
@@ -53,12 +53,14 @@ jobs:
       - name: Download and verify tested APK
         shell: bash
         run: |
-          RELEASE_ARTIFACT_NAME=$(gh api "repos/$GH_REPO/actions/runs/$RELEASE_BUILD_RUN/artifacts" --jq '.artifacts[] | select(.name | startswith("ai-walking-guide-debug-")) | .name')
-          [[ "$RELEASE_ARTIFACT_NAME" =~ ^ai-walking-guide-debug-[0-9]+$ ]]
+          RELEASE_ARTIFACT_NAME=$(gh api "repos/$GH_REPO/actions/runs/$RELEASE_BUILD_RUN/artifacts" --jq '.artifacts[] | select(.name | startswith("ai-walking-guide-phone-")) | .name')
+          [[ "$RELEASE_ARTIFACT_NAME" =~ ^ai-walking-guide-phone-[0-9]+$ ]]
           gh run download "$RELEASE_BUILD_RUN" --name "$RELEASE_ARTIFACT_NAME" --dir package
           test -s package/CERTIFICATE.txt || { echo "Missing permanent signing certificate report"; exit 1; }
           EXPECTED_APK_SHA=$(awk '{print $1}' package/SHA256SUMS)
-          ACTUAL_APK_SHA=$(sha256sum package/app-debug.apk | awk '{print $1}')
+          APK_NAME="AI-Walking-Guide-$RELEASE_VERSION-build-${RELEASE_ARTIFACT_NAME##*-}.apk"
+          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
+          ACTUAL_APK_SHA=$(sha256sum "package/$APK_NAME" | awk '{print $1}')
           test "$EXPECTED_APK_SHA" = "$ACTUAL_APK_SHA"
           gh api "repos/$GH_REPO/contents/app/build.gradle.kts?ref=$RELEASE_TARGET_SHA" > source-build.json
           python3 - <<'PY'
@@ -67,10 +69,10 @@ jobs:
           assert re.search(r'versionName\s*=\s*"'+re.escape(os.environ['RELEASE_VERSION'])+r'"', source)
           PY
           mkdir -p dist
-          cp package/app-debug.apk "dist/ai-walking-guide-$RELEASE_VERSION.apk"
+          cp "package/$APK_NAME" "dist/$APK_NAME"
       - name: Write checksum
         working-directory: dist
-        run: sha256sum "ai-walking-guide-$RELEASE_VERSION.apk" > "ai-walking-guide-$RELEASE_VERSION.apk.sha256"
+        run: sha256sum "$APK_NAME" > "$APK_NAME.sha256"
       - name: Publish APK without a ZIP wrapper
         run: |
-          gh release create "v$RELEASE_VERSION" "dist/ai-walking-guide-$RELEASE_VERSION.apk" "dist/ai-walking-guide-$RELEASE_VERSION.apk.sha256" --target "$RELEASE_TARGET_SHA" --prerelease --title "AI Walking Guide $RELEASE_VERSION — APK для телефона" --notes-file "docs/RELEASE_$RELEASE_VERSION.md"
+          gh release create "v$RELEASE_VERSION" "dist/$APK_NAME" "dist/$APK_NAME.sha256" --target "$RELEASE_TARGET_SHA" --prerelease --title "AI Walking Guide $RELEASE_VERSION — APK для телефона" --notes-file "docs/RELEASE_$RELEASE_VERSION.md"
