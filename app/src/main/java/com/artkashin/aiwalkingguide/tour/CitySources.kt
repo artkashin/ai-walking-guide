@@ -40,6 +40,7 @@ internal class CitySources(json: String) {
 }
 
 internal fun Poi.sourceLabel() = when {
+    source.startsWith("guide-pack:") -> "Местная достопримечательность"
     source.startsWith("https://www.visitodense.dk/") -> "VisitOdense · Оденсе"
     source.startsWith("https://en.wikivoyage.org/") -> "Wikivoyage · Оденсе · CC BY-SA 4.0"
     else -> "Wikipedia · CC BY-SA"

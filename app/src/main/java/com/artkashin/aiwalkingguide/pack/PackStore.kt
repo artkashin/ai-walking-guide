@@ -97,6 +97,20 @@ internal class PackStore(private val dir: File) {
         } finally { stage.deleteRecursively() }
     }
 
+    suspend fun addCard(card: GuideCard): List<GuideCard> {
+        val merged = GuidePack.merge(read(), listOf(card))
+        val bytes = GuidePack.write(merged)
+        require(GuidePack.read(bytes) == merged)
+        dir.mkdirs()
+        val tmp = File.createTempFile("card-", ".tmp", dir)
+        try {
+            tmp.writeBytes(bytes)
+            currentCoroutineContext().ensureActive()
+            check(tmp.renameTo(index))
+        } finally { tmp.delete() }
+        return merged
+    }
+
     suspend fun export(output: OutputStream) {
         val cards = read()
         require(cards.isNotEmpty())

@@ -2,6 +2,7 @@ package com.artkashin.aiwalkingguide
 
 import android.Manifest
 import com.artkashin.aiwalkingguide.pack.linkedCard
+import com.artkashin.aiwalkingguide.pack.localNarration
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -216,7 +217,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     fun narrate(poi: Poi, length: String?) {
         val saved = s.savedNarrations.forPlace(poi)
         val ready = saved.any { it.lengthChoice == (length ?: s.detail) || (length == null && it.lengthChoice == null) }
-        if (s.replay || ready || guide.recordingDraft(poi, length ?: s.detail) != null || guide.cachedStory(poi, length ?: s.detail) != null) guide.narrate(poi, length = length)
+        if (s.replay || ready || s.localNarration(poi) != null || guide.recordingDraft(poi, length ?: s.detail) != null || guide.cachedStory(poi, length ?: s.detail) != null) guide.narrate(poi, length = length)
         else withAccess { guide.narrate(poi, length = length) }
     }
 
@@ -273,7 +274,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                             withAccess(guide::resume)
                         else guide.resume()
                     }, onPause = guide::pause, onStop = guide::stopPlayback, onSeek = guide::seekTo,
-                        onLength = s.selectedNarration?.takeIf { it.kind != "FOLLOW_UP" }?.poi?.let { place ->
+                        onLength = s.selectedNarration?.takeIf { it.kind !in setOf("FOLLOW_UP", "PACK", "PACK_TEXT") }?.poi?.let { place ->
                             { lengthSheet = place }
                         },
                         onText = if (s.selectedNarration?.text.isNullOrBlank()) null else { { textSheet = true } })
@@ -427,7 +428,9 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
             }
         }
     }
-    if (textSheet) ReadingDialog(s.selectedNarration?.title.orEmpty(), s.selectedNarration?.text.orEmpty(), { textSheet = false })
+    if (textSheet) ReadingDialog(s.selectedNarration?.title.orEmpty(), s.selectedNarration?.text.orEmpty(), { textSheet = false }) {
+        s.selectedNarration?.takeIf { it.kind == "FOLLOW_UP" }?.let { SavePlace(guide, s, it.id, it.text) }
+    }
     placeDetails?.let { place ->
         ReadingDialog(place.title, place.extract, { placeDetails = null }) {
             TextButton(onClick = { open(place.source) }) { Text(place.sourceLabel()) }
