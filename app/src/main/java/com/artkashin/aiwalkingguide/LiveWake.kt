@@ -1,0 +1,100 @@
+package com.artkashin.aiwalkingguide
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import com.artkashin.aiwalkingguide.voice.OfflineVoiceModel
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import org.vosk.LibVosk
+import org.vosk.Model
+import org.vosk.Recognizer
+import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+
+internal object WakePhrase {
+    const val grammar = """["окей лайв","окей лайф","[unk]"]"""
+    fun matches(result: JSONObject): Boolean {
+        val words = result.optJSONArray("result") ?: return false
+        if (words.length() != 2) return false
+        val first = words.optJSONObject(0) ?: return false
+        val second = words.optJSONObject(1) ?: return false
+        return first.optString("word") == "окей" && second.optString("word") in setOf("лайв","лайф") &&
+            first.optDouble("conf",0.0) >= 0.75 && second.optDouble("conf",0.0) >= 0.68 &&
+            second.optDouble("end",0.0) - first.optDouble("start",0.0) in 0.32..2.0
+    }
+}
+
+/** CPU-local recognizer. Never create a peer or a network request on this path. */
+internal class LiveWake(private val app: Context) {
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    private fun modelPath(): File {
+        val installed = OfflineVoiceModel(app)
+        if (installed.ready()) return installed.path
+        val name = "vosk-model-small-ru-0.22"
+        val root = File(app.noBackupFilesDir, "live-wake-v1")
+        val dir = File(root, name)
+        val ready = File(root, "ready")
+        if (ready.exists() && File(dir,"am/final.mdl").isFile) return dir
+        root.deleteRecursively()
+        root.mkdirs()
+        val zip = File(root, "voice.zip")
+        val hash = MessageDigest.getInstance("SHA-256")
+        java.security.DigestInputStream(app.assets.open("live-ru.zip"), hash).use { input ->
+            zip.outputStream().use { input.copyTo(it) }
+        }
+        check(hash.digest().joinToString("") { "%02x".format(it) } == OfflineVoiceModel.SHA)
+        ZipInputStream(zip.inputStream()).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                val out = File(root,entry.name)
+                require(out.canonicalPath.startsWith(root.canonicalPath + File.separator))
+                if (entry.isDirectory) out.mkdirs() else {
+                    out.parentFile?.mkdirs()
+                    out.outputStream().use { input.copyTo(it) }
+                }
+            }
+        }
+        zip.delete()
+        check(File(dir,"am/final.mdl").isFile)
+        ready.writeText("ok")
+        return dir
+    }
+
+    suspend fun listen(ready: () -> Unit) = withContext(Dispatchers.IO) {
+        lock.lock()
+        try {
+            LibVosk.vosk_set_log_level(-1)
+            Model(modelPath().path).use { model ->
+                Recognizer(model,16000f,WakePhrase.grammar).use { recognizer ->
+                    recognizer.setWords(true)
+                    ensureActive()
+                    check(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
+                    val min = AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+                    check(min>0)
+                    val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,
+                        AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(32000,min*2))
+                    try {
+                        recorder.startRecording()
+                        check(recorder.recordingState==AudioRecord.RECORDSTATE_RECORDING)
+                        withContext(Dispatchers.Main) { ready() }
+                        val frame = ShortArray(2400)
+                        while (isActive) {
+                            val count = recorder.read(frame,0,frame.size)
+                            check(count>0)
+                            if (recognizer.acceptWaveForm(frame,count) && WakePhrase.matches(JSONObject(recognizer.result))) break
+                        }
+                        ensureActive()
+                    } finally {
+                        runCatching { recorder.stop() }
+                        recorder.release()
+                    }
+                }
+            }
+        } finally { lock.unlock() }
+    }
+}

@@ -24,7 +24,7 @@ internal class GuidePreferences(private val preferences: SharedPreferences) {
     }
 }
 
-internal enum class InferenceBlocker { REPLAY, ACCOUNT, PLAN, MODEL_LOADING, MODEL, CREDITS }
+internal enum class InferenceBlocker { REPLAY, ACCOUNT, PLAN, MODEL_LOADING, MODEL }
 
 internal val GuideState.inferenceBlocker: InferenceBlocker?
     get() = when {
@@ -33,7 +33,6 @@ internal val GuideState.inferenceBlocker: InferenceBlocker?
         !planEnabled -> InferenceBlocker.PLAN
         modelsLoading && model.isBlank() -> InferenceBlocker.MODEL_LOADING
         model.isBlank() -> InferenceBlocker.MODEL
-        !creditsDisabled -> InferenceBlocker.CREDITS
         else -> null
     }
 

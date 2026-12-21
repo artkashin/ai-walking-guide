@@ -133,7 +133,7 @@ class PlaybackControllerTest {
         } finally { instrumentation.runOnMainSync{if(created)guide.release()};context.deleteDatabase(name) }
     }
 
-    @Test fun preferencesAreRestoredPerAccountWithoutPersistingBillingConsent() {
+    @Test fun preferencesAreRestoredPerAccount() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val context=instrumentation.targetContext
         val prefs=context.getSharedPreferences("process-recreation-fixture",android.content.Context.MODE_PRIVATE)
@@ -156,12 +156,10 @@ class PlaybackControllerTest {
                 try {
                     TourController(context,TourStore(context,dbName),::Audio).let { guide ->
                         guide.detail("Краткий")
-                        guide.billingConfirmed(true)
                         guide.release()
                     }
                     TourController(context,TourStore(context,dbName),::Audio).let { recreated ->
                         assertEquals("Краткий",recreated.state.value.detail)
-                        assertFalse(recreated.state.value.creditsDisabled)
                         recreated.release()
                     }
                 } finally { realPreferences.detail=previous }

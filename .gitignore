@@ -16,3 +16,5 @@ __pycache__/
 
 *.p12
 *.pass
+
+/app/src/main/assets/live-ru.zip

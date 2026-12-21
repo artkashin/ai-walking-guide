@@ -2,6 +2,22 @@ package com.artkashin.aiwalkingguide.tour
 
 import android.database.sqlite.SQLiteDatabase
 
+internal const val FIX_TTL_MS = 12_000L
+
+internal fun Position.isFresh(now: Long): Boolean =
+    fixElapsedRealtimeMs?.let { now - it in 0L..FIX_TTL_MS } == true
+
+internal fun GuideState.expirePosition(now: Long): GuideState =
+    if (!active || replay || position == null || position.isFresh(now)) this
+    else copy(position = null, previousFix = null, gpsUncertain = true, pois = emptyList(),
+        readyAhead = emptySet(), queueSize = 0, busy = false)
+
+internal fun needsNearbyRefresh(point: Position, origin: Position?, elapsed: Long): Boolean {
+    if (origin == null || elapsed >= 120_000L) return true
+    val moved = origin.distance(point)
+    return moved >= 150 || (elapsed >= 20_000L && moved >= 45)
+}
+
 internal data class TrackPoint(val position: Position, val startsSegment: Boolean, val time: Long)
 
 /** Use elapsed time for travel checks. Wall time is only for the journal. */
@@ -25,12 +41,12 @@ internal class WalkingFixes {
         var restart = last == null
         if (last != null) {
             val gap = now - last.fixElapsedRealtimeMs!!
-            if (gap > 30000 || recent.any { !plausible(it, p) }) {
+            if (gap > FIX_TTL_MS || recent.any { !plausible(it, p) }) {
                 // A second consistent fix is needed before reanchoring after a signal loss.
                 val candidate = pending
                 pending = p
                 if (candidate == null || now - candidate.fixElapsedRealtimeMs!! !in 2000..12000 ||
-                    !plausible(candidate, p) || gap <= 30000) return null
+                    !plausible(candidate, p) || gap <= FIX_TTL_MS) return null
                 restart = true
                 recent.clear()
             }

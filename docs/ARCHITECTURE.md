@@ -24,7 +24,7 @@ Reserved -> playing <-> paused -> completed; skip is terminal. Terminal states c
 
 Inference lists account-eligible models and uses only OAuth bearer tokens on the official Responses endpoint with store:false, stream:true and array input. No API key, unofficial backend, session-cookie extraction, credit purchase or billing fallback exists. Only response.completed permits narration. Incomplete/failed streams remain failed even after partial text. HTTP errors and usage exhaustion show bounded, non-sensitive messages. No response body or token is logged.
 
-The user approved implementing official subscription sign-in. Actual account consent still happens in the phone browser. Before AI requests, the UI requires the user to disable additional credit usage/automatic purchases in ChatGPT and confirm this. The client has no documented server-side switch to verify or enforce that setting; if it cannot be disabled, leave AI requests disabled. No claim of verified subscription entitlement is made without a real successful device request.
+Account consent happens in the phone browser. The app does not check or change credit settings. Live audio uses a separate project key. Search through the subscription never falls back to paid API search.
 
 ## Russian speech
 

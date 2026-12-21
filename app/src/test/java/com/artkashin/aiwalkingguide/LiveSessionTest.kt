@@ -1,0 +1,171 @@
+package com.artkashin.aiwalkingguide
+
+import com.artkashin.aiwalkingguide.tour.Position
+import com.artkashin.aiwalkingguide.tour.Poi
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class LiveSessionTest {
+    private val fake = "sk-" + "synthetic-only-for-unit-testing"
+    private val sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+
+    private val here = Position(55.39604,10.39274,6f,10000L)
+    private val museum = Poi("one","Музей",here,"Из коллекции гида","https://example.org",setOf("alias"))
+    private val park = museum.copy(id="two",title="Парк",aliases=emptySet(),position=here.copy(lat=here.lat+0.00015))
+
+    @Test fun requiresDistinctAccurateNearbyFixes() {
+        val arrivals=LiveArrivals()
+        fun fix(p:Position, t:Long)=arrivals.accept(p,t,emptyList(),listOf(museum),emptySet())
+        assertNull(fix(here,30000))
+        assertNull(fix(here.copy(accuracy=30f),10000))
+        assertNull(fix(here.copy(lat=here.lat+0.001),10000))
+        val inside=here.copy(fixElapsedRealtimeMs=14000L)
+        assertNull(fix(inside,14000))
+        assertNull(fix(inside,17000))
+        assertEquals(museum,fix(here.copy(fixElapsedRealtimeMs=18000L),18000))
+    }
+
+    @Test fun routeFirstThenSecondStopAfterStandbyWithoutDuplicates() {
+        val a=LiveArrivals()
+        fun step(t:Long)=a.accept(here.copy(fixElapsedRealtimeMs=t),t,listOf(park),
+            listOf(museum,museum.copy(id="alias",title="Museum",aliases=emptySet())),emptySet())
+        assertNull(step(10000))
+        assertEquals(park,step(14000))
+        a.resetFixes()
+        assertNull(step(18000))
+        assertNull(step(22000))
+        assertNull(step(46000))
+        assertEquals(museum,step(50000))
+        assertNull(step(85000))
+        assertNull(step(89000))
+    }
+
+    @Test fun excludedAliasesDoNotTrigger() {
+        val a=LiveArrivals()
+        for (t in listOf(10000L,14000L))
+            assertNull(a.accept(here.copy(fixElapsedRealtimeMs=t),t,listOf(museum),emptyList(),setOf("alias")))
+    }
+
+    @Test fun arrivalStartsStoryWithoutVoiceOrExactLocation() {
+        val body=LiveSession.create(LiveSession.client(),fake,sdp,"",LiveArrivals.card(museum)).request().body!!
+        val prompt=JSONObject(Buffer().also { body.writeTo(it) }.readUtf8()).getJSONObject("session")
+            .getJSONArray("input").getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text")
+        assertTrue(prompt.contains("Не жди вопроса") && prompt.contains(museum.extract))
+        assertFalse(prompt.contains("55.39604") || prompt.contains("Скажи «Слушаю»"))
+    }
+
+    @Test fun wakeGrammar() {
+        fun sample(word:String,confidence:Double)=JSONObject("""{"result":[{"word":"окей","conf":1.0,"start":0.2},{"word":"$word","conf":$confidence,"end":1.0}]}""")
+        assertTrue(WakePhrase.matches(sample("лайв",0.9)))
+        assertTrue(WakePhrase.matches(sample("лайф",0.79)))
+        assertFalse(WakePhrase.matches(sample("лайв",0.51)))
+        assertFalse(WakePhrase.matches(sample("гид",1.0)))
+        assertFalse(WakePhrase.matches(JSONObject()))
+    }
+
+    @Test fun routeAndCatalogueWithoutCoordinates() {
+        val p = com.artkashin.aiwalkingguide.tour.Position(55.39781,10.39201,10f,1000L)
+        val poi=com.artkashin.aiwalkingguide.tour.Poi("test","Бумажный кораблик",p,"Факты гида","https://example.org")
+        val s=com.artkashin.aiwalkingguide.tour.GuideState(active=true,position=p,goals=listOf(poi))
+        val shared=LiveGuide.context(s,emptyList(),emptyList(),"",true,2000L).toString()
+        assertTrue(shared.contains("Факты гида") && shared.contains("distance_m"))
+        assertFalse(shared.contains("55.39781"))
+        assertFalse(LiveGuide.context(s,emptyList(),emptyList(),"",true,41000L).toString().contains("distance_m"))
+        assertFalse(LiveGuide.context(s,emptyList(),emptyList(),"",false,2000L).toString().contains("кораблик"))
+        assertTrue(LiveGuide.context(s,listOf(poi to listOf("Paper Boat")),emptyList(),"расскажи про бумажный кораблик",false,2000L).toString().contains("Факты гида"))
+    }
+
+    @Test fun previousChurchDoesNotFollowTheVisitorToCoworking() {
+        val office = Position(55.403289,10.398307,8f,20000L)
+        val church = museum.copy(title="Sankt Albani Kirke",position=Position(55.395,10.392))
+        val coworking = park.copy(title="Coworking Plus",position=office)
+        val s = com.artkashin.aiwalkingguide.tour.GuideState(active=true,position=office,current=church,
+            goals=listOf(church),pois=listOf(church))
+        fun context(time:Long, q:String="", state:com.artkashin.aiwalkingguide.tour.GuideState=s) =
+            LiveGuide.context(state,listOf(coworking to emptyList()),emptyList(),q,true,time)
+        assertFalse(context(21000).toString().contains("Albani"))
+        assertTrue(LiveGuide.asksWhere("Где я сейчас?"))
+        assertEquals("Coworking Plus", LiveGuide.nearby(context(21000,"Где я сейчас?"))?.getString("title"))
+        assertNull(LiveGuide.nearby(context(32001)))
+        assertNull(LiveGuide.nearby(context(21000,state=s.copy(gpsUncertain=true))))
+        assertNull(LiveGuide.nearby(context(21000,state=s.copy(replay=true))))
+        assertNull(LiveGuide.nearby(context(21000,state=s.copy(position=office.copy(accuracy=33f)))))
+        assertNull(LiveGuide.position(true,office,null,32001L))
+        assertTrue(context(21000,"расскажи про Albani").toString().contains("Albani"))
+        assertEquals("Coworking Plus",LiveGuide.nearby(context(21000,"расскажи про Albani"))?.getString("title"))
+    }
+
+    @Test fun locationIsOptInFreshAndDirectionIsConditional() {
+        val p = com.artkashin.aiwalkingguide.tour.Position(55.39781,10.39201,6f,20000L)
+        val before=p.copy(lon=p.lon-0.0005,fixElapsedRealtimeMs=4000L)
+        assertNull(LiveGuide.position(false,p,before,21000L))
+        assertNull(LiveGuide.position(true,p,before,51000L))
+        assertNull(LiveGuide.position(true,p.copy(accuracy=70f),before,21000L))
+        assertNull(LiveGuide.position(true,p,null,19000L))
+        val fix=LiveGuide.position(true,p,before,21000L)!!
+        assertEquals(90,fix.getInt("movement_degrees"))
+        assertEquals(6,fix.getInt("accuracy_m"))
+        assertFalse(LiveGuide.position(true,p,p.copy(fixElapsedRealtimeMs=3000L),21000L)!!.has("movement_degrees"))
+    }
+
+    @Test fun groundedSearch() {
+        val req=LiveGuide.search(LiveSession.client(),fake,"Часы работы?","Музей").request()
+        assertEquals("https://api.openai.com/v1/responses",req.url.toString())
+        val body=JSONObject(Buffer().also { req.body!!.writeTo(it) }.readUtf8())
+        assertFalse(body.getBoolean("store"))
+        assertEquals("web_search",body.getJSONArray("tools").getJSONObject(0).getString("type"))
+        assertEquals(1,body.getInt("max_tool_calls"))
+        val result=JSONObject("""{"output":[{"type":"web_search_call","status":"completed"},{"type":"message","content":[{"type":"output_text","text":"Ответ","annotations":[{"type":"url_citation","url":"https://example.org"}]}]}]}""")
+        assertEquals("Ответ",LiveGuide.parse(result).getString("text"))
+        result.getJSONArray("output").remove(0)
+        assertThrows(IllegalStateException::class.java) { LiveGuide.parse(result) }
+    }
+
+    @Test fun onlyProjectSecrets() {
+        assertTrue(LiveSession.valid(fake))
+        for (invalid in listOf("", "1234567890123456", "https://example.org#$fake", "$fake\nextra", "sk-admin-$fake"))
+            assertFalse(LiveSession.valid(invalid))
+    }
+
+    @Test fun nativeRequestAndResponse() {
+        val client = LiveSession.client()
+        assertFalse(client.followRedirects)
+        assertFalse(client.retryOnConnectionFailure)
+        val call = LiveSession.create(client.newBuilder().addInterceptor { chain ->
+            val req = chain.request()
+            assertEquals("https://api.openai.com/v1/live/sessions", req.url.toString())
+            assertEquals("POST", req.method)
+            assertEquals("Bearer $fake", req.header("Authorization"))
+            val body = Buffer().also { req.body!!.writeTo(it) }.readUtf8()
+            assertFalse(body.contains(fake))
+            val obj = JSONObject(body)
+            val session = obj.getJSONObject("session")
+            assertEquals("gpt-live-1.2",session.getString("model"))
+            assertFalse(session.getBoolean("store"))
+            assertEquals("client",session.getJSONObject("delegation").getString("type"))
+            assertEquals("webrtc",obj.getJSONObject("transport").getString("type"))
+            assertEquals(sdp,obj.getJSONObject("transport").getString("sdp"))
+            Response.Builder().protocol(Protocol.HTTP_1_1).request(req).message("Created").code(201)
+                .body(JSONObject().put("transport",JSONObject().put("sdp",sdp)).toString().toResponseBody()).build()
+        }.build(), fake, sdp)
+        assertEquals(sdp, LiveSession.exchange(call))
+    }
+
+    @Test fun providerErrorsAreRedacted() {
+        for (status in listOf(201,302,400,401,403,429,500)) {
+            val client = LiveSession.client().newBuilder().addInterceptor {
+                Response.Builder().protocol(Protocol.HTTP_1_1).request(it.request()).message(fake).code(status)
+                    .body(fake.toResponseBody()).build()
+            }.build()
+            val error = assertThrows(LiveFailure::class.java) {
+                LiveSession.exchange(LiveSession.create(client,fake,sdp))
+            }
+            assertFalse(error.message!!.contains(fake))
+        }
+    }
+}

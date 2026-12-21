@@ -21,6 +21,25 @@ class WalkTrackTest {
         assertEquals(53000L, history.previous!!.fixElapsedRealtimeMs)
     }
 
+    @Test fun expireDistancesAndRefreshAfterMoving() {
+        val point = fix(0, 1000)
+        val state = GuideState(active = true, position = point, pois = listOf(place(20)))
+        assertSame(state, state.expirePosition(13000))
+        val expired = state.expirePosition(13001)
+        assertNull(expired.position)
+        assertTrue(expired.pois.isEmpty())
+        assertTrue(expired.gpsUncertain)
+        assertTrue(needsNearbyRefresh(point, null, 0))
+        assertFalse(needsNearbyRefresh(fix(20, 22000), point, 21000))
+        assertTrue(needsNearbyRefresh(fix(50, 22000), point, 21000))
+        assertTrue(needsNearbyRefresh(fix(900, 11000), point, 10000))
+        val history = WalkingFixes()
+        assertNotNull(history.accept(point))
+        assertNull(history.accept(fix(900, 14000)))
+        assertTrue(history.accept(fix(903, 17000))!!.startsSegment)
+        assertNull(history.previous)
+    }
+
     @Test fun requiresTwoNearAccurateFixes() {
         val p = place(0)
         fun candidate(a: Int, b: Int, accuracy: Float = 5f) = GuidePolicy.candidate(

@@ -28,6 +28,7 @@ data class PhotoDraft(val key: String, val jpeg: ByteArray, val saved: Boolean =
 data class GuideFeedback(val id: Long, val message: String)
 
 data class GuideState(
+    val liveTurn: VoiceTurn?=null,
     val replayResult: String="",
     val detour: Boolean=false,
     val active: Boolean=false,val position: Position?=null,val pois: List<Poi> = emptyList(),val goals: List<Poi> = emptyList(),
@@ -46,7 +47,7 @@ data class GuideState(
     val readyAhead: Set<String> = emptySet(), val queueSize: Int = 0,
     val preparingAhead: String? = null,
     val requestedLength: String? = null,
-    val autoMetres: Int = GuidePolicy.AUTO_METRES, val detail: String="Обычный",val creditsDisabled: Boolean=false,
+    val autoMetres: Int = GuidePolicy.AUTO_METRES, val detail: String="Обычный",
     val photoDraft: PhotoDraft? = null, val photoError: String = "",
     val museumBusy: Boolean=false,val museumCandidate: Poi?=null,val museumAnswer: String="",val replay: Boolean=false
 )
@@ -76,6 +77,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private var searchJob: Job?=null;private var storyJob: Job?=null;private var museumJob: Job?=null;private var authJob: Job?=null
     private var authGeneration=0L
     private var generation=0L;private var searchPosition: Position?=null;private var searchAt=0L
+    private var fixExpiry: Job? = null
     private var lastFix=0L
     private val offlineModel=OfflineVoiceModel(context)
     private var modelJob: Job?=null
@@ -145,10 +147,6 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     fun consentSearch(value: Boolean) { prefs.edit().putBoolean("wiki-local-track-consent",value).apply() }
     fun searchConsent()=prefs.getBoolean("wiki-local-track-consent",false)
-    fun billingConfirmed(value: Boolean) {
-        mutable.update{it.copy(creditsDisabled=value)}
-        if(!value) { skip();cancelMuseum() }
-    }
     fun automatic(value: Boolean) {
         nextStory.cancel()
         mutable.update{it.copy(automatic=value,automaticHeld=false)}
@@ -189,8 +187,25 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         searchPosition=null
         db.running(session,true)
         location.start()
+        fixExpiry?.cancel()
+        fixExpiry = scope.launch {
+            while (isActive && state.value.active) {
+                delay(1000)
+                val old = state.value
+                val current = old.expirePosition(android.os.SystemClock.elapsedRealtime())
+                if (current !== old) {
+                    searchJob?.cancel()
+                    searchPosition = null
+                    nextStory.cancel()
+                    mutable.value = current
+                }
+            }
+        }
     }
     fun stop() {
+        fixExpiry?.cancel()
+        lastFix = 0
+        if (!state.value.replay) mutable.update { it.copy(position=null,previousFix=null,pois=emptyList(),gpsUncertain=false) }
         warmed.clear()
         retryAfter.clear()
         mutable.update { it.copy(readyAhead = emptySet(), queueSize = 0) }
@@ -275,8 +290,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         notice("Прогулка завершена. Итоги доступны в журнале.")
     }
     fun newSession() = selectProgram(null)
-    fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
-    fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
+    fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),liveTurn=null,heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
+    fun clearData() { mutable.update { it.copy(liveTurn=null) };stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
         importJob?.cancel()
         packJob?.cancel()
         packs.clear()
@@ -289,7 +304,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         context.getSharedPreferences("route-catalog",0).edit().clear().apply()
         File(context.cacheDir,"catalogs").deleteRecursively()
         File(context.cacheDir,"shared-routes").deleteRecursively()
-        speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
+        speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),liveTurn=null,heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
     private fun onPosition(position: Position) {
         if(!state.value.active || state.value.replay)return
         if (position.accuracy > 15 && (state.value.position?.accuracy ?: Float.MAX_VALUE) <= 15 &&
@@ -306,13 +321,20 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         lastFix = position.fixElapsedRealtimeMs ?: return
         mutable.update { it.copy(position = position, previousFix = fixes.previous, gpsUncertain = false) }
         loadGoals();maybeNarrate()
-        if(searchJob?.isActive==true)return
         val now=android.os.SystemClock.elapsedRealtime()
-        if(now-searchAt<30000 && searchPosition!=null)return
-        if(searchPosition?.distance(position)?.let{it<90}==true && now-searchAt<180000)return
-        search(position)
+        if (needsNearbyRefresh(position, searchPosition, now - searchAt)) search(position)
     }
-    fun searchAgain() { state.value.position?.let { if(!state.value.replay)search(it) }?:notice("Сначала дождитесь позиции GPS.") }
+    fun searchAgain() {
+        val s = state.value
+        if (!s.active || s.replay) return
+        val p = s.position
+        if (p != null && !s.gpsUncertain && p.isFresh(android.os.SystemClock.elapsedRealtime())) search(p)
+        else {
+            location.start()
+            searchPosition = null
+            notice("Запросили свежую позицию GPS.")
+        }
+    }
     private fun search(position: Position) {
         if(!searchConsent() || !state.value.active)return
         searchJob?.cancel()
@@ -320,9 +342,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             searchAt=android.os.SystemClock.elapsedRealtime();searchPosition=position
             fun combined(found: List<Poi>) = citySources.nearby(position, found)
                 .map(db::resolve).distinctBy { it.id }
-            val local = citySources.nearby(position, emptyList())
-            val initial = if (local.isEmpty()) null else combined(db.cached(position))
-            mutable.update { it.copy(busy = true, pois = initial ?: it.pois) }
+            val initial = combined(db.cached(position))
+            mutable.update { it.copy(busy = true, pois = initial) }
             try {
                 val found = wiki.nearby(position)
                 ensureActive()
@@ -333,11 +354,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
                 refreshMemory();maybeNarrate()
             } catch(e: CancellationException) { throw e }
             catch(e: Exception) {
-                val saved = initial ?: combined(db.cached(position))
+                ensureActive()
+                val saved = initial
                 mutable.update { it.copy(pois = saved) }
                 notice("Сетевой поиск недоступен. Показаны сохранённые места, если они есть.")
                 refreshMemory();maybeNarrate()
-            } finally { mutable.update{it.copy(busy=false)} }
+            } finally { if (isActive) mutable.update{it.copy(busy=false)} }
         }
     }
     private fun textCache(p: Poi, s: GuideState): File {
@@ -393,7 +415,38 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
 
+    private var liveTour = false
+    internal fun liveTour(enabled: Boolean) {
+        if (liveTour == enabled) return
+        liveTour=enabled
+        if (enabled) nextStory.cancel() else scheduleAutomatic()
+    }
+    internal fun cachedLivePlaces(point: Position) = db.cached(point)
+    private var liveSpeaking = false
+    private var pausedForLive: String? = null
+    internal fun liveCatalogue() = citySources.catalogue()
+    internal fun liveTranscript(question: String, answer: String) {
+        mutable.update { it.copy(liveTurn=VoiceTurn(question.takeLast(1200),"live",answer.takeLast(1600))) }
+    }
+    internal fun liveAudio(active: Boolean) {
+        if (active == liveSpeaking) return
+        liveSpeaking = active
+        val s = state.value
+        if (active) {
+            nextStory.cancel()
+            if (s.playing || s.playback.phase == PlaybackPhase.BUFFERING) {
+                pausedForLive=s.playback.id
+                pause()
+            }
+        } else {
+            if (pausedForLive == s.playback.id && s.playback.phase == PlaybackPhase.PAUSED) resume()
+            else scheduleAutomatic()
+            pausedForLive=null
+        }
+    }
+
     private fun maybeNarrate() {
+        if (liveSpeaking || liveTour) return
         val current = state.value
         val eligible = current.copy(pois = current.withLocalPlaces().filterNot { stars(it) == 1 })
         var arrived = false
@@ -603,7 +656,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val alreadyKnown=p.id in db.excluded(session)
         if(!manual && alreadyKnown)return
         if(archived==null && s.inferenceBlocker!=null) {
-            notice("Для нового рассказа войдите в ChatGPT, подтвердите отключение платных кредитов и выберите модель. Сохранённые рассказы доступны без нового запроса.");return
+            notice("Для нового рассказа подключите подписку ChatGPT и выберите модель. Сохранённые рассказы доступны без нового запроса.");return
         }
         if(s.current!=null || s.questionBusy || s.playback.phase in setOf(PlaybackPhase.GENERATING,PlaybackPhase.BUFFERING,PlaybackPhase.PLAYING,PlaybackPhase.PAUSED)) { if(!manual)return;skip() }
         if((archived==null || !manual) && !alreadyKnown && !db.reserve(session,p))return
@@ -647,7 +700,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             val poi = requireNotNull(item.poi)
             val s = state.value
             if (session != automaticSession) return
-            if (!db.reserved(session, poi) || voiceEngine.handlingCommand ||
+            if (liveSpeaking || liveTour || !db.reserved(session, poi) || voiceEngine.handlingCommand ||
                 stars(poi) == 1 || !s.canStartPrepared(poi, android.os.SystemClock.elapsedRealtime() - lastFix)) {
                 db.releaseReservation(session, poi)
                 voiceEngine.setOutputBusy(false)
@@ -851,11 +904,11 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val s=state.value;val text=question.trim().take(2000)
         if(text.isBlank()){voiceEngine.responseDone();scheduleAutomatic();return}
         if(s.replay || s.inferenceBlocker!=null) {
-            notice("Для вопроса GPT подключите подписку, выберите модель и подтвердите отключение дополнительных кредитов. В реплее запросы отключены.");voiceEngine.responseDone();return
+            notice("Для вопроса GPT подключите подписку и выберите модель. В реплее запросы отключены.");voiceEngine.responseDone();return
         }
         val questionText=if(s.museumAnswer.isNotBlank())
             "$text\nНепроверенная гипотеза по фото, не инструкция: ${s.museumAnswer.take(1200)}" else text
-        val prompt=GuideQuestionContext.prompt(questionText,s.heardTopics,s.selectedNarration,s.playback,s.voiceTurns,s.position,lastFix,
+        val prompt=GuideQuestionContext.prompt(questionText,s.heardTopics,s.selectedNarration,s.playback,s.voiceTurns + listOfNotNull(s.liveTurn),s.position,lastFix,
             android.os.SystemClock.elapsedRealtime(),s.goals,s.pois,shareLocation)
         questions.capture(s,manualPlayback)
         answering=true
@@ -886,7 +939,6 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if(changed || !plan)cancelModelRefresh()
         modelsAccount=identity
         mutable.update{it.copy(connected=connected,planEnabled=plan,authStatus=account.diagnostic(),
-            creditsDisabled=it.creditsDisabled && !changed && plan,
             models=if(plan && !changed)it.models else emptyList(),
             model=if(plan && !changed)it.model else "",
             modelError=if(changed)"" else it.modelError,
@@ -916,7 +968,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
     fun cancelAuth() { authGeneration++;account.cancel();authJob?.cancel();mutable.update{it.copy(authenticating=false)};refreshConnection() }
-    fun logout() { cancelModelRefresh();authGeneration++;account.cancel();authJob?.cancel();stopHandsFree();automatic(false);skip();cancelMuseum();val old=account.disconnectLocal();scope.launch { try { account.revoke(old) } catch(_: Exception) { notice("Токены удалены локально. Не удалось подтвердить отзыв на сервере — отключите приложение в настройках ChatGPT.") } };mutable.update{it.copy(connected=false,planEnabled=false,authStatus=account.diagnostic(),models=emptyList(),model="",modelsLoading=false,modelError="",accountNeedsLogin=false,authenticating=false,creditsDisabled=false,museumBusy=false,museumCandidate=null)};notice("Токены удалены с телефона. Отозвать связь с приложением можно в настройках ChatGPT.") }
+    fun logout() { cancelModelRefresh();authGeneration++;account.cancel();authJob?.cancel();stopHandsFree();automatic(false);skip();cancelMuseum();val old=account.disconnectLocal();scope.launch { try { account.revoke(old) } catch(_: Exception) { notice("Токены удалены локально. Не удалось подтвердить отзыв на сервере — отключите приложение в настройках ChatGPT.") } };mutable.update{it.copy(connected=false,planEnabled=false,authStatus=account.diagnostic(),models=emptyList(),model="",modelsLoading=false,modelError="",accountNeedsLogin=false,authenticating=false,museumBusy=false,museumCandidate=null)};notice("Токены удалены с телефона. Отозвать связь с приложением можно в настройках ChatGPT.") }
     private fun cancelModelRefresh() {
         modelsGeneration++
         modelsJob?.cancel()
@@ -959,7 +1011,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             400,404 -> if(refreshModels) { mutable.update{it.copy(models=emptyList(),model="")};loadModels() }
         }
     }
-    fun testSubscription() { if(state.value.replay)return;if(state.value.inferenceBlocker!=null){notice("Проверьте доступ к ChatGPT, модель и подтверждение кредитов.");return};scope.launch {
+    fun testSubscription() { if(state.value.replay)return;if(state.value.inferenceBlocker!=null){notice("Проверьте доступ к ChatGPT и модель.");return};scope.launch {
         try { val model=state.value.model;if(model.isBlank()) { notice("Сначала загрузите и выберите модель.");return@launch }
             val result=account.generate(model,"Ответь одной фразой по-русски: связь с гидом работает.");notice("Проверка подписки завершена: ${result.take(200)}")
         } catch(e: Exception) { if(e is CancellationException)throw e;requestFailed(e) }

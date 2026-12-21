@@ -1,0 +1,161 @@
+// Run from the repository root with Node 20+, Playwright and Chromium.
+// A second local WebRTC peer replaces OpenAI. All audio/video is synthetic.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+(async () => {
+  const browser = await chromium.launch({
+    ...(process.env.CHROMIUM ? {executablePath:process.env.CHROMIUM} : {}),
+    args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']
+  });
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:740}});
+    page.setDefaultTimeout(8500);
+    page.on('console', m=>console.log(m.text().slice(0,200)));
+    const errors = [];
+    page.on('pageerror', e => {console.error(e.message);errors.push(e.message)});
+    await page.route('**/*', route => route.fulfill({path:path.resolve('app/src/main/assets/live/walk.html'),contentType:'text/html'}));
+    await page.addInitScript(()=>{
+      window.events = [];
+      window.stopped = 0;
+      window.offers = 0;
+      window.Walk = {
+        forgetKey(){window.keyState(false)}, savePlace(){window.saved=true},
+        back(){}, done(){window.stopped++},
+        nearby(){return 'Odense Slot'},
+        connected(id){window.connectedId=id},
+        requestStart(...args) {window.flags=args;window.waiting('локально')},
+        disarm(){window.disarmed('выключено')},
+        transcript(id,user,delta){window.received=[id,user,delta]},
+        delegate(id,token){window.guideResult(id,JSON.stringify({token,place:{title:'Музей',facts:'из базы гида',source:'https://example.org'}}))},
+        async offer(id, sdp) {
+          if(arguments.length!==2 || !sdp.startsWith('v=0')) throw Error('Unexpected bridge arguments');
+          window.offers++;
+          if(id===1) return window.answer(id,'','Ключ отклонён');
+          const other = window.other = new RTCPeerConnection();
+          other.ondatachannel = ({channel})=>{
+            window.label = channel.label;
+            channel.onmessage = ({data})=>{
+              const msg = JSON.parse(data); window.events.push(msg);
+              if(msg.type==='session.close') channel.send(JSON.stringify({type:'session.closed', usage:{seconds:18}}));
+            };
+            channel.send(JSON.stringify({type:'session.started'}));
+          };
+          await other.setRemoteDescription({type:'offer',sdp});
+          await other.setLocalDescription(await other.createAnswer());
+          if(other.iceGatheringState!=='complete') await new Promise(resolve=>{
+            other.onicegatheringstatechange=()=>{if(other.iceGatheringState==='complete')resolve()};
+          });
+          await window.answer(id,other.localDescription.sdp,'');
+        }
+      };
+    });
+    await page.goto('https://appassets.androidplatform.net/');
+    assert.equal(await page.evaluate(()=>window.offers),0);
+    assert.equal(await page.locator('input[type=password]').count(),0);
+    assert(await page.isDisabled('#start'));
+    assert.equal(await page.locator('#agree').count(),0);
+    await page.evaluate(()=>keyState(false));
+    assert.equal(await page.innerText('#start'),'Ввести ключ');
+    assert(await page.isChecked('#pocket'));
+    await page.check('#web');
+    assert(await page.isChecked('#plan'));
+    assert(!(await page.isChecked('#api')));
+    await page.uncheck('#web');
+    await page.click('#start');
+    assert(await page.isVisible('#standby'));
+    assert.equal(await page.evaluate(()=>current),null);
+    await page.evaluate(()=>window.beginWalk(window.offers+1));
+    await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ключ отклонён');
+    assert(await page.isEnabled('#start'));
+    await page.evaluate(()=>keyState(true));
+    assert.equal(await page.innerText('#start'),'Включить ожидание');
+    assert(await page.isEnabled('#start'));
+    await page.check('#places');
+    await page.click('#start');
+    assert(await page.isVisible('#standby'));
+    assert.equal(await page.evaluate(()=>current),null);
+    await page.evaluate(()=>window.beginWalk(window.offers+1));
+    await page.waitForFunction(()=>window.label && document.querySelector('#status').innerText.includes('Гид слушает'),null,{timeout:8500});
+    assert.equal(await page.evaluate(()=>window.label),'oai-events');
+    assert.equal(await page.evaluate(()=>current.cam == null),true);
+    await page.evaluate(()=>gpsUpdate(current.id,JSON.stringify({current_location:{latitude:55.38}})));
+    assert.equal(await page.evaluate(()=>events.some(e=>e.content?.includes('55.38'))),false);
+    await page.evaluate(()=>{
+      by('gps').checked=true;
+      gpsUpdate(current.id,JSON.stringify({current_location:{latitude:55.38,accuracy_m:6}}));
+      by('landmark').textContent='Albani Kirke';
+      gpsUpdate(current.id,JSON.stringify({current_location:{latitude:55.403289,accuracy_m:7},nearest:'Coworking Plus',distance_m:4}));
+    });
+    assert.match(await page.innerText('#gpsStatus'),/Coworking Plus/);
+    assert.equal(await page.innerText('#landmark'),'');
+    await page.evaluate(()=>gpsUpdate(current.id,JSON.stringify({current_location:null,nearest:null})));
+    assert.match(await page.innerText('#gpsStatus'),/жду свежую позицию/);
+    await page.waitForFunction(()=>events.some(e=>e.content?.includes('Coworking Plus')));
+    await page.waitForFunction(()=>events.some(e=>e.type==='session.thinking.append' && e.content.includes('55.38')));
+    await page.waitForFunction(()=>events.some(e=>e.type==='session.thinking.append' && e.content.includes('current_location":null')));
+    if(await page.isEnabled('#camera')){
+      await page.click('#camera');
+      await page.waitForSelector('#preview:visible',{timeout:4000});
+      await page.evaluate(()=>{window.track=current.cam});
+      assert(await page.evaluate(()=>track.getSettings().width <= 640 && track.getSettings().frameRate <= 10));
+      await page.evaluate(()=>setHidden(true));
+      await page.waitForFunction(()=>window.track.readyState==='ended');
+      await page.evaluate(()=>setHidden(false));
+      assert(await page.isHidden('#preview'));
+      await page.evaluate(()=>livePulse(2));
+      assert(await page.isDisabled('#camera'));
+      await page.evaluate(()=>livePulse(0));
+      assert(await page.isEnabled('#camera'));
+      console.log('Camera enabled and stopped');
+    } else console.log('Audio only, Chromium H.264 unavailable');
+    await page.evaluate(()=>{
+      window.mic=current.mic.getAudioTracks()[0];
+      onEvent(current,{type:'session.input_transcript.delta',delta:'Расскажи о музее'});
+      onEvent(current,{type:'session.delegation.created',delegation:{id:'test-id',target:'client'}});
+    });
+    assert.deepEqual(await page.evaluate(()=>window.received),[2,true,'Расскажи о музее']);
+    assert.match(await page.innerText('#lookup'),/из базы гида/);
+    await page.waitForFunction(()=>events.some(e=>e.type==='session.commentary.append' && e.delegation_id==='test-id'));
+    await page.evaluate(()=>{
+      guideResult(current.id,JSON.stringify({token:'web-id',web:{text:'Фабрика',urls:['https://coworkingplus.dk/om-os/']}}));
+      onEvent(current,{type:'session.output_transcript.delta',delta:'Рассказ'});
+    });
+    await page.waitForFunction(()=>events.some(e=>e.delegation_id==='web-id' && e.content.includes('coworkingplus.dk')));
+    await page.evaluate(()=>guideResult(current.id,JSON.stringify({token:'long-search',
+      web:{text:'Старинная фабрика. '.repeat(45)+'Завтрак',urls:['https://example.org/'+'x'.repeat(800)]}})));
+    await page.waitForFunction(()=>events.some(e=>e.delegation_id==='long-search' && e.type==='session.commentary.append'));
+    const parts=await page.evaluate(()=>events.filter(e=>e.delegation_id==='long-search'));
+    assert(parts.length>1 && parts.every(e=>Buffer.byteLength(e.content)<=500));
+    assert.equal(parts.filter(e=>e.type==='session.commentary.append').length,1);
+    assert(parts[0].content.includes('example.org') && parts.at(-1).content.includes('Завтрак'));
+    await page.click('#savePlace');
+    assert(await page.evaluate(()=>window.saved));
+    await page.evaluate(()=>returnToStandby('тишина'));
+    await page.waitForFunction(()=>window.stopped===2);
+    assert.equal(await page.evaluate(()=>window.mic.readyState),'ended');
+    assert.equal(await page.evaluate(()=>events.filter(e=>e.type==='session.close').length),1);
+    assert.match(await page.innerText('#status'),/18 с/);
+    assert.equal(await page.evaluate(()=>window.offers),2);
+    assert(await page.isVisible('#standby'));
+    await page.evaluate(()=>window.beginWalk(3,'Музей'));
+    await page.waitForFunction(()=>window.connectedId===3);
+    await page.evaluate(()=>{current.promptAt=1; livePulse(0);livePulse(0)});
+    await page.waitForFunction(()=>events.some(e=>e.content?.includes('Музей') && e.content.includes('Начни рассказ')));
+    await page.evaluate(()=>nextStop(3,JSON.stringify({title:'Кораблик',facts:'Факт'})));
+    await page.waitForFunction(()=>events.some(e=>e.content?.includes('Кораблик')));
+    assert.equal(await page.evaluate(()=>events.filter(e=>e.content?.includes('Начни рассказ')).length),1);
+    assert.equal(await page.evaluate(()=>window.offers),3);
+    assert(await page.isHidden('#savePlace'));
+    await page.evaluate(()=>returnToStandby('тишина'));
+    await page.waitForFunction(()=>window.stopped===3);
+    await page.click('#disarm');
+    await page.check('#auto');
+    assert(await page.isEnabled('#start'));
+    await page.click('#forget');
+    assert.equal(await page.innerText('#start'),'Ввести ключ');
+    assert(await page.isHidden('#forget'));
+    assert.deepEqual(errors,[]);
+    console.log('PASS: no payment checkbox, denial, WebRTC, speech and delegated lookup, return to standby, final usage and cleanup.');
+  } finally {await browser.close()}
+})().catch(err=>{console.error(err);process.exitCode=1});

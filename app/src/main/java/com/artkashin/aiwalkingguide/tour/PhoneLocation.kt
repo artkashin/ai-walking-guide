@@ -11,9 +11,12 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import android.os.SystemClock
 
-class PhoneLocation(context: Context,private val update: (Position)->Unit,private val problem: (String)->Unit): LocationListener {
+class PhoneLocation(context: Context,private val update: (Position)->Unit,private val problem: (String)->Unit, private val allowTestLocations: Boolean = false): LocationListener {
     private val app=context.applicationContext
     private val manager=app.getSystemService(LocationManager::class.java)
+    private var subscribedAt = Long.MAX_VALUE
+    private var lastStamp = 0L
+    private var warnedMock = false
     fun start() {
         stop()
         val fine=ContextCompat.checkSelfPermission(app,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
@@ -22,16 +25,25 @@ class PhoneLocation(context: Context,private val update: (Position)->Unit,privat
         try {
             val providers=manager.getProviders(true).filter{it==LocationManager.NETWORK_PROVIDER || (fine && it==LocationManager.GPS_PROVIDER)}
             if(providers.isEmpty()) { problem("Включите геолокацию в настройках телефона.");return }
+            subscribedAt = SystemClock.elapsedRealtimeNanos()
+            lastStamp = 0L
+            warnedMock = false
             providers.forEach{manager.requestLocationUpdates(it,3000,0f,this,Looper.getMainLooper())}
         } catch(_: SecurityException) { problem("Разрешение геолокации отозвано.") }
     }
-    fun stop() { manager.removeUpdates(this) }
+    fun stop() { subscribedAt = Long.MAX_VALUE; manager.removeUpdates(this) }
     override fun onLocationChanged(location: Location) {
         // No last-known or stale fixes are used to trigger a story.
+        if (location.elapsedRealtimeNanos < subscribedAt || location.elapsedRealtimeNanos <= lastStamp) return
         val age=(SystemClock.elapsedRealtimeNanos()-location.elapsedRealtimeNanos)/1_000_000
-        if(age !in 0..30000 || !location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy<=0)return
+        if(age !in 0..FIX_TTL_MS || !location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy<=0)return
         if(!location.latitude.isFinite() || !location.longitude.isFinite() || location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0)return
-        if(location.isFromMockProvider) problem("Используется тестовый источник геолокации.")
+        if (location.isFromMockProvider && !allowTestLocations) {
+            if (!warnedMock) problem("Тестовая геолокация отключена. Ждём GPS телефона.")
+            warnedMock = true
+            return
+        }
+        lastStamp = location.elapsedRealtimeNanos
         update(Position(location.latitude,location.longitude,location.accuracy,location.elapsedRealtimeNanos/1_000_000))
     }
     override fun onProviderDisabled(provider: String) { problem("Источник геолокации отключён. Ожидаем новую позицию.") }

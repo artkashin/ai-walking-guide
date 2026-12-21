@@ -17,8 +17,11 @@ android {
         manifestPlaceholders["returnScheme"] = "aiwalkingguide"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.4.0"
+        versionCode = 7
+        versionName = "0.5.0" + providers.gradleProperty("phoneBuild").orNull?.let { number ->
+            require(number.matches(Regex("[0-9]+")))
+            "-build-$number"
+        }.orEmpty()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     if (providers.gradleProperty("voiceModelSmoke").isPresent) {
@@ -27,6 +30,10 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+    // The signed personal build can accept a user-supplied key in memory.
+    if (providers.gradleProperty("livePhone").isPresent) {
+        buildTypes.getByName("debug") { isDebuggable = false }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

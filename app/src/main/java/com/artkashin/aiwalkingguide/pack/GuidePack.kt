@@ -117,7 +117,7 @@ internal object GuidePack {
 // Ambiguous metadata must not attach an unrelated recording to the place.
 internal fun List<GuideCard>.linkedCard(place: com.artkashin.aiwalkingguide.tour.Poi): GuideCard? {
     val keys = place.aliases + place.id
-    val card = singleOrNull { it.xrefs.any(keys::contains) } ?: return null
+    val card = singleOrNull { it.keys.any(keys::contains) } ?: return null
     if ((keys + card.xrefs).count { it.startsWith("wd:") } > 1) return null
     return card
 }

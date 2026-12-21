@@ -1,0 +1,19 @@
+name: Test Live without API calls
+on:
+  pull_request:
+    branches: [main, "experiment/gpt-live-1-2"]
+  push:
+    branches: [main, 'experiment/gpt-live-1-2']
+    paths: ['live/**', 'app/src/main/assets/live/**', '.github/workflows/test-live.yml']
+permissions:
+  contents: read
+jobs:
+  loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm install --ignore-scripts --no-save playwright@1.56.1
+      - run: CHROMIUM="$(command -v google-chrome)" node live/test_walk.cjs

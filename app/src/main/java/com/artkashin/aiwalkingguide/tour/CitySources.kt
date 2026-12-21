@@ -18,6 +18,8 @@ internal class CitySources(json: String) {
         }
     }
 
+    fun catalogue() = entries.map { it.first to it.second }
+
     fun nearby(position: Position, discovered: List<Poi>): List<Poi> {
         val result = discovered.toMutableList()
         for ((entry, names) in entries) {
@@ -40,6 +42,7 @@ internal class CitySources(json: String) {
 }
 
 internal fun Poi.sourceLabel() = when {
+    source.startsWith("https://coworkingplus.dk/") -> "Coworking Plus · Оденсе"
     source.startsWith("guide-pack:") -> "Местная достопримечательность"
     source.startsWith("https://www.visitodense.dk/") -> "VisitOdense · Оденсе"
     source.startsWith("https://en.wikivoyage.org/") -> "Wikivoyage · Оденсе · CC BY-SA 4.0"

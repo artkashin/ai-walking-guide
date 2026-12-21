@@ -105,7 +105,7 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
                 expand = false
                 error = ""
                 guide.refreshVoice()
-            }) { Text("Согласен, включить Gemini") }
+            }) { Text("Включить Gemini") }
         }
     }
     if (cloud) {

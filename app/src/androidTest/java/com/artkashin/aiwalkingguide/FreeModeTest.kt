@@ -40,7 +40,7 @@ class FreeModeTest {
                 assertNull(store.source(session))
                 assertFalse(guide.state.value.voice.enabled)
                 val authorized=GuideState(active=true,automatic=true,connected=true,planEnabled=true,
-                    creditsDisabled=true,model="fixture",voiceReady=true)
+                    model="fixture",voiceReady=true)
                 // Inject consent and fixes in the test APK only. No account or sensor is started.
                 @Suppress("UNCHECKED_CAST")
                 val state=TourController::class.java.getDeclaredField("mutable").apply { isAccessible=true }

@@ -29,6 +29,7 @@ internal fun WalkHome(
     onNearby: () -> Unit, onRoute: () -> Unit, onPhoto: () -> Unit,
     onSettings: () -> Unit, onHistory: () -> Unit
 ) {
+    val host = androidx.compose.ui.platform.LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFFFF9EC), contentColor = Color(0xFF103F35)) {
         Column(
@@ -44,6 +45,10 @@ internal fun WalkHome(
                     }) { Text("⋮", style = MaterialTheme.typography.headlineMedium) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Истории") }, onClick = { menu = false; onHistory() })
+                        DropdownMenuItem(text = { Text("GPT-Live · эксперимент") }, onClick = {
+                            menu = false
+                            host.startActivity(android.content.Intent(host, LiveWalkActivity::class.java))
+                        })
                         DropdownMenuItem(text = { Text("Настройки") }, onClick = { menu = false; onSettings() })
                     }
                 }
@@ -51,7 +56,15 @@ internal fun WalkHome(
             if (active) Text("Прогулка продолжается", style = MaterialTheme.typography.bodyLarge)
             val shape = RoundedCornerShape(22.dp)
             val target = Modifier.fillMaxWidth().heightIn(min = 80.dp)
-            Button(onClick = onNearby, modifier = target, shape = shape) {
+            Button(onClick = {
+                host.startActivity(android.content.Intent(host, LiveWalkActivity::class.java))
+            }, modifier = target, shape = shape) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text("Окей, Лайв", style = MaterialTheme.typography.titleLarge)
+                    Text("Голосовой гид по команде", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            OutlinedButton(onClick = onNearby, modifier = target, shape = shape) {
                 ActionLabel(HomeAction.LISTEN, "Что рядом?", if (active) "Вернуться к гиду" else "Свободная прогулка")
             }
             OutlinedButton(onClick = onRoute, modifier = target, shape = shape) {

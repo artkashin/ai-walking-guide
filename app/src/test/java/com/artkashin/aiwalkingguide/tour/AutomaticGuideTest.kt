@@ -7,7 +7,7 @@ import org.junit.Test
 
 class AutomaticGuideTest {
     private val ready = GuideState(active = true, automatic = true, connected = true, planEnabled = true,
-        creditsDisabled = true, model = "fixture", voiceReady = true)
+        model = "fixture", voiceReady = true)
 
     @Test fun pausedAudioAndPendingQuestionsSuspendWithoutChangingIntent() {
         val paused = ready.copy(playback = PlaybackState(phase = PlaybackPhase.PAUSED))
@@ -29,10 +29,10 @@ class AutomaticGuideTest {
         assertFalse(ready.copy(replay = true).canAutoNarrate)
     }
 
-    @Test fun freshProcessRequiresBillingConfirmationEvenWithRestoredAccess() {
+    @Test fun restoredAccessNeedsNoBillingConfirmation() {
         val restored = GuideState(connected = true, planEnabled = true, model = "fixture")
-        assertEquals(InferenceBlocker.CREDITS, restored.inferenceBlocker)
-        assertFalse(ready.copy(creditsDisabled = false).canAutoNarrate)
+        assertNull(restored.inferenceBlocker)
+        assertTrue(ready.canAutoNarrate)
         assertEquals(InferenceBlocker.ACCOUNT, ready.copy(accountNeedsLogin = true).inferenceBlocker)
         assertEquals(InferenceBlocker.PLAN, ready.copy(planEnabled = false).inferenceBlocker)
         assertEquals(InferenceBlocker.MODEL, ready.copy(model = "").inferenceBlocker)
