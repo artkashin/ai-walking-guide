@@ -48,7 +48,7 @@ def start():
     find("Окей, Лайв", tap=True)
 
 
-adb("shell", "wm", "size", "1080x2620")
+adb("shell", "wm", "size", "1080x3100")
 adb("shell", "wm", "density", "320")
 print(adb("install", "fixture/test.apk"))
 for permission in ["RECORD_AUDIO", "POST_NOTIFICATIONS", "CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]:
@@ -56,7 +56,7 @@ for permission in ["RECORD_AUDIO", "POST_NOTIFICATIONS", "CAMERA", "ACCESS_COARS
 start()
 
 adb("shell","cmd","location","set-location-enabled","true")
-find("Передавать GPT-Live координаты GPS", tap=True)
+find("Автоэкскурсия ·", tap=True)
 find("Согласен на платный", tap=True)
 find("Ввести ключ", tap=True)
 find("android.widget.EditText", tap=True)
@@ -72,23 +72,31 @@ def foreground():
 
 
 assert foreground()
-print("PASS: standby microphone active before synthetic command.")
-adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
-for _ in range(13):
-    time.sleep(2)
-    adb("emu","geo","fix","10.39274","55.39604")
-assert "mWakefulness=Asleep" in adb("shell", "dumpsys", "power")
-assert foreground()
-adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
-adb("shell", "wm", "dismiss-keyguard")
-report=find("POCKET_OK")
-print("PASS: voice wake with screen off, RTP audio and local landmark response", report.get("text"), report.get("content-desc"))
-find("Бумажный кораблик")
-find("GPS · ±")
-print("PASS: user-enabled live GPS on a locked emulator.")
-time.sleep(17)
+print("PASS: standby active, no voice command or injected speech.")
+def walk(lon,lat,n):
+    for _ in range(n):
+        adb("emu","geo","fix",lon,lat)
+        time.sleep(2)
+
+def locked_arrival(lon,lat,title):
+    adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
+    walk(lon,lat,13)
+    assert "mWakefulness=Asleep" in adb("shell", "dumpsys", "power")
+    assert foreground()
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    adb("shell", "wm", "dismiss-keyguard")
+    report=find("POCKET_OK")
+    print("PASS: locked GPS wake, one automatic story cue, two-way RTP without GPS sharing", report.get("text"), report.get("content-desc"), flush=True)
+    find(title)
+
+walk("10.40000","55.39604",4)
 find("соединения нет")
-print("PASS: thirty seconds idle returned to local standby.")
+locked_arrival("10.39274","55.39604","Место стирки белья")
+walk("10.39274","55.39604",16)
+find("соединения нет")
+print("PASS: thirty seconds idle returned to local standby without repeating the first landmark.",flush=True)
+locked_arrival("10.39034","55.39503","Бумажный кораблик")
+print("PASS: next landmark started a new call without speech.",flush=True)
 try:
     adb("shell", "cmd", "thermalservice", "override-status", "3")
     find("Сильный нагрев")

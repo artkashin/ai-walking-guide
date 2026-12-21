@@ -48,7 +48,7 @@ def start():
     find("Ещё", tap=True)
 
 
-adb("shell", "wm", "size", "1080x2620")
+adb("shell", "wm", "size", "1080x3100")
 adb("shell", "wm", "density", "320")
 print(adb("install", "old/app-debug.apk"))
 start()

@@ -31,7 +31,7 @@ setHidden=function(value) {
   visibility(value);
   if(report) {
     const first=counts[0],last=counts[counts.length-1];
-    const ok=counts.length>=2 && last[0]>first[0] && last[1]>first[1] && !current.cam && cues>0;
+    const ok=counts.length>=2 && last[0]>first[0] && last[1]>first[1] && !current.cam && cues===1 && gps===0;
     statusText((ok?'POCKET_OK':'POCKET_FAILED')+' '+JSON.stringify([counts,cues,checkCount,gps]));
   }
 };
@@ -46,19 +46,21 @@ answer=async function(id,sdp,error) {
   const s=current;
   try {
     if(!error) throw Error('expected invalid offer rejection');
+    remote?.close();
+    counts=[]; cues=0; checkCount=0; gps=0;
     remote=new RTCPeerConnection();
     remote.ondatachannel=ev=>{
       channel=ev.channel;
       channel.onmessage=({data})=>{
         const msg=JSON.parse(data);
-        if(msg.type==='session.commentary.append' && msg.content?.includes('кораблик') && msg.delegation_id==='local-1') cues++;
+        if(msg.type==='session.commentary.append' && s.arrivalTitle && msg.content?.includes(s.arrivalTitle)) {
+          cues++;
+          channel.send(JSON.stringify({type:'session.output_transcript.delta',delta:'История про '+s.arrivalTitle}));
+        }
         if(msg.type==='session.thinking.append' && msg.content.includes('55.39604')) gps++;
         if(msg.type==='session.close') channel.send(JSON.stringify({type:'session.closed', usage:{seconds:30}}));
       };
       channel.send(JSON.stringify({type:'session.started'}));
-      channel.send(JSON.stringify({type:'session.input_transcript.delta',delta:'Расскажи про Бумажный '}));
-      channel.send(JSON.stringify({type:'session.input_transcript.delta',delta:'кораблик'}));
-      channel.send(JSON.stringify({type:'session.delegation.created',delegation:{id:'local-1',target:'client'}}));
     };
     remote.addTrack(s.mic.getAudioTracks()[0],s.mic);
     await gather(s.pc);
@@ -66,7 +68,7 @@ answer=async function(id,sdp,error) {
     await remote.setLocalDescription(await remote.createAnswer());
     await gather(remote);
     await s.pc.setRemoteDescription(remote.localDescription);
-    // Advance the clock only in this test, so the first hidden pulse can prompt.
+
 
   } catch(e) { statusText('Loopback error '+e.name) }
 };
