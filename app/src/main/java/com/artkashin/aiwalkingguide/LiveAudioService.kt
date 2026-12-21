@@ -49,8 +49,8 @@ class LiveAudioService : Service() {
     private lateinit var builder: NotificationCompat.Builder
     private fun updateNotice(paid: Boolean) {
         if (!::builder.isInitialized) return
-        val note = builder.setContentTitle(if (paid) "GPT-Live · платный сеанс" else "Ожидаю «Окей, Лайв»")
-            .setContentText(if (paid) "Микрофон · звук передаётся в OpenAI" else "Микрофон работает локально · Live отключён")
+        val note = builder.setContentTitle(if (paid) "GPT-Live · платный сеанс" else if (owner.get()?.autoTour == true) "Автоэкскурсия · ищу места рядом" else "Ожидаю «Окей, Лайв»")
+            .setContentText(if (paid) "Микрофон · звук передаётся в OpenAI" else if (owner.get()?.autoTour == true) "GPS и микрофон · платный сеанс закрыт" else "Микрофон работает локально · Live отключён")
             .build()
         runCatching { getSystemService(NotificationManager::class.java).notify(47,note) }
     }
@@ -74,7 +74,7 @@ class LiveAudioService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP), options)
             builder = NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_guide)
-                .setContentTitle("Ожидаю «Окей, Лайв»")
+                .setContentTitle(if (activity.autoTour) "Автоэкскурсия · ищу места рядом" else "Ожидаю «Окей, Лайв»")
                 .setContentText("Микрофон работает локально · Live отключён")
                 .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -85,7 +85,7 @@ class LiveAudioService : Service() {
                 Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 else -> 0
             }
-            val location = if (activity.sendGps && Build.VERSION.SDK_INT >= 29)
+            val location = if (activity.needsLocation && Build.VERSION.SDK_INT >= 29)
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
             ServiceCompat.startForeground(this, 47, builder.build(), types or location)
             running = WeakReference(this)

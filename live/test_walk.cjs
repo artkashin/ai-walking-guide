@@ -23,7 +23,8 @@ const path = require('node:path');
         forgetKey(){window.keyState(false)},
         back(){}, done(){window.stopped++},
         nearby(){return 'Odense Slot'},
-        requestStart() {window.waiting('локально')},
+        connected(id){window.connectedId=id},
+        requestStart(...args) {window.flags=args;window.waiting('локально')},
         disarm(){window.disarmed('выключено')},
         transcript(id,user,delta){window.received=[id,user,delta]},
         delegate(id,token){window.guideResult(id,JSON.stringify({token,place:{title:'Музей',facts:'из базы гида',source:'https://example.org'}}))},
@@ -114,7 +115,20 @@ const path = require('node:path');
     assert.match(await page.innerText('#status'),/18 с/);
     assert.equal(await page.evaluate(()=>window.offers),2);
     assert(await page.isVisible('#standby'));
+    await page.evaluate(()=>window.beginWalk(3,'Музей'));
+    await page.waitForFunction(()=>window.connectedId===3);
+    await page.evaluate(()=>{current.promptAt=1; livePulse(0);livePulse(0)});
+    await page.waitForFunction(()=>events.some(e=>e.content?.includes('Музей') && e.content.includes('Начни рассказ')));
+    await page.evaluate(()=>nextStop(3,JSON.stringify({title:'Кораблик',facts:'Факт'})));
+    await page.waitForFunction(()=>events.some(e=>e.content?.includes('Кораблик')));
+    assert.equal(await page.evaluate(()=>events.filter(e=>e.content?.includes('Начни рассказ')).length),1);
+    assert.equal(await page.evaluate(()=>window.offers),3);
+    await page.evaluate(()=>returnToStandby('тишина'));
+    await page.waitForFunction(()=>window.stopped===3);
     await page.click('#disarm');
+    await page.check('#agree');
+    await page.check('#auto');
+    assert(await page.isDisabled('#start'));
     await page.click('#forget');
     assert.equal(await page.innerText('#start'),'Ввести ключ');
     assert(await page.isHidden('#forget'));

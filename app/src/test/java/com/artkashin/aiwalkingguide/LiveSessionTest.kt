@@ -1,5 +1,7 @@
 package com.artkashin.aiwalkingguide
 
+import com.artkashin.aiwalkingguide.tour.Position
+import com.artkashin.aiwalkingguide.tour.Poi
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -11,6 +13,51 @@ import org.junit.Test
 class LiveSessionTest {
     private val fake = "sk-" + "synthetic-only-for-unit-testing"
     private val sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+
+    private val here = Position(55.39604,10.39274,6f,10000L)
+    private val museum = Poi("one","Музей",here,"Из коллекции гида","https://example.org",setOf("alias"))
+    private val park = museum.copy(id="two",title="Парк",aliases=emptySet(),position=here.copy(lat=here.lat+0.00015))
+
+    @Test fun requiresDistinctAccurateNearbyFixes() {
+        val arrivals=LiveArrivals()
+        fun fix(p:Position, t:Long)=arrivals.accept(p,t,emptyList(),listOf(museum),emptySet())
+        assertNull(fix(here,30000))
+        assertNull(fix(here.copy(accuracy=30f),10000))
+        assertNull(fix(here.copy(lat=here.lat+0.001),10000))
+        val inside=here.copy(fixElapsedRealtimeMs=14000L)
+        assertNull(fix(inside,14000))
+        assertNull(fix(inside,17000))
+        assertEquals(museum,fix(here.copy(fixElapsedRealtimeMs=18000L),18000))
+    }
+
+    @Test fun routeFirstThenSecondStopAfterStandbyWithoutDuplicates() {
+        val a=LiveArrivals()
+        fun step(t:Long)=a.accept(here.copy(fixElapsedRealtimeMs=t),t,listOf(park),
+            listOf(museum,museum.copy(id="alias",title="Museum",aliases=emptySet())),emptySet())
+        assertNull(step(10000))
+        assertEquals(park,step(14000))
+        a.resetFixes()
+        assertNull(step(18000))
+        assertNull(step(22000))
+        assertNull(step(46000))
+        assertEquals(museum,step(50000))
+        assertNull(step(85000))
+        assertNull(step(89000))
+    }
+
+    @Test fun excludedAliasesDoNotTrigger() {
+        val a=LiveArrivals()
+        for (t in listOf(10000L,14000L))
+            assertNull(a.accept(here.copy(fixElapsedRealtimeMs=t),t,listOf(museum),emptyList(),setOf("alias")))
+    }
+
+    @Test fun arrivalStartsStoryWithoutVoiceOrExactLocation() {
+        val body=LiveSession.create(LiveSession.client(),fake,sdp,"",LiveArrivals.card(museum)).request().body!!
+        val prompt=JSONObject(Buffer().also { body.writeTo(it) }.readUtf8()).getJSONObject("session")
+            .getJSONArray("input").getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text")
+        assertTrue(prompt.contains("Не жди вопроса") && prompt.contains(museum.extract))
+        assertFalse(prompt.contains("55.39604") || prompt.contains("Скажи «Слушаю»"))
+    }
 
     @Test fun wakeGrammar() {
         fun sample(word:String,confidence:Double)=JSONObject("""{"result":[{"word":"окей","conf":1.0,"start":0.2},{"word":"$word","conf":$confidence,"end":1.0}]}""")

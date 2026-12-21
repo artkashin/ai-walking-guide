@@ -344,6 +344,13 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
 
+    private var liveTour = false
+    internal fun liveTour(enabled: Boolean) {
+        if (liveTour == enabled) return
+        liveTour=enabled
+        if (enabled) nextStory.cancel() else scheduleAutomatic()
+    }
+    internal fun cachedLivePlaces(point: Position) = db.cached(point)
     private var liveSpeaking = false
     private var pausedForLive: String? = null
     internal fun liveCatalogue() = citySources.catalogue()
@@ -368,7 +375,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
 
     private fun maybeNarrate() {
-        if (liveSpeaking) return
+        if (liveSpeaking || liveTour) return
         val current = state.value
         val eligible = current.copy(pois = current.pois.filterNot { stars(it) == 1 })
         var arrived = false
@@ -517,7 +524,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             val poi = requireNotNull(item.poi)
             val s = state.value
             if (session != automaticSession) return
-            if (liveSpeaking || !db.reserved(session, poi) || voiceEngine.handlingCommand ||
+            if (liveSpeaking || liveTour || !db.reserved(session, poi) || voiceEngine.handlingCommand ||
                 stars(poi) == 1 || !s.canStartPrepared(poi, android.os.SystemClock.elapsedRealtime() - lastFix)) {
                 db.releaseReservation(session, poi)
                 voiceEngine.setOutputBusy(false)
