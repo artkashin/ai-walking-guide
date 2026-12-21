@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide.tour
 
 import android.content.Context
+import com.artkashin.aiwalkingguide.pack.*
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -40,6 +41,7 @@ data class GuideState(
     val connected: Boolean=false,val planEnabled: Boolean=false,val authStatus: String="",val authenticating: Boolean=false,val models: List<Pair<String,String>> = emptyList(),val model: String="",
     val automatic: Boolean=false,val automaticHeld: Boolean=false,val questionOpen: Boolean=false,
     val modelsLoading: Boolean=false,val modelError: String="",val accountNeedsLogin: Boolean=false,val voiceReady: Boolean?=null,
+    val cards: List<GuideCard> = emptyList(), val packBusy: Boolean = false, val packStatus: String = "",
     val localTracks: List<NarrationItem> = emptyList(), val importing: Boolean = false, val importStatus: String = "",
     val readyAhead: Set<String> = emptySet(), val queueSize: Int = 0,
     val preparingAhead: String? = null,
@@ -64,6 +66,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     val account=ChatGptAccount(context)
     private val mutable=MutableStateFlow(GuideState(connected=account.connected(),planEnabled=account.planEnabled(),authStatus=account.diagnostic(),detail=preferences.detail, autoMetres=preferences.autoMetres))
     val state=mutable.asStateFlow()
+    private val packs = PackStore(File(context.noBackupFilesDir, "guide-packs"))
+    private var packJob: Job? = null
     private val tracks = LocalTracks(context)
     private val wiki=WikipediaPois()
     private val citySources by lazy {
@@ -110,6 +114,13 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         PlaybackTransport({ pause() },{ resume() },{ stopPlayback() })))
     init {
         mutable.update { it.copy(localTracks = tracks.items()) }
+        packJob = scope.launch {
+            try {
+                val cards = withContext(Dispatchers.IO) { packs.read() }
+                mutable.update { it.copy(cards = cards) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { mutable.update { it.copy(packStatus = "Не удалось открыть библиотеку объектов.") } }
+        }
         val interrupted=prefs.getString("photo-walk",null)==session
         val saved=if(interrupted)db.narration(session,prefs.getString("photo-item","").orEmpty()) else null
         db.running(session,false);db.recover(session,saved?.poi);refreshMemory();loadGoals()
@@ -267,6 +278,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
     fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
         importJob?.cancel()
+        packJob?.cancel()
+        packs.clear()
+        mutable.update { it.copy(cards = emptyList(), packStatus = "") }
         tracks.clear()
         mutable.update { it.copy(localTracks = emptyList(), importStatus = "") }
         recordedTexts.edit().clear().apply()
@@ -426,8 +440,43 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
 
-    private suspend fun playbackFiles(item: NarrationItem) =
-        if (item.kind == "LOCAL") listOf(tracks.file(item)) else speaker.prepareStory(item)
+    internal fun transferPack(uri: Uri, export: Boolean) {
+        if (packJob?.isActive == true || uri.scheme != "content") return
+        packJob = scope.launch {
+            mutable.update { it.copy(packBusy = true, packStatus = if (export) "Сохраняем ZIP…" else "Проверяем ZIP…") }
+            try {
+                val cards = withContext(Dispatchers.IO) {
+                    if (export) {
+                        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { packs.export(it) }
+                        state.value.cards
+                    } else checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                        packs.install(input) { file ->
+                            val media = android.media.MediaMetadataRetriever()
+                            try {
+                                media.setDataSource(file.path)
+                                val key = if (file.extension in setOf("mp4", "webm"))
+                                    android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO
+                                else android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO
+                                require(media.extractMetadata(key) == "yes") { "Не удалось прочитать медиафайл" }
+                            } finally { media.release() }
+                        }
+                    }
+                }
+                mutable.update { it.copy(cards = cards, packStatus = if (export) "ZIP сохранён" else "Объектов в библиотеке: ${cards.size}") }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                val reason = (e as? IllegalArgumentException)?.message?.take(160).orEmpty()
+                mutable.update { it.copy(packStatus = if (export) "Не удалось записать ZIP." else "Пакет не добавлен. $reason") }
+            } finally { mutable.update { it.copy(packBusy = false) } }
+        }
+    }
+
+    internal fun videoFile(path: String) = packs.file(path)
+    private suspend fun playbackFiles(item: NarrationItem) = when (item.kind) {
+        "LOCAL" -> listOf(tracks.file(item))
+        "PACK" -> listOf(packs.file(item.id))
+        else -> speaker.prepareStory(item)
+    }
 
     private val recordedTexts = context.getSharedPreferences("recorded-stories", 0)
 
@@ -568,7 +617,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if (prediction != null) storyJob?.invokeOnCompletion { prediction.cancel() }
     }
     private suspend fun synthesizeAndPlay(item: NarrationItem,epoch: Long,playbackId: String,automaticSession: String?=null) {
-        if (item.kind != "LOCAL") {
+        if (item.kind !in setOf("LOCAL", "PACK", "PACK_TEXT")) {
             db.saveNarration(session,item)
             refreshMemory()
         }
@@ -731,7 +780,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if(s.selectedNarration==null)return
         if(!manualPlayback && s.current!=null)db.state(session,s.current,NarrationState.COMPLETED)
         if(s.active) s.selectedNarration?.let { note(Observation(Evidence.HEARD,it.title,"Player",it.poi,key="heard:${it.id}")) }
-        s.selectedNarration?.takeUnless { it.kind == "LOCAL" }?.let{db.markListened(session,it.id)}
+        s.selectedNarration?.takeUnless { it.kind in setOf("LOCAL", "PACK", "PACK_TEXT") }?.let{db.markListened(session,it.id)}
         mutable.update{it.copy(current=null,playing=false,resumable=true,selectedNarration=it.selectedNarration?.copy(listened=true),playback=it.playback.copy(phase=PlaybackPhase.COMPLETED,listened=true))}
         refreshMemory()
         if(answering)returnFromQuestion() else scheduleAutomatic()

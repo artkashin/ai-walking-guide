@@ -98,6 +98,7 @@ internal fun WalkScreen(
     onDirections: (Poi) -> Unit, onNarrate: (Poi, String?) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
     onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?,
     onAutoMetres: (Int) -> Unit = {},
+    linkedObject: @Composable (Poi) -> Unit = {},
     trackMap: @Composable () -> Unit = {}
 ) {
     Text("Гид рядом", style = MaterialTheme.typography.headlineMedium)
@@ -164,6 +165,7 @@ internal fun WalkScreen(
                 Text(place.sourceLabel(), style = MaterialTheme.typography.bodySmall)
                 Directions(place, s, onDirections)
                 if (heard) Text("Прослушано", style = MaterialTheme.typography.bodySmall)
+                linkedObject(place)
                 StoryButtons(place, s, onChoose = onNarrate)
                 TextButton(onClick = { onDetails(place) }) { Text("О месте и маршруте") }
             }
@@ -175,7 +177,10 @@ internal fun WalkScreen(
 internal fun StoryLibrary(s: GuideState, onNarrate: (Poi, String?) -> Unit, play: (NarrationItem) -> Unit, guide: TourController? = null) {
     LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Истории прогулки", style = MaterialTheme.typography.headlineMedium) }
-        if (guide != null) item { LocalLibrary(guide, s) }
+        if (guide != null) item {
+            PackLibrary(guide, s)
+            LocalLibrary(guide, s)
+        }
         if (s.savedNarrations.isEmpty()) item { Text("Сохранённых рассказов пока нет.") }
         items(s.savedNarrations.distinctBy { if (it.kind == "FOLLOW_UP") it.id else it.poi?.id ?: it.id }, key = { it.id }) { story ->
             val label = when (story.kind) {

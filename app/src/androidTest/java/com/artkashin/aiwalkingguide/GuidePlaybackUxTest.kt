@@ -21,6 +21,41 @@ import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
 class GuidePlaybackUxTest {
+    @Test fun objectPackOpensFromLibraryAndSwitchesLanguagesOffline() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = "pack-library-test.db"
+        ctx.deleteDatabase(database)
+        lateinit var guide: TourController
+        compose.runOnUiThread { guide = TourController(ctx, TourStore(ctx, database), ::Audio) }
+        val card = com.artkashin.aiwalkingguide.pack.GuideCard(
+            "afd6ab06-0740-4991-a78d-5ee05f3e4151",
+            locales = mapOf(
+                "ru" to com.artkashin.aiwalkingguide.pack.Translation("Жираф", "Описание жирафа"),
+                "da" to com.artkashin.aiwalkingguide.pack.Translation("Giraf", "Beskrivelse")
+            )
+        )
+        try {
+            compose.setContent {
+                val state by guide.state.collectAsState()
+                GuideTheme { GuideHome(guide, state.copy(active = true, cards = listOf(card))) }
+            }
+            compose.onNodeWithText("Ещё").performClick()
+            compose.onNodeWithText("Истории").performClick()
+            compose.onNodeWithText("Объекты гида · 1").performClick()
+            compose.onNodeWithText("Название или ID").performTextInput("giraf")
+            compose.onNodeWithText("Жираф").performClick()
+            compose.onNodeWithText("Описание жирафа").assertIsDisplayed()
+            compose.onNodeWithText("da").performClick()
+            compose.onNodeWithText("Beskrivelse").assertIsDisplayed()
+            compose.onNodeWithText("ru").performClick()
+            compose.onNodeWithText("Озвучить текст").performClick()
+            compose.onNodeWithContentDescription("Пауза рассказа").assertIsDisplayed()
+        } finally {
+            compose.runOnUiThread { guide.release() }
+            ctx.deleteDatabase(database)
+        }
+    }
+
     @Test fun walkMenuReplacesWalkContentAndReturnsAfterScrollingSettings() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val database = "walk-menu-test.db"

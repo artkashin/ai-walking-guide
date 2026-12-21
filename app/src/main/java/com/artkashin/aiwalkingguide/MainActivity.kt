@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide
 
 import android.Manifest
+import com.artkashin.aiwalkingguide.pack.linkedCard
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -327,7 +328,13 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                                 },
                                 onRecover = { request = AccessRequest.AUTOMATIC },
                                 onStop = { stopWalk(true) },
-                                trackMap = { TrackMap(guide, guide.sessionKey(), s.position) },
+                                linkedObject = { place ->
+                                    remember(s.cards, place) { s.cards.linkedCard(place) }?.let { PackLibrary(guide, s, it.id) }
+                                },
+                                trackMap = {
+                                    if (s.cards.isNotEmpty()) PackLibrary(guide, s)
+                                    TrackMap(guide, guide.sessionKey(), s.position)
+                                },
                                 onDirections = { open(GuidePolicy.mapsUrl(it)) },
                                 onNarrate = ::narrate, onDetails = { placeDetails = it },
                                 onRetry = guide::searchAgain, onCancelQuestion = guide::cancelQuestion, onVoiceSettings = { openChild(GuideDestination.SETTINGS) },
@@ -427,7 +434,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
             TextButton(onClick = { guide.addGoal(place, true); placeDetails = null }, enabled = !s.replay) { Text("Добавить в маршрут") }
         }
     }
-    if(clearConfirm) AlertDialog(onDismissRequest={clearConfirm=false},title={Text("Удалить локальные данные?")},text={Text("История экскурсий, сохранённые места и звук будут удалены. Это действие необратимо.")},confirmButton={TextButton(onClick={context.stopService(Intent(context,GuideService::class.java));guide.clearData();clearConfirm=false}){Text("Удалить")}},dismissButton={TextButton(onClick={clearConfirm=false}){Text("Отмена")}})
+    if(clearConfirm) AlertDialog(onDismissRequest={clearConfirm=false},title={Text("Удалить локальные данные?")},text={Text("История экскурсий, импортированные объекты, видео и звук будут удалены. Это действие необратимо.")},confirmButton={TextButton(onClick={context.stopService(Intent(context,GuideService::class.java));guide.clearData();clearConfirm=false}){Text("Удалить")}},dismissButton={TextButton(onClick={clearConfirm=false}){Text("Отмена")}})
     if(newConfirm) AlertDialog(onDismissRequest={newConfirm=false},title={Text("Новая экскурсия?")},text={Text("Текущая прогулка остановится. В новой экскурсии места могут быть рассказаны заново.")},confirmButton={TextButton(onClick={context.stopService(Intent(context,GuideService::class.java));guide.newSession();newConfirm=false}){Text("Начать новую")}},dismissButton={TextButton(onClick={newConfirm=false}){Text("Отмена")}})
 }
 
