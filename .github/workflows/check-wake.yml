@@ -1,0 +1,29 @@
+name: Check Live wake vocabulary
+on:
+  push:
+    branches: ['experiment/gpt-live-1-2']
+    paths: ['.github/workflows/check-wake.yml']
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -fsS --retry 3 https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip -o model.zip
+          echo '961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4  model.zip' | sha256sum --check
+          unzip -q model.zip
+          python3 -m pip install vosk==0.3.45
+          sudo apt-get install -y espeak-ng sox
+          python3 - <<'PY'
+          import vosk,json,subprocess
+          m=vosk.Model('vosk-model-small-ru-0.22')
+          for word in 'окей окэй лайв лайф лай лав лив лайвом лайвы'.split():
+              print('WORD',word,m.vosk_model_find_word(word))
+          for phrase in ['окей лайв','окей лайф','окей гид','доброе утро','окей','очень хорошо','окей лайт']:
+              subprocess.run(['espeak-ng','-v','ru','-s','135','-w','test.wav',phrase],check=True)
+              b=subprocess.check_output(['sox','test.wav','-r','16000','-t','raw','-','pad','0.4','1'])
+              r=vosk.KaldiRecognizer(m,16000,json.dumps(['окей лайв','окей лайф','[unk]'],ensure_ascii=False))
+              r.SetWords(True)
+              r.AcceptWaveform(b)
+              print('RESULT',phrase,json.loads(r.FinalResult()))
+          PY
