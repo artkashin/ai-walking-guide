@@ -45,9 +45,14 @@ class LiveWebTest {
         val key = "sk-" + "synthetic-only-for-unit-testing"
         for (call in listOf(LiveWeb.planRequest(client,"test","model",q,hint),LiveGuide.search(client,key,q,hint))) {
             val text = Buffer().also { call.request().body!!.writeTo(it) }.readUtf8()
-            assertTrue(text.contains(hint))
-            assertTrue(text.contains("по-датски"))
-            assertFalse(text.contains("55.403289"))
+            val body = JSONObject(text)
+            val input = body.optJSONArray("input")?.getJSONObject(0)?.getString("content")
+                ?: body.getString("input")
+            val content = JSONObject(input)
+            assertEquals(hint,content.getString("place_hint"))
+            assertEquals(q,content.getString("question"))
+            assertTrue(body.getString("instructions").contains("по-датски"))
+            assertFalse(input.contains("55.403289"))
         }
         fun prompt(web:Boolean,plan:Boolean):String {
             val request = LiveSession.create(client,key,"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",webEnabled=web,usePlan=plan).request()
