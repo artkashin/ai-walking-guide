@@ -751,8 +751,7 @@ class LiveWalkActivity : ComponentActivity() {
             ensureActive()
             turn.result?.let { cached ->
                 // Repeated delegation may reuse the answer, but must not initiate another narration.
-                if (cached.has("phase")) cached.put("phase","evidence")
-                packet.put("web",cached)
+                packet.put("web", if (cached.has("phase")) JSONObject(cached.toString()).put("phase","cached") else cached)
             }
             turn.notice?.let { packet.put("notice",it) }
             if (!internet && requested) packet.put("notice","Веб-поиск выключен. Используй только известные данные.")
