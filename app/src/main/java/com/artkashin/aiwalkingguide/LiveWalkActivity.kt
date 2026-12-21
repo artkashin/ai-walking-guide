@@ -170,6 +170,7 @@ class LiveWalkActivity : ComponentActivity() {
         archiveTurn()
         voicePlace = LivePlaceVoice()
         recentTurns.clear()
+        lastTurn = null
         topic = null
         pendingArrival = null
         if (!armed || !autoTour) {
@@ -677,7 +678,10 @@ class LiveWalkActivity : ComponentActivity() {
                 page.evaluateJavascript("statusText(" + JSONObject.quote(note) + ")",null)
                 return@launch
             }
-            val dialog = historyDialog(guide, rows, target, fix) { showDraft(it) }
+            val dialog = historyDialog(guide, rows, target, fix, onClear = {
+                links = emptySet()
+                page.evaluateJavascript("clearHistoryView()",null)
+            }) { showDraft(it) }
             prompt = dialog
             dialog.setOnDismissListener { if (prompt === dialog) prompt = null }
             dialog.show()
@@ -755,7 +759,6 @@ class LiveWalkActivity : ComponentActivity() {
     private suspend fun handlePlaceCommand(id: Int, text: String, token: String): Boolean {
         val editor = voicePlace
         val action = editor.action(text) ?: return false
-        if (placeCommandHandled) return true
         placeCommandHandled = true
         fun report(message: String) {
             if (activeId != id || ending || editor !== voicePlace) return

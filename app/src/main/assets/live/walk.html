@@ -156,6 +156,11 @@ function guideResult(id,raw) {
   if(phase==='addition' && web.addition)
     appendSearch(s,token,'Дополнение к ответу. '+web.addition,true);
 }
+function clearHistoryView() {
+  by('results').hidden=true;
+  by('savePlace').hidden=true;
+  for(const name of ['question','reply','lookup','links']) by(name).replaceChildren();
+}
 function placeReply(id,message,token) {
   const s=current;
   if(!s || !same(s) || s.id!==id || !s.started) return;

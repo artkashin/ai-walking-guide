@@ -32,7 +32,7 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
     private fun createVoiceTurns(db: SQLiteDatabase){db.execSQL("CREATE TABLE voice_turns(session TEXT PRIMARY KEY,payload TEXT NOT NULL)")}
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if(old<2)createNarrations(db);if(old<3)createVoiceTurns(db);if(old<4)db.installPrograms();if(old<5)db.installJournal();if(old<6)db.installRoutes();if(old<7)db.installTrack();if(old<8)createLiveHistory(db) }
     private fun createLiveHistory(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE live_history(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS live_history(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
     }
 
     @Synchronized internal fun saveLive(turn: DiscussionTurn) {

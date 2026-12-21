@@ -12,7 +12,7 @@ import java.util.Date
 
 internal fun LiveWalkActivity.historyDialog(
     guide: TourController, rows: List<DiscussionTurn>, target: LiveTopic?, fix: Position?,
-    open: (LivePlaceDraft) -> Unit
+    onClear: () -> Unit, open: (LivePlaceDraft) -> Unit
 ): AlertDialog {
     val catalogue = guide.liveCatalogue()
     val cards = guide.state.value.cards
@@ -83,6 +83,7 @@ internal fun LiveWalkActivity.historyDialog(
             AlertDialog.Builder(this).setMessage("Удалить все разговоры Live с телефона? Карточки останутся.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Удалить") { _,_ ->
                     guide.clearLiveHistory()
+                    onClear()
                     dialog.dismiss()
                 }.show()
         }

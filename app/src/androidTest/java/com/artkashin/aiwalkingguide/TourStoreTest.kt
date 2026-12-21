@@ -32,6 +32,11 @@ class TourStoreTest {
             "Факт",setOf("https://example.org"))
         TourStore(context,name).use { store ->
             store.clear()
+            store.writableDatabase.execSQL("DROP TABLE live_history")
+            store.writableDatabase.version = 7
+        }
+        TourStore(context,name).use { store ->
+            assertTrue(store.liveHistory().isEmpty())
             store.saveLive(turn)
         }
         TourStore(context,name).use { store ->
