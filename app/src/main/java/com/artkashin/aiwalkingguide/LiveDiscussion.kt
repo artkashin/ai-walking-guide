@@ -21,6 +21,14 @@ internal data class LivePlaceDraft(
 )
 
 internal object LiveDiscussion {
+    // Keep provenance in the portable text so it also survives ZIP export and offline narration.
+    const val NOTE = "Заметка из разговора. "
+    fun appendNote(base: String, extra: String): String {
+        val note = extra.trim().removePrefix(NOTE).trim()
+        require(note.isNotEmpty())
+        return listOf(base,NOTE + note).filter { it.isNotBlank() }.joinToString("\n\n")
+    }
+
     private val save = Regex("""(?:пожалуйста )?(?:(?:сделай|создай|добавь|сохрани) (?:это |новую |локальную )?(?:достопримечательность|карточку места)|сохрани (?:это место|место|(?:интересные )?факты из (?:обсуждения|разговора)))(?: .*)?""")
     fun command(text: String) = save.matches(VoiceCommands.normalize(text))
 

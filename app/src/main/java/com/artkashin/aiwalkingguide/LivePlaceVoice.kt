@@ -64,12 +64,12 @@ internal class LivePlaceVoice {
         if (saving) return
         if (item.title.isBlank() || item.answer.isBlank()) return report("Сначала продиктуйте дополнение командой «Добавь».")
         saving = true
-        val body = listOf(item.base,item.answer).filter { it.isNotBlank() }.joinToString("\n\n")
+        val body = LiveDiscussion.appendNote(item.base,item.answer)
         // A voice command never attaches the listener's current position.
         guide.savePlace(item.id,item.title,body,item.location,item.links,item.existing) { error ->
             saving = false
             if (error == null) draft = null
-            report(error ?: "Сохранено на телефоне. Карточка «${item.title}» доступна в объектах гида.")
+            report(error ?: "Заметка сохранена на телефоне. Карточка «${item.title}» доступна в объектах гида.")
         }
     }
 

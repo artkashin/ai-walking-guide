@@ -13,11 +13,12 @@ class LiveWebTest {
             assertTrue(turn.claim())
             assertFalse(turn.claim())
         }
-        assertTrue(LiveWeb.requested("Расскажи о Coworking Plus", false, false))
-        assertTrue(LiveWeb.requested("Проверь в интернете", false, true))
-        assertTrue(LiveWeb.requested("А сколько?", true, false))
-        assertFalse(LiveWeb.requested("Да", false, false))
-        assertFalse(LiveWeb.requested("", true, false))
+        fun route(q:String, token:String = "") = QuestionSearch().route(q,token,null,true)
+        assertEquals(LookupRoute.WEB,route("Расскажи о Coworking Plus"))
+        assertEquals(LookupRoute.WEB,route("Проверь в интернете"))
+        assertEquals(LookupRoute.WEB,route("А сколько?","request"))
+        assertEquals(LookupRoute.NONE,route("Да"))
+        assertEquals(LookupRoute.NONE,route("","request"))
     }
 
     @Test fun shortFollowUpCarriesOnlyTheNamedPlace() {
@@ -26,7 +27,7 @@ class LiveWebTest {
         assertEquals(subject, LiveWeb.subject("А когда там открыто?", "", subject))
         assertEquals("Оденсе", LiveWeb.subject("Расскажи об Оденсе", "Оденсе", subject))
         assertEquals("", LiveWeb.subject("Проверь погоду в Копенгагене", "", subject))
-        assertTrue(LiveWeb.requested("Где найти расписание?", true, true))
+        assertEquals(LookupRoute.WEB,QuestionSearch().route("Где найти расписание?","request",null,true))
     }
 
     @Test fun russianQuestionUsesDanishSearchAndTransparentProvider() {
@@ -37,7 +38,7 @@ class LiveWebTest {
         val hit = LiveGuide.context(GuideState(),catalogue,emptyList(),q,false,0L)
             .getJSONArray("places").getJSONObject(0)
         assertTrue(hit.getBoolean("matched"))
-        assertTrue(LiveWeb.requested(q, false, true))
+        assertEquals(LookupRoute.WEB,QuestionSearch().route(q,"",hit,true)) // empty extract
         val hint = LiveWeb.hint(q,hit.getString("title"),catalogue)
         assertTrue(hint.contains("Coworking Plus, Kochsgade 31 B, Odense"))
         assertTrue(hint.contains("Hvilke virksomheder"))
@@ -60,6 +61,8 @@ class LiveWebTest {
                 .getJSONObject("session").getString("instructions")
         }
         assertTrue(prompt(false,true).contains("Веб-поиск выключен"))
+        assertTrue(prompt(true,true).contains("не проверены"))
+        assertTrue(prompt(true,false).contains("неподтверждённые обвинения"))
         assertTrue(prompt(true,true).contains("через подписку ChatGPT"))
         assertTrue(prompt(true,false).contains("платный веб-поиск"))
     }

@@ -26,7 +26,7 @@ internal fun LiveWalkActivity.placeDialog(draft: LivePlaceDraft, guide: TourCont
         isEnabled = point != null
     }
     val info = TextView(this).apply {
-        text = "Проверьте текст. Место и источники войдут в экспорт ZIP.\n" + draft.links.joinToString("\n")
+        text = "Дополнение сохранится как заметка из разговора. Ссылки относятся ко всей карточке. Текст и ссылки войдут в ZIP.\n" + draft.links.joinToString("\n")
     }
     val body = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -78,7 +78,7 @@ internal fun LiveWalkActivity.placeDialog(draft: LivePlaceDraft, guide: TourCont
                 return@setOnClickListener
             }
             save.isEnabled = false
-            val full = listOf(draft.base,extra).filter { it.isNotBlank() }.joinToString("\n\n")
+            val full = LiveDiscussion.appendNote(draft.base,extra)
             guide.savePlace(draft.id, name.text.toString(), full,
                 draft.location ?: point?.takeIf { gps.isChecked }, draft.links, draft.existing) { error ->
                 if (error == null) {

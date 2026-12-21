@@ -557,13 +557,7 @@ class LiveWalkActivity : ComponentActivity() {
             share = places
             internet = web
             usePlan = plan
-            if (web && usePlan) {
-                val issue = LiveWeb.planProblem(guide.state.value)
-                if (issue != null) {
-                    page.evaluateJavascript("statusText("+JSONObject.quote(issue+" Или выключите поиск.")+")", null)
-                    return@runOnUiThread
-                }
-            }
+            // The account is only needed after a real web miss or an explicit refresh.
             background = pocket
             if (pocket && Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -638,7 +632,7 @@ class LiveWalkActivity : ComponentActivity() {
         val s=guide.state.value
         val p=freshPosition()
         val snapshot=s.copy(position=p,active=p!=null,gpsUncertain=p==null)
-        return LiveGuide.context(snapshot,guide.liveCatalogue(),known + (if (share) s.cards.mapNotNull { it.walkPlace() } else emptyList()),query,share,now()).apply {
+        return LiveGuide.context(snapshot,guide.liveCatalogue(),known + (if (share) s.cards.mapNotNull { it.walkPlace() } else emptyList()),query,share,now(),if (query.isBlank()) "" else subject).apply {
             if (sendGps) put("current_location",LiveGuide.position(true,p,prior ?: s.previousFix,now()) ?: JSONObject.NULL)
         }
     }
@@ -827,16 +821,26 @@ class LiveWalkActivity : ComponentActivity() {
             val item = context.getJSONArray("places").optJSONObject(0)
             val where = LiveGuide.asksWhere(text)
             val nearby = LiveGuide.nearby(context)
-            val local = if (where) nearby else item?.takeIf {
-                it.optBoolean("matched") || it.optInt("distance_m",9999)<=40 || text.contains("куда дальше",true)
-            }
             val turn = search
-            val matched = local?.optBoolean("matched") == true
+            val matched = item?.optBoolean("matched") == true
+            val named = if (matched) item?.optString("title").orEmpty() else ""
+            val nextSubject = LiveWeb.subject(text, named, subject)
+            val local = when {
+                where -> nearby
+                matched || text.contains("куда дальше",true) -> item
+                nextSubject.isNotBlank() && nextSubject != subject -> null
+                else -> nearby
+            }
             if (where) subject = nearby?.optString("title").orEmpty()
-            else if (text.isNotBlank()) subject = LiveWeb.subject(text, if (matched) local?.optString("title").orEmpty() else "", subject)
-            val requested = !where && LiveWeb.requested(text, token.isNotEmpty(), matched)
+            else if (text.isNotBlank()) subject = nextSubject.ifBlank {
+                LiveKnowledge.followUp(text,subject).ifBlank { local?.optString("title").orEmpty() }
+            }
+            val route = turn.route(text,token,local,internet)
             val packet = JSONObject().put("token",token)
-            if (local != null && (matched || !requested)) packet.put("place",local)
+            if (local != null) packet.put("place",local)
+            if (route == LookupRoute.CHECK_CARD) packet.put("checkCard",true)
+            if (route == LookupRoute.NONE && token.isNotEmpty() && LiveKnowledge.localOnly(text))
+                packet.put("notice","В локальной базе нет ответа. Поиск в сети не запускался.")
             if (where && nearby == null) packet.put("notice", when {
                 freshPosition() == null -> "Нет свежей позиции. Не называй старое место. Проверьте геолокацию в Live."
                 else -> "Рядом нет подтверждённого ориентира. Не угадывай здание по прошлым рассказам."
@@ -854,9 +858,15 @@ class LiveWalkActivity : ComponentActivity() {
                     packet.optJSONObject("place")?.optString("source")?.takeIf { it.startsWith("https://") }?.let { add(it) }
                     if (urls != null) for (i in 0 until urls.length()) add(urls.getString(i))
                 }
-                page.evaluateJavascript("guideResult($id,"+JSONObject.quote(packet.toString())+")",null)
+                val sentToken = packet.optString("token")
+                page.evaluateJavascript("guideResult($id,"+JSONObject.quote(packet.toString())+")") { delivered ->
+                    if (delivered == "true" && turn === search && activeId == id &&
+                        route == LookupRoute.CHECK_CARD && local != null) {
+                        turn.offered(text,local,sentToken)
+                    }
+                }
             }
-            if (internet && requested && turn.claim()) {
+            if (route == LookupRoute.WEB && turn.claim()) {
                 page.evaluateJavascript("searching($id)",null)
                 try {
                     val hint = LiveWeb.hint(text,subject,guide.liveCatalogue())
@@ -906,7 +916,7 @@ class LiveWalkActivity : ComponentActivity() {
                 packet.put("web", if (cached.has("phase")) JSONObject(cached.toString()).put("phase","cached") else cached)
             }
             turn.notice?.let { packet.put("notice",it) }
-            if (!internet && requested) packet.put("notice","Веб-поиск выключен. Используй только известные данные.")
+            if (route == LookupRoute.DISABLED) packet.put("notice","Веб-поиск выключен. Используй только известные данные.")
             if (text.isEmpty() && token.isNotEmpty()) packet.put("notice","Не получен вопрос. Попроси повторить.")
             publish()
         }

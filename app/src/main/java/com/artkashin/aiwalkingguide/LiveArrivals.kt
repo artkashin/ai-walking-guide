@@ -44,7 +44,8 @@ internal class LiveArrivals {
     }
 
     companion object {
-        fun card(p: Poi) = JSONObject().put("title",p.title.take(120)).put("facts",p.extract.take(1200))
+        fun card(p: Poi) = JSONObject().put("title",p.title.take(120)).put("facts",LiveKnowledge.excerpt(p.extract,""))
+            .put("personal",p.source.startsWith("guide-pack:"))
             .put("source",p.source.takeIf { it.startsWith("https://") }?.take(240).orEmpty()).toString()
     }
 }
