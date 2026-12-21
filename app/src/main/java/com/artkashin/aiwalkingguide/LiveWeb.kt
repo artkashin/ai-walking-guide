@@ -10,19 +10,6 @@ import okio.BufferedSource
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Each user utterance owns one attempt, including failures and repeated delegation. */
-internal class QuestionSearch {
-    var attempted = false
-        private set
-    var result: JSONObject? = null
-    var notice: String? = null
-    fun claim(): Boolean {
-        if (attempted) return false
-        attempted = true
-        return true
-    }
-}
-
 internal object LiveWeb {
     // Only keep the subject of this exchange. Never forward prior answers or a full transcript.
     fun subject(text: String, matched: String, previous: String): String {
@@ -54,12 +41,6 @@ internal object LiveWeb {
     }
 
     const val LOCAL_SEARCH = "Сформулируй поисковый запрос на языке места. Для Оденсе ищи по-датски, используй местное написание названия и подсказку place_hint. Предпочитай первоисточники. Ответ дай на русском. "
-
-    fun requested(text: String, delegated: Boolean, matched: Boolean): Boolean {
-        val explicit = Regex("интернет|поищи|проверь|загугл|найди в сети|сайт|стоимост|сколько стоит|цен[аыу]|открыт|закрыт|когда работа|часы работы|до скольки|сегодня|билет", RegexOption.IGNORE_CASE)
-        val landmark = Regex("расскажи(?:те)? (?:мне )?(?:о |об |про )|достопримечательност", RegexOption.IGNORE_CASE)
-        return text.isNotBlank() && (explicit.containsMatchIn(text) || occupants.containsMatchIn(text) || delegated || !matched && landmark.containsMatchIn(text))
-    }
 
     fun planProblem(s: GuideState) = when (s.inferenceBlocker) {
         InferenceBlocker.MODEL, InferenceBlocker.MODEL_LOADING -> "В настройках гида выберите модель ChatGPT."

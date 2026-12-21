@@ -37,13 +37,28 @@ internal object LiveGuide {
         .map { it.take(5) }.toSet()
 
     fun context(s: GuideState, catalogue: List<Pair<Poi,List<String>>>, known: List<Poi>,
-                query: String, share: Boolean, now: Long): JSONObject {
+                query: String, share: Boolean, now: Long, previous: String = ""): JSONObject {
         val fix = s.position?.takeIf { p -> share && s.active && !s.replay && !s.gpsUncertain &&
             p.accuracy in 0.1f..25f && p.isFresh(now) }
         val routeQuestion = query.contains("куда дальше",true) || query.contains("маршрут",true)
         val terms = words(query)
+        val normalized = " " + VoiceCommands.normalize(query) + " "
+        val followUp = LiveKnowledge.followUp(query, previous)
+        fun score(title: String, names: List<String>): Int {
+            val titles = names + title
+            val exact = titles.map { VoiceCommands.normalize(it) }
+                .filter { it.isNotBlank() && " $it " in normalized }.maxOfOrNull { it.length }
+            if (exact != null) return 1000 + exact
+            if (followUp.isNotBlank() && title.equals(followUp,true)) return 500
+            return words(titles.joinToString(" ")).intersect(terms).size
+        }
         val route = if (routeQuestion && share && !s.replay) s.goals.take(8).map { it.title.take(100) } else emptyList()
         val cards = if (share && !s.replay) s.cards else emptyList()
+        val namesInQuestion = LiveKnowledge.names(query)
+        val mentioned = if (namesInQuestion.isEmpty() || followUp.isNotBlank()) null else cards.singleOrNull { c ->
+            val facts = c.russian()?.text.orEmpty()
+            namesInQuestion.any { term -> facts.contains(term,ignoreCase = true) }
+        }
         val candidates = catalogue + if (share && !s.replay)
             (listOfNotNull(s.current,s.selectedNarration?.poi) + s.goals + s.pois + known).map { it to emptyList<String>() }
             else emptyList()
@@ -53,25 +68,31 @@ internal object LiveGuide {
             val title = tr.title ?: return@mapNotNull null
             val facts = tr.text ?: return@mapNotNull null
             if (card.keys.any { it in knownKeys }) return@mapNotNull null
-            val score = words(title).intersect(terms).size
+            val score = score(title,emptyList()).coerceAtLeast(if (mentioned?.id == card.id) 1 else 0)
             if (score == 0) return@mapNotNull null
-            val obj = JSONObject().put("title",title).put("facts",facts.takeLast(800)).put("matched",true)
+            val obj = JSONObject().put("title",title).put("facts",LiveKnowledge.excerpt(facts,query,title)).put("matched",true).put("personal",true)
                 .put("source",card.links.firstOrNull().orEmpty())
             Triple(score,Int.MAX_VALUE,obj)
         }
         val ranked = (saved + candidates.distinctBy { it.first.id }.mapNotNull { (p,names) ->
-            val score = words((names+p.title).joinToString(" ")).intersect(terms).size
+            val mentionedHere = mentioned != null && (p.id in mentioned.keys || p.aliases.any { it in mentioned.keys })
+            val score = if (query.isBlank()) 0 else score(p.title,names).coerceAtLeast(if (mentionedHere) 1 else 0)
             val distance = fix?.distance(p.position)?.let { ceil(it).toInt() }
             // A selected story or destination is not proof of the listener's location.
             if (score == 0 && (distance == null || distance > 40) &&
                 !(routeQuestion && share && !s.replay && s.goals.firstOrNull()?.id == p.id)) return@mapNotNull null
-            val personal = cards.linkedCard(p)?.russian()?.text
-            val obj = JSONObject().put("title",p.title.take(110)).put("facts",personal?.takeLast(800) ?: p.extract.take(500))
-                .put("source",p.source.takeIf { it.startsWith("https://") }?.take(250).orEmpty())
+            val card = cards.linkedCard(p)
+            val personal = card?.russian()?.text?.takeIf { it.isNotBlank() }
+            val facts = LiveKnowledge.excerpt(personal ?: p.extract,query,p.title)
+            val source = card?.links?.firstOrNull() ?: p.source
+            val obj = JSONObject().put("title",p.title.take(110)).put("facts",facts)
+                .put("source",source.takeIf { it.startsWith("https://") }?.take(250).orEmpty())
+            if (personal != null) obj.put("personal",true)
+            if (score > 0 && names.any { LiveKnowledge.generalStory(query,it) }) obj.put("story",true)
             if (distance!=null) obj.put("distance_m",distance)
             if (score>0) obj.put("matched",true)
             Triple(score, distance ?: Int.MAX_VALUE,obj)
-        }).sortedWith(compareByDescending<Triple<Int,Int,JSONObject>> { it.first }.thenBy { it.second })
+        }).sortedWith(compareByDescending<Triple<Int,Int,JSONObject>> { it.first }.thenByDescending { it.third.optBoolean("personal") }.thenBy { it.second })
         return JSONObject().put("route",JSONArray(route)).put("places",JSONArray(ranked.take(4).map { it.third }))
     }
 
