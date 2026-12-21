@@ -33,6 +33,19 @@ class LiveSessionTest {
         assertTrue(LiveGuide.context(s,listOf(poi to listOf("Paper Boat")),emptyList(),"расскажи про бумажный кораблик",false,2000L).toString().contains("Факты гида"))
     }
 
+    @Test fun locationIsOptInFreshAndDirectionIsConditional() {
+        val p = com.artkashin.aiwalkingguide.tour.Position(55.39781,10.39201,6f,20000L)
+        val before=p.copy(lon=p.lon-0.0005,fixElapsedRealtimeMs=4000L)
+        assertNull(LiveGuide.position(false,p,before,21000L))
+        assertNull(LiveGuide.position(true,p,before,51000L))
+        assertNull(LiveGuide.position(true,p.copy(accuracy=70f),before,21000L))
+        assertNull(LiveGuide.position(true,p,null,19000L))
+        val fix=LiveGuide.position(true,p,before,21000L)!!
+        assertEquals(90,fix.getInt("movement_degrees"))
+        assertEquals(6,fix.getInt("accuracy_m"))
+        assertFalse(LiveGuide.position(true,p,p.copy(fixElapsedRealtimeMs=3000L),21000L)!!.has("movement_degrees"))
+    }
+
     @Test fun groundedSearch() {
         val req=LiveGuide.search(LiveSession.client(),fake,"Часы работы?","Музей").request()
         assertEquals("https://api.openai.com/v1/responses",req.url.toString())

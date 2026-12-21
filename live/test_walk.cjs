@@ -75,6 +75,15 @@ const path = require('node:path');
     await page.waitForFunction(()=>window.label && document.querySelector('#status').innerText.includes('Гид слушает'),null,{timeout:8500});
     assert.equal(await page.evaluate(()=>window.label),'oai-events');
     assert.equal(await page.evaluate(()=>current.cam == null),true);
+    await page.evaluate(()=>gpsUpdate(current.id,JSON.stringify({current_location:{latitude:55.38}})));
+    assert.equal(await page.evaluate(()=>current.gps),undefined);
+    await page.evaluate(()=>{
+      by('gps').checked=true;
+      gpsUpdate(current.id,JSON.stringify({current_location:{latitude:55.38,accuracy_m:6}}));
+      gpsUpdate(current.id,JSON.stringify({current_location:null}));
+    });
+    await page.waitForFunction(()=>events.some(e=>e.type==='session.thinking.append' && e.content.includes('55.38')));
+    await page.waitForFunction(()=>events.some(e=>e.type==='session.thinking.append' && e.content.includes('current_location":null')));
     if(await page.isEnabled('#camera')){
       await page.click('#camera');
       await page.waitForSelector('#preview:visible',{timeout:4000});

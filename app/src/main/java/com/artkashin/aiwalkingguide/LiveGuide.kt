@@ -2,6 +2,8 @@ package com.artkashin.aiwalkingguide
 
 import com.artkashin.aiwalkingguide.tour.GuideState
 import com.artkashin.aiwalkingguide.tour.Poi
+import com.artkashin.aiwalkingguide.tour.Position
+import kotlin.math.*
 import com.artkashin.aiwalkingguide.voice.VoiceCommands
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
@@ -11,6 +13,23 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal object LiveGuide {
+    fun position(allowed: Boolean, fix: Position?, prior: Position?, now: Long): JSONObject? {
+        if (!allowed || fix == null || fix.fixElapsedRealtimeMs == null ||
+            now - fix.fixElapsedRealtimeMs !in 0L..30000L || fix.accuracy !in 0.1f..50f) return null
+        val packet = JSONObject().put("latitude",round(fix.lat*1e5)/1e5).put("longitude",round(fix.lon*1e5)/1e5)
+            .put("accuracy_m",ceil(fix.accuracy.toDouble()).toInt()).put("age_s",(now-fix.fixElapsedRealtimeMs)/1000)
+        if (prior != null && prior.fixElapsedRealtimeMs != null &&
+            fix.fixElapsedRealtimeMs-prior.fixElapsedRealtimeMs in 3000L..60000L &&
+            prior.accuracy in 0.1f..50f && fix.distance(prior) in max(12.0,prior.accuracy.toDouble()+fix.accuracy)..180.0) {
+            val a=Math.toRadians(prior.lat)
+            val b=Math.toRadians(fix.lat)
+            val d=Math.toRadians(fix.lon-prior.lon)
+            val direction=atan2(sin(d)*cos(b),cos(a)*sin(b)-sin(a)*cos(b)*cos(d))
+            packet.put("movement_degrees",(Math.toDegrees(direction).roundToInt()+360)%360)
+        }
+        return packet
+    }
+
     private fun words(text: String) = VoiceCommands.normalize(text).split(" ")
         .filter { it.length >= 4 && it !in setOf("расскажи","покажи","найди","сейчас","рядом","этого","место","места","больше","подробнее","здание","музей","какой","какая","время","работы","где","есть","около","интернете") }
         .map { it.take(5) }.toSet()

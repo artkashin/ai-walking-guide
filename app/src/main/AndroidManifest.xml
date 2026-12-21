@@ -22,7 +22,7 @@
         android:icon="@drawable/ic_guide" android:label="${guideLabel}"
         android:supportsRtl="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <service android:name=".LiveAudioService" android:exported="false" android:stopWithTask="true"
-            android:foregroundServiceType="microphone|mediaPlayback" />
+            android:foregroundServiceType="microphone|mediaPlayback|location" />
         <service android:name=".tour.GuideService" android:exported="false" android:foregroundServiceType="location|mediaPlayback|microphone" />
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.photos" android:exported="false" android:grantUriPermissions="true">

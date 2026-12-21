@@ -85,7 +85,9 @@ class LiveAudioService : Service() {
                 Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 else -> 0
             }
-            ServiceCompat.startForeground(this, 47, builder.build(), types)
+            val location = if (activity.sendGps && Build.VERSION.SDK_INT >= 29)
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+            ServiceCompat.startForeground(this, 47, builder.build(), types or location)
             running = WeakReference(this)
             activity.audioReady()
         } catch (_: Exception) {
