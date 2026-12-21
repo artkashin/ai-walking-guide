@@ -6,8 +6,8 @@ import java.util.UUID
 
 internal fun suggestedTitle(question: String): String {
     val subject = question.trim().replace(Regex(
-        """(?i)^.*?(?:расскажи(?:те)?|рассказать|знаешь|знаете|поищи|найди)\s+(?:мне\s+)?(?:о|об|про)\s+"""), "")
-    return subject.split(Regex("""(?i)[,?!\n]|\s+как о\s+"""), limit = 2).first()
+        """(?iu)^.*?(?:расскажи(?:те)?|рассказать|знаешь|знаете|поищи|найди)\s+(?:мне\s+)?(?:о|об|про)\s+"""), "")
+    return subject.split(Regex("""(?iu)[,?!\n]|\s+как о\s+"""), limit = 2).first()
         .trim(' ', '«', '»', '"', '.').take(120)
 }
 
