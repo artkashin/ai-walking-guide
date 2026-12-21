@@ -158,6 +158,7 @@ function guideResult(id,raw) {
   appendSearch(s,token,data,speak);
   if(phase==='addition' && web.addition)
     appendSearch(s,token,'Дополнение к ответу. '+web.addition,true);
+  return s.started && s.dc.readyState==='open';
 }
 function clearHistoryView() {
   by('results').hidden=true;

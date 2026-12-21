@@ -120,8 +120,8 @@ const path = require('node:path');
     assert.deepEqual(await page.evaluate(()=>window.received),[2,true,'Расскажи о музее']);
     assert.match(await page.innerText('#lookup'),/из базы гида/);
     await page.waitForFunction(()=>events.some(e=>e.type==='session.commentary.append' && e.delegation_id==='test-id'));
-    await page.evaluate(()=>guideResult(current.id,JSON.stringify({token:'card-id',checkCard:true,
-      place:{title:'Coworking Plus',personal:true,facts:'Здесь работает Adaptive.'}})));
+    assert(await page.evaluate(()=>guideResult(current.id,JSON.stringify({token:'card-id',checkCard:true,
+      place:{title:'Coworking Plus',personal:true,facts:'Здесь работает Adaptive.'}}))));
     assert.match(await page.innerText('#lookup'),/Личная база.*Adaptive/);
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='card-id' && e.content.includes('Adaptive')));
     await page.evaluate(()=>{

@@ -46,12 +46,14 @@ class LiveKnowledgeTest {
         val item = requireNotNull(hit(q))
         val turn = QuestionSearch()
         assertEquals(LookupRoute.CHECK_CARD,turn.route(q,"",item,true))
-        turn.offered(q,place.title,"")
+        turn.offered(q,item,"")
         assertEquals(LookupRoute.CHECK_CARD,turn.route(q,"a",item,true))
-        turn.offered(q,place.title,"a")
+        turn.offered(q,item,"a")
         assertEquals(LookupRoute.CHECK_CARD,turn.route(q,"a",item,true))
         assertEquals(LookupRoute.CHECK_CARD,turn.route("$q И почему?","b",item,true))
         assertEquals(LookupRoute.LOCAL,turn.route(q,"b",item,false))
+        val revised = JSONObject(item.toString()).put("facts","Открылся в 2016 году.")
+        assertEquals(LookupRoute.CHECK_CARD,turn.route(q,"b",revised,true))
         assertEquals(LookupRoute.WEB,turn.route(q,"b",item,true))
         assertTrue(turn.claim())
         assertFalse(turn.claim())
@@ -69,7 +71,7 @@ class LiveKnowledgeTest {
         for (q in listOf("Не обновляй сведения", "Проверь в моей базе", "Без интернета, кто там работает?",
             "Где я сейчас?", "Сделай достопримечательность Coworking Plus", "Расскажи о Коворкинг Плюс")) {
             val p = hit(q,place.title) ?: item
-            turn.offered(q,place.title,"old")
+            turn.offered(q,item,"old")
             assertEquals(q,LookupRoute.LOCAL,turn.route(q,"new",p,true))
         }
         assertEquals(LookupRoute.NONE,turn.route("Только по моей базе, кто там работает?", "id",null,true))

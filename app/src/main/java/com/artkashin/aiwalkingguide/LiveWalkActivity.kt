@@ -858,10 +858,13 @@ class LiveWalkActivity : ComponentActivity() {
                     packet.optJSONObject("place")?.optString("source")?.takeIf { it.startsWith("https://") }?.let { add(it) }
                     if (urls != null) for (i in 0 until urls.length()) add(urls.getString(i))
                 }
-                if (route == LookupRoute.CHECK_CARD && local != null) {
-                    turn.offered(text,local.optString("title"),packet.optString("token"))
+                val sentToken = packet.optString("token")
+                page.evaluateJavascript("guideResult($id,"+JSONObject.quote(packet.toString())+")") { delivered ->
+                    if (delivered == "true" && turn === search && activeId == id &&
+                        route == LookupRoute.CHECK_CARD && local != null) {
+                        turn.offered(text,local,sentToken)
+                    }
                 }
-                page.evaluateJavascript("guideResult($id,"+JSONObject.quote(packet.toString())+")",null)
             }
             if (route == LookupRoute.WEB && turn.claim()) {
                 page.evaluateJavascript("searching($id)",null)

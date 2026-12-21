@@ -5,8 +5,8 @@ import org.json.JSONObject
 
 /** No model or network call here. A delegation carries an opaque ID, never a search instruction. */
 internal object LiveKnowledge {
-    private val offline = Regex("""(?:^| )(?:без интернета|не (?:ищи|проверяй|обновляй|гугли|заходи в интернет|лезь в интернет)|только (?:по|из|в) (?:моей |личной |нашей |локальной )?(?:баз[еы]|карточк[еи]|заметок)|по моим заметкам)(?: |$)""")
-    private val refresh = Regex("""(?:^| )(?:обнови(?:те)?|перепроверь(?:те)?|проверь(?:те)?|загугли|погугли|поищи(?:те)?|(?:найди|посмотри|проверь|ищи) (?:в интернете|в сети|онлайн|на сайте)|проверь актуальность|уточни в интернете|обновить (?:данные|сведения|информацию)|что изменилось|refresh|search the web)(?: |$)""")
+    private val offline = Regex("""(?:^| )(?:без интернета|без веб поиска|не (?:ищи|проверяй|обновляй|гугли|заходи в интернет|лезь в интернет|нужно искать|надо искать|надо обновлять|нужно обновлять|хочу искать)|не (?:надо|нужно) (?:лезть в интернет|в интернет)|только (?:по|из|в) (?:моей |личной |нашей |локальной )?(?:баз[еы]|карточк[еи]|заметок)|по моим заметкам)(?: |$)""")
+    private val refresh = Regex("""(?:^| )(?:обнови(?:те)?|перепроверь(?:те)?|проверь(?:те)?|загугли|погугли|поищи(?:те)?|(?:найди|посмотри|уточни|ищи) (?:в интернете|в сети|онлайн|на сайте)|обновить (?:данные|сведения|информацию)|актуализируй|что изменилось|refresh|search the web)(?: |$)""")
     private val localRequest = Regex("""(?:^| )(?:из|по|в) (?:моей |нашей |личной |локальной )?(?:баз[еы]|карточк[еи]|заметках|заметок)(?: |$)""")
     private val shortQuestion = Regex("""^(?:а )?(?:кто (?:там )?работает|какие (?:компании|фирмы|организации)|часы работы|до скольки|сколько стоит(?: вход| билет)?|когда открыто|какой адрес|расскажи подробнее|что еще|когда (?:открыли|построили)|подробнее)(?: |$)""")
     private val general = Regex("""^(?:расскажи(?:те)?(?: мне)? (?:о|об|про)|что ты знаешь (?:о|об|про)) """)
@@ -24,6 +24,7 @@ internal object LiveKnowledge {
         val q = VoiceCommands.normalize(text)
         val inferred = LiveWeb.subject(text,"",previous)
         if (inferred.isNotBlank()) return if (inferred == previous) previous else ""
+        if (Regex(""" (?:про|об|о) """).containsMatchIn(q)) return ""
         return if (shortQuestion.containsMatchIn(q) || refreshRequested(text)) previous else ""
     }
 
@@ -74,6 +75,7 @@ internal class QuestionSearch {
     var notice: String? = null
     private var offeredText = ""
     private var offeredTitle = ""
+    private var offeredFacts = ""
     private var offeredToken = ""
 
     fun route(text: String, token: String, place: JSONObject?, enabled: Boolean): LookupRoute {
@@ -88,15 +90,17 @@ internal class QuestionSearch {
         if (!enabled || LiveKnowledge.generalStory(text,title) || place?.optBoolean("story") == true) return LookupRoute.LOCAL
         // Only a new request AFTER the local answer to a client delegation indicates
         // missing detail. A delayed first delegation must still get the local card.
-        if (offeredText == text && offeredTitle == title && offeredToken.isNotEmpty() &&
+        if (offeredText == text && offeredTitle == title && offeredFacts == place?.optString("facts") &&
+            offeredToken.isNotEmpty() &&
             token.isNotEmpty() && token != offeredToken) return LookupRoute.WEB
         return LookupRoute.CHECK_CARD
     }
 
-    fun offered(text: String, title: String, token: String) {
+    fun offered(text: String, place: JSONObject, token: String) {
         if (token.isBlank()) return
         offeredText = text
-        offeredTitle = title
+        offeredTitle = place.optString("title")
+        offeredFacts = place.optString("facts")
         offeredToken = token
     }
 
