@@ -61,6 +61,8 @@ class LiveWebTest {
                 .getJSONObject("session").getString("instructions")
         }
         assertTrue(prompt(false,true).contains("Веб-поиск выключен"))
+        assertTrue(prompt(true,true).contains("не проверены"))
+        assertTrue(prompt(true,false).contains("неподтверждённые обвинения"))
         assertTrue(prompt(true,true).contains("через подписку ChatGPT"))
         assertTrue(prompt(true,false).contains("платный веб-поиск"))
     }

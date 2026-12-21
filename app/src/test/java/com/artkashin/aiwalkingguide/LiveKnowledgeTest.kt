@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide
 
 import com.artkashin.aiwalkingguide.pack.GuideCard
+import com.artkashin.aiwalkingguide.pack.GuidePack
 import com.artkashin.aiwalkingguide.pack.Translation
 import com.artkashin.aiwalkingguide.tour.GuideState
 import com.artkashin.aiwalkingguide.tour.Poi
@@ -15,7 +16,7 @@ class LiveKnowledgeTest {
         "Бывшая фабрика.","https://coworkingplus.dk/om-os/")
     private val catalogue = listOf(place to listOf("Коворкинг Плюс"))
     private val card = GuideCard(id,place.position,locales=mapOf("ru" to Translation(place.title,
-        "Здесь работает Adaptive. Открыто с девяти. Билет стоит 10 крон.")))
+        "Заметка из разговора. Здесь упоминали датский офис Adaptive DK. Открыто с девяти. Билет стоит 10 крон.")))
     private val saved = GuideState(cards=listOf(card))
     private fun hit(query: String,previous: String="", share: Boolean=true, state: GuideState=saved): JSONObject? =
         LiveGuide.context(state,catalogue,emptyList(),query,share,1000L,previous)
@@ -34,6 +35,7 @@ class LiveKnowledgeTest {
             assertFalse(turn.attempted)
         }
         assertEquals(place.title,hit("Где работает Adaptive?")?.getString("title"))
+        assertEquals(place.title,hit("Где находится датский офис Adaptive DK?")?.getString("title"))
         assertNull(hit("Где я сейчас?",place.title))
         assertNull(hit("Расскажи о Лувре",place.title))
         assertNull(hit("Где работает Adaptive?",share=false))
@@ -76,6 +78,18 @@ class LiveKnowledgeTest {
         }
         assertEquals(LookupRoute.NONE,turn.route("Только по моей базе, кто там работает?", "id",null,true))
         assertEquals(LookupRoute.WEB,turn.route("Расскажи про неизвестную башню","",null,true))
+    }
+
+    @Test fun retellingsKeepTheirOriginThroughPackRoundTrip() {
+        val first = LiveDiscussion.appendNote("Дом у реки.", "По воспоминаниям жильца, во дворе показывали кино.")
+        val story = LiveDiscussion.appendNote(first,"Сосед помнит только спектакли.")
+        val stored = card.copy(locales=mapOf("ru" to Translation("Дом",story)),links=setOf("https://example.org/house"))
+        val restored = GuidePack.read(GuidePack.write(listOf(stored))).single()
+        val text = restored.locales.getValue("ru").text!!
+        assertEquals("Дом у реки.",text.substringBefore("\n\n"))
+        assertEquals(2,text.split("\n\n").count { it.startsWith(LiveDiscussion.NOTE) })
+        assertTrue(text.contains("кино") && text.contains("спектакли"))
+        assertTrue(LiveArrivals.card(place.copy(source="guide-pack:$id",extract=text)).contains("Заметка из разговора"))
     }
 
     @Test fun usesMiddleOfLongCardAndShowsPersonalEndingOnArrival() {

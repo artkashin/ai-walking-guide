@@ -47,7 +47,7 @@ internal fun SavePlace(guide: TourController, s: GuideState, answerId: String, a
         },
         confirmButton = {
             Button(onClick = {
-                guide.savePlace(id, title, text, point, emptySet()) { message ->
+                guide.savePlace(id, title, LiveDiscussion.appendNote("",text), point, emptySet()) { message ->
                     if (message == null) editing = false else error = message
                 }
             }, enabled = !s.packBusy && title.isNotBlank() && text.isNotBlank()) { Text("Сохранить") }
