@@ -129,6 +129,22 @@ const path = require('node:path');
     assert(parts.length>1 && parts.every(e=>Buffer.byteLength(e.content)<=500));
     assert.equal(parts.filter(e=>e.type==='session.commentary.append').length,1);
     assert(parts[0].content.includes('example.org') && parts.at(-1).content.includes('Завтрак'));
+    await page.evaluate(()=>{
+      const update=(phase,text,addition='')=>guideResult(current.id,JSON.stringify({token:'parallel',
+        web:{phase,text,addition,urls:['https://coworkingplus.dk/'],languages:['da','en','ru']}}));
+      update('first','Первый факт');
+      update('evidence','Второй источник');
+      update('addition','Общий итог','Только дополнение');
+      update('done','Итог без повтора');
+    });
+    await page.waitForFunction(()=>events.some(e=>e.delegation_id==='parallel' && e.content.includes('Итог без повтора')));
+    const stream=await page.evaluate(()=>events.filter(e=>e.delegation_id==='parallel'));
+    assert.equal(stream.filter(e=>e.type==='session.commentary.append').length,2);
+    assert(stream.some(e=>e.type==='session.commentary.append' && e.content.includes('Только дополнение')));
+    assert(stream.some(e=>e.type==='session.thinking.append' && e.content.includes('Второй источник')));
+    assert(stream.some(e=>e.type==='session.thinking.append' && e.content.includes('Общий итог')));
+    assert(!stream.some(e=>e.type==='session.commentary.append' && (e.content.includes('Общий итог') || e.content.includes('Итог без повтора'))));
+    assert.match(await page.innerText('#lookup'),/Итог без повтора/);
     await page.click('#savePlace');
     assert(await page.evaluate(()=>window.saved));
     await page.evaluate(()=>returnToStandby('тишина'));
