@@ -66,7 +66,7 @@ start()
 assert uid and uid == adb("shell", "pm", "list", "packages", "-U", APP).strip()
 assert not re.search(r"(?im)^\s*(?:pkg)?flags=\[[^\]]*DEBUGGABLE", adb("shell", "dumpsys", "package", APP))
 find("GPT-Live", tap=True)
-find("Прогулка в прямом эфире")
+find("Окей, Лайв")
 find("Ввести ключ")
 for permission in ("CAMERA", "RECORD_AUDIO"):
     assert "android.permission." + permission + ": granted=true" not in adb("shell", "dumpsys", "package", APP)
@@ -105,9 +105,10 @@ for attempt in range(3):
     if 'class="android.widget.EditText"' not in xml:
         break
     hide_ime()
-find("Нет ответа OpenAI")
+find("соединения нет")
+find("Выключить ожидание", tap=True)
 find("Ключ сохранён на телефоне")
-print("PASS: Android WebRTC created an offer and reached the offline failure path.")
+print("PASS: offline recognizer ready without a paid request.")
 adb("shell", "am", "force-stop", APP)
 # Only a synthetic key exists in this disposable emulator. Check the no-backup
 # record through the signed debuggable main build, then re-install Live.
@@ -128,8 +129,9 @@ find("Ключ сохранён на телефоне")
 adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
 adb("shell", "pm", "grant", APP, "android.permission.RECORD_AUDIO")
 find("Согласен на платный", tap=True)
-find("Начать разговор", tap=True)
-find("Нет ответа OpenAI")
+find("Включить ожидание", tap=True)
+find("соединения нет")
+find("Выключить ожидание", tap=True)
 print("PASS: saved key decrypted after process death and signed update without prompting.")
 find("Удалить ключ", tap=True)
 find("Удалить ключ с телефона")

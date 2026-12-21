@@ -27,7 +27,7 @@ livePulse=function(level){
 const visibility=setHidden;
 setHidden=function(value) {
   const report=hidden && !value && current?.started;
-  if(value && current?.started) current.startMs-=80000;
+
   visibility(value);
   if(report) {
     const first=counts[0],last=counts[counts.length-1];
@@ -51,9 +51,13 @@ answer=async function(id,sdp,error) {
       channel=ev.channel;
       channel.onmessage=({data})=>{
         const msg=JSON.parse(data);
-        if(msg.content?.includes('После паузы')) cues++;
+        if(msg.type==='session.commentary.append' && msg.content?.includes('кораблик') && msg.delegation_id==='local-1') cues++;
+        if(msg.type==='session.close') channel.send(JSON.stringify({type:'session.closed', usage:{seconds:30}}));
       };
       channel.send(JSON.stringify({type:'session.started'}));
+      channel.send(JSON.stringify({type:'session.input_transcript.delta',delta:'Расскажи про Бумажный '}));
+      channel.send(JSON.stringify({type:'session.input_transcript.delta',delta:'кораблик'}));
+      channel.send(JSON.stringify({type:'session.delegation.created',delegation:{id:'local-1',target:'client'}}));
     };
     remote.addTrack(s.mic.getAudioTracks()[0],s.mic);
     await gather(s.pc);

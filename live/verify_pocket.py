@@ -45,7 +45,7 @@ def find(label, tap=False):
 
 def start():
     print(adb("shell", "am", "start", "-W", "-n", APP + "/.MainActivity"))
-    find("Ещё", tap=True)
+    find("Окей, Лайв", tap=True)
 
 
 adb("shell", "wm", "size", "1080x2620")
@@ -54,7 +54,7 @@ print(adb("install", "fixture/test.apk"))
 for permission in ["RECORD_AUDIO", "POST_NOTIFICATIONS", "CAMERA"]:
     adb("shell", "pm", "grant", APP, "android.permission." + permission)
 start()
-find("GPT-Live", tap=True)
+
 find("Согласен на платный", tap=True)
 find("Ввести ключ", tap=True)
 find("android.widget.EditText", tap=True)
@@ -63,22 +63,26 @@ if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(0.7)
 find("android:id/button1", tap=True)
-find("Гид слушает")
+find("соединения нет")
 service = APP + "/.LiveAudioService"
 def foreground():
     return "isForeground=true" in adb("shell", "dumpsys", "activity", "services", service)
 
 
 assert foreground()
-print("PASS: audio service promoted before local peer connected.")
+print("PASS: standby microphone active before synthetic command.")
 adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
-time.sleep(34)
+time.sleep(26)
 assert "mWakefulness=Asleep" in adb("shell", "dumpsys", "power")
 assert foreground()
 adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
 adb("shell", "wm", "dismiss-keyguard")
 report=find("POCKET_OK")
-print("PASS: screen off audio packets and autonomous prompts", report.get("text"), report.get("content-desc"))
+print("PASS: voice wake with screen off, RTP audio and local landmark response", report.get("text"), report.get("content-desc"))
+find("Бумажный кораблик")
+time.sleep(17)
+find("соединения нет")
+print("PASS: thirty seconds idle returned to local standby.")
 try:
     adb("shell", "cmd", "thermalservice", "override-status", "3")
     find("Сильный нагрев")
