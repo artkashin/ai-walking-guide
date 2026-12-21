@@ -29,6 +29,36 @@ class LiveWebTest {
         assertTrue(LiveWeb.requested("Где найти расписание?", true, true))
     }
 
+    @Test fun russianQuestionUsesDanishSearchAndTransparentProvider() {
+        val q = "Что находится в коворкинг плюс?"
+        val poi = com.artkashin.aiwalkingguide.tour.Poi("local","Coworking Plus",
+            com.artkashin.aiwalkingguide.tour.Position(55.403289,10.398307),"","https://coworkingplus.dk/om-os/")
+        val catalogue = listOf(poi to listOf("Коворкинг Плюс"))
+        val hit = LiveGuide.context(GuideState(),catalogue,emptyList(),q,false,0L)
+            .getJSONArray("places").getJSONObject(0)
+        assertTrue(hit.getBoolean("matched"))
+        assertTrue(LiveWeb.requested(q, false, true))
+        val hint = LiveWeb.hint(q,hit.getString("title"),catalogue)
+        assertTrue(hint.contains("Coworking Plus, Kochsgade 31 B, Odense"))
+        assertTrue(hint.contains("Hvilke virksomheder"))
+        val client = LiveSession.client()
+        val key = "sk-" + "synthetic-only-for-unit-testing"
+        for (call in listOf(LiveWeb.planRequest(client,"test","model",q,hint),LiveGuide.search(client,key,q,hint))) {
+            val text = Buffer().also { call.request().body!!.writeTo(it) }.readUtf8()
+            assertTrue(text.contains(hint))
+            assertTrue(text.contains("по-датски"))
+            assertFalse(text.contains("55.403289"))
+        }
+        fun prompt(web:Boolean,plan:Boolean):String {
+            val request = LiveSession.create(client,key,"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",webEnabled=web,usePlan=plan).request()
+            return JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                .getJSONObject("session").getString("instructions")
+        }
+        assertTrue(prompt(false,true).contains("Веб-поиск выключен"))
+        assertTrue(prompt(true,true).contains("через подписку ChatGPT"))
+        assertTrue(prompt(true,false).contains("платный веб-поиск"))
+    }
+
     @Test fun planBodyAndTerminalEvents() {
         assertNotNull(LiveWeb.planProblem(GuideState()))
         val req = LiveWeb.planRequest(LiveSession.client(), "test", "selected-model", "Что тут?", "").request()
