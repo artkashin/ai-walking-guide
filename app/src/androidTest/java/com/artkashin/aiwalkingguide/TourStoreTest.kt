@@ -28,18 +28,22 @@ class TourStoreTest {
     }
     @Test fun localLiveHistorySurvivesReopeningAndCanBeClearedIndependently() {
         val name = "live-history-test.db"
+        fun reopen(test: (TourStore) -> Unit) {
+            val store = TourStore(context,name)
+            try { test(store) } finally { store.close() }
+        }
         val turn = DiscussionTurn("a",1,LiveTopic("Coworking Plus"),"Вопрос","Текст".repeat(900),
             "Факт",setOf("https://example.org"))
-        TourStore(context,name).use { store ->
+        reopen { store ->
             store.clear()
             store.writableDatabase.execSQL("DROP TABLE live_history")
             store.writableDatabase.version = 7
         }
-        TourStore(context,name).use { store ->
+        reopen { store ->
             assertTrue(store.liveHistory().isEmpty())
             store.saveLive(turn)
         }
-        TourStore(context,name).use { store ->
+        reopen { store ->
             assertEquals(turn,store.liveHistory().single())
             val session = store.session()
             store.clearLiveHistory()
