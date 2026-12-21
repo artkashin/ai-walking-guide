@@ -20,7 +20,7 @@ const path = require('node:path');
       window.stopped = 0;
       window.offers = 0;
       window.Walk = {
-        forgetKey(){window.keyState(false)},
+        forgetKey(){window.keyState(false)}, savePlace(){window.saved=true},
         back(){}, done(){window.stopped++},
         nearby(){return 'Odense Slot'},
         connected(id){window.connectedId=id},
@@ -57,6 +57,10 @@ const path = require('node:path');
     await page.evaluate(()=>keyState(false));
     assert.equal(await page.innerText('#start'),'Ввести ключ');
     assert(await page.isChecked('#pocket'));
+    await page.check('#web');
+    assert(await page.isChecked('#plan'));
+    assert(!(await page.isChecked('#api')));
+    await page.uncheck('#web');
     await page.check('#agree');
     await page.click('#start');
     assert(await page.isVisible('#standby'));
@@ -108,6 +112,13 @@ const path = require('node:path');
     assert.deepEqual(await page.evaluate(()=>window.received),[2,true,'Расскажи о музее']);
     assert.match(await page.innerText('#lookup'),/из базы гида/);
     await page.waitForFunction(()=>events.some(e=>e.type==='session.commentary.append' && e.delegation_id==='test-id'));
+    await page.evaluate(()=>{
+      guideResult(current.id,JSON.stringify({token:'web-id',web:{text:'Фабрика',urls:['https://coworkingplus.dk/om-os/']}}));
+      onEvent(current,{type:'session.output_transcript.delta',delta:'Рассказ'});
+    });
+    await page.waitForFunction(()=>events.some(e=>e.delegation_id==='web-id' && e.content.includes('coworkingplus.dk')));
+    await page.click('#savePlace');
+    assert(await page.evaluate(()=>window.saved));
     await page.evaluate(()=>returnToStandby('тишина'));
     await page.waitForFunction(()=>window.stopped===2);
     assert.equal(await page.evaluate(()=>window.mic.readyState),'ended');
@@ -123,6 +134,13 @@ const path = require('node:path');
     await page.waitForFunction(()=>events.some(e=>e.content?.includes('Кораблик')));
     assert.equal(await page.evaluate(()=>events.filter(e=>e.content?.includes('Начни рассказ')).length),1);
     assert.equal(await page.evaluate(()=>window.offers),3);
+    await page.evaluate(()=>{
+      guideResult(current.id,JSON.stringify({token:'web-id',web:{text:'Фабрика',urls:['https://coworkingplus.dk/om-os/']}}));
+      onEvent(current,{type:'session.output_transcript.delta',delta:'Рассказ'});
+    });
+    await page.waitForFunction(()=>events.some(e=>e.delegation_id==='web-id' && e.content.includes('coworkingplus.dk')));
+    await page.click('#savePlace');
+    assert(await page.evaluate(()=>window.saved));
     await page.evaluate(()=>returnToStandby('тишина'));
     await page.waitForFunction(()=>window.stopped===3);
     await page.click('#disarm');

@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide
 
 import android.Manifest
+import com.artkashin.aiwalkingguide.pack.*
 import com.artkashin.aiwalkingguide.tour.Poi
 import com.artkashin.aiwalkingguide.tour.Position
 import android.annotation.SuppressLint
@@ -108,7 +109,10 @@ class LiveWalkActivity : ComponentActivity() {
     private val wake by lazy { LiveWake(applicationContext) }
     private var lookup: Job? = null
     private var webCall: Call? = null
-    private var searched = false
+    private var search = QuestionSearch()
+    private var usePlan = true
+    private var draft: LivePlaceDraft? = null
+    private var answerId = ""
     private var links = emptySet<String>()
     private var lastSpeech = 0L
     private var question = ""
@@ -157,7 +161,7 @@ class LiveWalkActivity : ComponentActivity() {
         question = ""
         response = ""
         previousInput = false
-        searched = false
+        search = QuestionSearch()
         delegation = ""
         previousLookup = ""
     }
@@ -305,7 +309,8 @@ class LiveWalkActivity : ComponentActivity() {
                 cached=withContext(Dispatchers.IO) { runCatching { guide.cachedLivePlaces(point) }.getOrDefault(emptyList()) }
             }
         }
-        val places = guide.liveCatalogue().map { it.first } + (if (!share) emptyList() else if (state.active) cached+state.pois else cached)
+        val personal = if (share) state.cards.mapNotNull { it.walkPlace() } else emptyList()
+        val places = guide.liveCatalogue().map { it.first } + personal + (if (!share) emptyList() else if (state.active) cached+state.pois else cached)
         val goals=if (share) state.goals else emptyList()
         if (activeId==0) {
             val hint=if (!usable) "Жду точную позицию GPS" else {
@@ -475,6 +480,16 @@ class LiveWalkActivity : ComponentActivity() {
             }
         }
 
+        @JavascriptInterface fun savePlace() = runOnUiThread {
+            val item = draft ?: return@runOnUiThread
+            if (!visible || prompt != null || stopped) return@runOnUiThread
+            stopLive("Сохранение места")
+            val dialog = placeDialog(item, guide)
+            prompt = dialog
+            dialog.setOnDismissListener { if (prompt === dialog) prompt = null }
+            dialog.show()
+        }
+
         @JavascriptInterface fun openSource(url: String) = runOnUiThread {
             if (visible && url in links && url.startsWith("https://"))
                 runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
@@ -486,7 +501,7 @@ class LiveWalkActivity : ComponentActivity() {
 
         @JavascriptInterface fun forgetKey() = runOnUiThread { confirmForget() }
 
-        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean) = runOnUiThread {
+        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean, plan: Boolean) = runOnUiThread {
             if (armed || !visible || stopped || activeId != 0 || keyBusy || prompt != null) return@runOnUiThread
             if (thermalLevel() >= 3) {
                 page.evaluateJavascript("statusText('Сильный нагрев. Дайте телефону остыть перед запуском.')", null)
@@ -496,6 +511,14 @@ class LiveWalkActivity : ComponentActivity() {
             sendGps = location
             share = places
             internet = web
+            usePlan = plan
+            if (web && usePlan) {
+                val issue = LiveWeb.planProblem(guide.state.value)
+                if (issue != null) {
+                    page.evaluateJavascript("statusText("+JSONObject.quote(issue+" Или выключите поиск.")+")", null)
+                    return@runOnUiThread
+                }
+            }
             background = pocket
             if (pocket && Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -569,7 +592,7 @@ class LiveWalkActivity : ComponentActivity() {
         val s=guide.state.value
         val p=freshPosition()
         val snapshot=if (sendGps) s.copy(position=p,active=p!=null,gpsUncertain=p==null) else s
-        return LiveGuide.context(snapshot,guide.liveCatalogue(),known,query,share,now()).apply {
+        return LiveGuide.context(snapshot,guide.liveCatalogue(),known + (if (share) s.cards.mapNotNull { it.walkPlace() } else emptyList()),query,share,now()).apply {
             if (sendGps) put("current_location",LiveGuide.position(true,p,prior ?: s.previousFix,now()) ?: JSONObject.NULL)
         }
     }
@@ -579,10 +602,14 @@ class LiveWalkActivity : ComponentActivity() {
         val newInput = user && (!previousInput || now()-lastSpeech > 3500)
         lastSpeech = now()
         if (newInput) {
+            search = QuestionSearch()
+            answerId = java.util.UUID.randomUUID().toString()
+            draft = null
+            links = emptySet()
             question = ""
             response = ""
             previousLookup = ""
-            if (lookup?.isActive == true && webCall != null) {
+            if (lookup?.isActive == true) {
                 webCall?.cancel()
                 lookup?.cancel()
                 delegation = ""
@@ -592,6 +619,9 @@ class LiveWalkActivity : ComponentActivity() {
         else response = (response+delta).takeLast(1600)
         previousInput = user
         if (question.isNotBlank()) guide.liveTranscript(question,response)
+        if (!user && question.isNotBlank() && response.isNotBlank()) {
+            draft = LivePlaceDraft(answerId, question, response, freshPosition(), links)
+        }
         if (user) {
             if (com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(question) in
                 setOf("стоп лайв","стоп лайф","лайв стоп","лайф стоп","стоп live","выключи лайв","выключи лайф")) {
@@ -602,7 +632,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun scheduleLookup() {
         val id = activeId
-        if (webCall != null && lookup?.isActive == true) return
+        if (search.attempted && lookup?.isActive == true) return
         lookup?.cancel()
         lookup = lifecycleScope.launch {
             delay(if (question.isBlank()) 2200L else 1050L)
@@ -616,39 +646,53 @@ class LiveWalkActivity : ComponentActivity() {
             val item = context.getJSONArray("places").optJSONObject(0)
             val local = item?.takeIf { it.optBoolean("matched") || it.optBoolean("selected") || it.optInt("distance_m",9999)<=100 ||
                 text.contains("куда дальше",true) } ?: arrival?.let { JSONObject(LiveArrivals.card(it)) }
-            val explicit = Regex("интернет|поищи|проверь|загугл|найди в сети|сайт|стоимост|сколько стоит|цен[аыу]|открыт|часы работы|до скольки|сегодня|билет", RegexOption.IGNORE_CASE).containsMatchIn(text)
-            val web = internet && !searched && text.isNotEmpty() && (explicit || token.isNotEmpty() && local==null)
-            val packet=JSONObject().put("token",token)
-            if (local!=null) packet.put("place",local)
-            if (web) {
-                searched=true
+            val turn = search
+            val matched = local?.optBoolean("matched") == true
+            val requested = LiveWeb.requested(text, token.isNotEmpty(), matched)
+            val packet = JSONObject().put("token",token)
+            if (local != null && (matched || !requested)) packet.put("place",local)
+            if (internet && requested && turn.claim()) {
                 page.evaluateJavascript("searching($id)",null)
                 try {
-                    val key=withContext(Dispatchers.IO) { LiveKeyStore.read(applicationContext) }
-                    val call=LiveGuide.search(http,key,text,local?.optString("title").orEmpty())
-                    webCall=call
-                    val result=withContext(Dispatchers.IO) {
+                    val hint = if (matched) local?.optString("title").orEmpty() else ""
+                    val call = if (usePlan) {
+                        val state = guide.state.value
+                        LiveWeb.planProblem(state)?.let { throw LiveWeb.Failure(it) }
+                        val access = guide.account.access()
+                        ensureActive()
+                        LiveWeb.planProblem(guide.state.value)?.let { throw LiveWeb.Failure(it) }
+                        LiveWeb.planRequest(http, access, state.model, text, hint)
+                    } else {
+                        val key = withContext(Dispatchers.IO) { LiveKeyStore.read(applicationContext) }
+                        LiveGuide.search(http,key,text,hint)
+                    }
+                    webCall = call
+                    val plan = usePlan
+                    turn.result = withContext(Dispatchers.IO) {
                         call.execute().use {
-                            check(it.isSuccessful)
-                            LiveGuide.parse(JSONObject(it.peekBody(524288).string()))
+                            if (!it.isSuccessful) throw LiveWeb.failed(it.code, plan)
+                            if (plan) LiveWeb.streamed(requireNotNull(it.body).source())
+                            else LiveGuide.parse(JSONObject(it.peekBody(524288).string()))
                         }
                     }
-                    packet.put("web",result)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: LiveWeb.Failure) {
+                    turn.notice = e.reason
+                } catch (_: java.net.SocketTimeoutException) {
+                    turn.notice = "Сервис поиска не успел ответить."
                 } catch (_: Exception) {
-                    packet.put("notice","Поиск не подтверждён. Проверьте доступ ключа к Responses и баланс.")
+                    turn.notice = "Нет подтверждённого результата со ссылками. Не выдавай догадки за факты."
                 } finally {
-                    if (id==activeId) webCall=null
+                    if (turn === search) webCall = null
                 }
-            } else if (explicit || token.isNotEmpty() && local==null) {
-                packet.put("notice",when {
-                    text.isEmpty() -> "Не получен вопрос. Попроси повторить."
-                    !internet -> "Веб-поиск выключен. Используй только известные данные."
-                    searched -> "Один веб-запрос за разговор уже использован."
-                    else -> "Нет точного совпадения. Уточни объект."
-                })
             }
+            ensureActive()
+            if (turn !== search || id != activeId || ending) return@launch
+            turn.result?.let { packet.put("web",it) }
+            turn.notice?.let { packet.put("notice",it) }
+            if (!internet && requested) packet.put("notice","Веб-поиск выключен. Используй только известные данные.")
+            if (text.isEmpty() && token.isNotEmpty()) packet.put("notice","Не получен вопрос. Попроси повторить.")
             if (delegation.isNotEmpty()) {
                 packet.put("token",delegation)
                 delegation=""
@@ -657,9 +701,10 @@ class LiveWalkActivity : ComponentActivity() {
             lastSpeech=now()
             val urls=packet.optJSONObject("web")?.optJSONArray("urls")
             links=buildSet {
-                local?.optString("source")?.let { add(it) }
+                packet.optJSONObject("place")?.optString("source")?.takeIf { it.startsWith("https://") }?.let { add(it) }
                 if(urls!=null) for (i in 0 until urls.length()) add(urls.getString(i))
             }
+            draft = draft?.copy(links = links)
             page.evaluateJavascript("guideResult($id,"+JSONObject.quote(packet.toString())+")",null)
         }
     }
