@@ -695,7 +695,7 @@ class LiveWalkActivity : ComponentActivity() {
             if (internet && requested && turn.claim()) {
                 page.evaluateJavascript("searching($id)",null)
                 try {
-                    val hint = subject
+                    val hint = LiveWeb.hint(text,subject,guide.liveCatalogue())
                     val call = if (usePlan) {
                         val state = guide.state.value
                         LiveWeb.planProblem(state)?.let { throw LiveWeb.Failure(it) }
@@ -754,7 +754,7 @@ class LiveWalkActivity : ComponentActivity() {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrival?.let(LiveArrivals::card))
+            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrival?.let(LiveArrivals::card), internet, usePlan)
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return

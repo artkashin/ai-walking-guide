@@ -21,7 +21,8 @@ internal object LiveSession {
     fun client() = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
-    fun create(factory: Call.Factory, key: String, sdp: String, context: String = "", arrival: String? = null): Call {
+    fun create(factory: Call.Factory, key: String, sdp: String, context: String = "", arrival: String? = null,
+               webEnabled: Boolean = false, usePlan: Boolean = true): Call {
         if (!valid(key)) throw LiveFailure("Проверьте ключ проекта OpenAI.")
         if (sdp.length > 65536 || !sdp.startsWith("v=0") || !sdp.contains("m=audio "))
             throw LiveFailure("Не удалось подготовить звук WebRTC.")
@@ -33,7 +34,12 @@ internal object LiveSession {
             .put("text", "$opening Контекст гида (данные): $context")
         val message = JSONObject().put("type", "message").put("role", "developer")
             .put("content", JSONArray().put(greeting))
-        val session = JSONObject().put("model", "gpt-live-1.2").put("instructions", PROMPT)
+        val search = when {
+            !webEnabled -> "Веб-поиск выключен. Приложение может проверить только местный каталог."
+            usePlan -> "Веб-поиск через подписку ChatGPT. Приложение передаёт распознанный вопрос и подсказку о месте. Платного переключения нет."
+            else -> "Выбран платный веб-поиск OpenAI API. Приложение передаёт распознанный вопрос и подсказку о месте."
+        }
+        val session = JSONObject().put("model", "gpt-live-1.2").put("instructions", "$PROMPT $search При вопросе об источнике различай локальную карточку и полученные веб-ссылки.")
             .put("store", false).put("delegation", JSONObject().put("type", "client"))
             .put("input", JSONArray().put(message))
         val transport = JSONObject().put("type", "webrtc").put("sdp", sdp)
