@@ -134,13 +134,7 @@ const path = require('node:path');
     await page.waitForFunction(()=>events.some(e=>e.content?.includes('Кораблик')));
     assert.equal(await page.evaluate(()=>events.filter(e=>e.content?.includes('Начни рассказ')).length),1);
     assert.equal(await page.evaluate(()=>window.offers),3);
-    await page.evaluate(()=>{
-      guideResult(current.id,JSON.stringify({token:'web-id',web:{text:'Фабрика',urls:['https://coworkingplus.dk/om-os/']}}));
-      onEvent(current,{type:'session.output_transcript.delta',delta:'Рассказ'});
-    });
-    await page.waitForFunction(()=>events.some(e=>e.delegation_id==='web-id' && e.content.includes('coworkingplus.dk')));
-    await page.click('#savePlace');
-    assert(await page.evaluate(()=>window.saved));
+    assert(await page.isHidden('#savePlace'));
     await page.evaluate(()=>returnToStandby('тишина'));
     await page.waitForFunction(()=>window.stopped===3);
     await page.click('#disarm');
