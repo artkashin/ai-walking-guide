@@ -39,7 +39,7 @@ object GuidePolicy {
         if (!position.accuracy.isFinite() || position.accuracy > 15 || position.accuracy <= 0) return null
         if (previous == null || previous.accuracy > 15) return null
         return pois.filter { !administrative(it) && previous.distance(it.position) <= radius && it.id !in excluded && it.aliases.none(excluded::contains) &&
-            it.extract.length >= 100 && position.distance(it.position) <= radius }
+            (it.extract.length >= 100 || it.source.startsWith("guide-pack:") && it.extract.isNotBlank()) && position.distance(it.position) <= radius }
             .minByOrNull { position.distance(it.position) }
     }
     fun route(position: Position, goals: List<Poi>, finished: Set<String>): List<Poi> {

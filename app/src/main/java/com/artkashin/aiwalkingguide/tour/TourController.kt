@@ -350,7 +350,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private fun predictionKey(p: Poi, s: GuideState) = "$session:${textCache(p, s).name}"
 
     private fun prepareNext(s: GuideState) {
-        val eligible = s.copy(pois = s.pois.filterNot { stars(it) == 1 })
+        val eligible = s.copy(pois = s.withLocalPlaces().filterNot { stars(it) == 1 })
         val now = android.os.SystemClock.elapsedRealtime()
         val queue = eligible.preparationQueue(now - lastFix, voiceEngine.handlingCommand)
             .associateBy { predictionKey(it, s) }
@@ -370,7 +370,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
                 val item = archivedStory(next, s, true) ?: generateStory(next, s)
                 currentCoroutineContext().ensureActive()
                 if (!item.isSilent() && state.value.inferenceBlocker == null) {
-                    speaker.prepareStory(item)
+                    playbackFiles(item)
                     currentCoroutineContext().ensureActive()
                     warmed.add(key)
                     if (warmed.size > 200) warmed.remove(warmed.first())
@@ -395,7 +395,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
 
     private fun maybeNarrate() {
         val current = state.value
-        val eligible = current.copy(pois = current.pois.filterNot { stars(it) == 1 })
+        val eligible = current.copy(pois = current.withLocalPlaces().filterNot { stars(it) == 1 })
         var arrived = false
         eligible.dispatchNearby(android.os.SystemClock.elapsedRealtime(),lastFix,voiceEngine.handlingCommand) {
             arrived = true
@@ -437,6 +437,25 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             } finally {
                 mutable.update { it.copy(importing = false) }
             }
+        }
+    }
+
+    internal fun savePlace(id: String, title: String, text: String, point: Position?, sources: Set<String>,
+                           done: (String?) -> Unit) {
+        if (packJob?.isActive == true) { done("Библиотека занята. Повторите позже."); return }
+        if (title.isBlank() || text.isBlank()) { done("Введите название и рассказ."); return }
+        val card = GuideCard(id, point?.let { Position(it.lat, it.lon) }, links = sources,
+            locales = mapOf("ru" to Translation(title.trim(), text.trim())))
+        packJob = scope.launch {
+            mutable.update { it.copy(packBusy = true) }
+            try {
+                val cards = withContext(Dispatchers.IO) { packs.addCard(card) }
+                mutable.update { it.copy(cards = cards) }
+                notice("Место сохранено в «Объектах гида».")
+                done(null)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { done("Не удалось сохранить место. Проверьте данные и свободное место.") }
+            finally { mutable.update { it.copy(packBusy = false) } }
         }
     }
 
@@ -529,7 +548,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
 
     private fun archivedStory(p: Poi, s: GuideState, legacy: Boolean) =
-        s.savedNarrations.forPlace(p).firstOrNull { it.lengthChoice == s.detail }
+        s.localNarration(p) ?: s.savedNarrations.forPlace(p).firstOrNull { it.lengthChoice == s.detail }
             ?: recordedStory(p, s.detail)
             ?: cachedStory(p, s.detail)
             ?: if (legacy) db.narration(session, p.id) else null

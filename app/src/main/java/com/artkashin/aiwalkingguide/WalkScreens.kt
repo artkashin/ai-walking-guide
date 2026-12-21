@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.artkashin.aiwalkingguide.audio.NarrationItem
 import com.artkashin.aiwalkingguide.audio.PlaybackPhase
 import com.artkashin.aiwalkingguide.tour.*
+import com.artkashin.aiwalkingguide.pack.withLocalPlaces
 
 internal enum class AccessRequest { WALK, AUTOMATIC, ACTION }
 
@@ -153,7 +154,7 @@ internal fun WalkScreen(
     }
     if (s.active) trackMap()
     if (s.active) com.artkashin.aiwalkingguide.art.WalkIllustration(s)
-    val places = remember(s.pois, s.position) { s.position?.let { GuidePolicy.nearby(it, s.pois) } ?: s.pois }
+    val places = remember(s.pois, s.position, s.cards, s.active, s.replay) { s.position?.let { GuidePolicy.nearby(it, s.withLocalPlaces()) } ?: s.pois }
     if (s.active || places.isNotEmpty()) Text("Рядом", style = MaterialTheme.typography.titleLarge)
     if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (s.active) TextButton(onClick = onRetry, enabled = !s.busy && s.position != null) { Text("Обновить места") }
@@ -166,7 +167,9 @@ internal fun WalkScreen(
                 Directions(place, s, onDirections)
                 if (heard) Text("Прослушано", style = MaterialTheme.typography.bodySmall)
                 linkedObject(place)
-                StoryButtons(place, s, onChoose = onNarrate)
+                if (place.source.startsWith("guide-pack:")) {
+                    Button({ onNarrate(place, null) }) { Text("Слушать сохранённый рассказ") }
+                } else StoryButtons(place, s, onChoose = onNarrate)
                 TextButton(onClick = { onDetails(place) }) { Text("О месте и маршруте") }
             }
         }
@@ -192,7 +195,10 @@ internal fun StoryLibrary(s: GuideState, onNarrate: (Poi, String?) -> Unit, play
                 Column(Modifier.padding(12.dp)) {
                     Text(story.title, style = MaterialTheme.typography.titleMedium)
                     Text("$label · ${if (story.listened) "Прослушано" else "Сохранено"}", style = MaterialTheme.typography.bodySmall)
-                    if (story.kind == "FOLLOW_UP") Text(story.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (story.kind == "FOLLOW_UP") {
+                        Text(story.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (guide != null) SavePlace(guide, s, story.id, story.text)
+                    }
                     if (story.poi != null && story.kind != "FOLLOW_UP") {
                         StoryButtons(story.poi, s, onChoose = onNarrate)
                         if (guide != null && story.kind == "POI") RecordingButton(guide, story.poi)
