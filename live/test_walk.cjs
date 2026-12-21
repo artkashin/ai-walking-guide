@@ -117,6 +117,13 @@ const path = require('node:path');
       onEvent(current,{type:'session.output_transcript.delta',delta:'Рассказ'});
     });
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='web-id' && e.content.includes('coworkingplus.dk')));
+    await page.evaluate(()=>guideResult(current.id,JSON.stringify({token:'long-search',
+      web:{text:'Старинная фабрика. '.repeat(45)+'Завтрак',urls:['https://example.org/'+'x'.repeat(800)]}})));
+    await page.waitForFunction(()=>events.some(e=>e.delegation_id==='long-search' && e.type==='session.commentary.append'));
+    const parts=await page.evaluate(()=>events.filter(e=>e.delegation_id==='long-search'));
+    assert(parts.length>1 && parts.every(e=>Buffer.byteLength(e.content)<=500));
+    assert.equal(parts.filter(e=>e.type==='session.commentary.append').length,1);
+    assert(parts[0].content.includes('example.org') && parts.at(-1).content.includes('Завтрак'));
     await page.click('#savePlace');
     assert(await page.evaluate(()=>window.saved));
     await page.evaluate(()=>returnToStandby('тишина'));
