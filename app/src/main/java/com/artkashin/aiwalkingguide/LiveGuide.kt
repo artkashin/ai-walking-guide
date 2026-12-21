@@ -3,6 +3,7 @@ package com.artkashin.aiwalkingguide
 import com.artkashin.aiwalkingguide.tour.GuideState
 import com.artkashin.aiwalkingguide.tour.Poi
 import com.artkashin.aiwalkingguide.tour.Position
+import com.artkashin.aiwalkingguide.tour.isFresh
 import kotlin.math.*
 import com.artkashin.aiwalkingguide.voice.VoiceCommands
 import okhttp3.Call
@@ -15,7 +16,7 @@ import org.json.JSONObject
 internal object LiveGuide {
     fun position(allowed: Boolean, fix: Position?, prior: Position?, now: Long): JSONObject? {
         if (!allowed || fix == null || fix.fixElapsedRealtimeMs == null ||
-            now - fix.fixElapsedRealtimeMs !in 0L..30000L || fix.accuracy !in 0.1f..50f) return null
+            !fix.isFresh(now) || fix.accuracy !in 0.1f..50f) return null
         val packet = JSONObject().put("latitude",round(fix.lat*1e5)/1e5).put("longitude",round(fix.lon*1e5)/1e5)
             .put("accuracy_m",ceil(fix.accuracy.toDouble()).toInt()).put("age_s",(now-fix.fixElapsedRealtimeMs)/1000)
         if (prior != null && prior.fixElapsedRealtimeMs != null &&
@@ -37,32 +38,36 @@ internal object LiveGuide {
     fun context(s: GuideState, catalogue: List<Pair<Poi,List<String>>>, known: List<Poi>,
                 query: String, share: Boolean, now: Long): JSONObject {
         val fix = s.position?.takeIf { p -> share && s.active && !s.replay && !s.gpsUncertain &&
-            p.accuracy <= 50 && p.fixElapsedRealtimeMs?.let { now-it in 0..30000L } == true }
-        val goalIds = s.goals.map { it.id }.toSet()
+            p.accuracy in 0.1f..25f && p.isFresh(now) }
+        val routeQuestion = query.contains("куда дальше",true) || query.contains("маршрут",true)
         val terms = words(query)
-        val route = if (share && !s.replay) s.goals.take(8).map { it.title.take(100) } else emptyList()
+        val route = if (routeQuestion && share && !s.replay) s.goals.take(8).map { it.title.take(100) } else emptyList()
         val candidates = catalogue + if (share && !s.replay)
             (listOfNotNull(s.current,s.selectedNarration?.poi) + s.goals + s.pois + known).map { it to emptyList<String>() }
             else emptyList()
         val ranked = candidates.distinctBy { it.first.id }.mapNotNull { (p,names) ->
             val score = words((names+p.title).joinToString(" ")).intersect(terms).size
-            val distance = fix?.distance(p.position)?.toInt()
-            val selected = share && (s.current?.id == p.id || s.selectedNarration?.poi?.id == p.id)
-            if (score == 0 && (distance == null || distance>500) && !selected && !(share && p.id in goalIds)) return@mapNotNull null
+            val distance = fix?.distance(p.position)?.let { ceil(it).toInt() }
+            // A selected story or destination is not proof of the listener's location.
+            if (score == 0 && (distance == null || distance > 40) &&
+                !(routeQuestion && share && !s.replay && s.goals.firstOrNull()?.id == p.id)) return@mapNotNull null
             val obj = JSONObject().put("title",p.title.take(110)).put("facts",p.extract.take(500))
                 .put("source",p.source.takeIf { it.startsWith("https://") }?.take(250).orEmpty())
             if (distance!=null) obj.put("distance_m",distance)
-            if (selected) obj.put("selected",true)
             if (score>0) obj.put("matched",true)
             Triple(score, distance ?: Int.MAX_VALUE,obj)
         }.sortedWith(compareByDescending<Triple<Int,Int,JSONObject>> { it.first }.thenBy { it.second })
-        val result = JSONObject().put("route",JSONArray(route)).put("places",JSONArray(ranked.take(4).map { it.third }))
-        if (share && !s.replay) {
-            s.selectedNarration?.let { result.put("story",it.text.take(550)) }
-            s.liveTurn?.let { result.put("previous",it.question.takeLast(240)+" / "+it.answer.takeLast(420)) }
-        }
-        return result
+        return JSONObject().put("route",JSONArray(route)).put("places",JSONArray(ranked.take(4).map { it.third }))
     }
+
+    fun nearby(context: JSONObject): JSONObject? {
+        val rows = context.getJSONArray("places")
+        return (0 until rows.length()).map { rows.getJSONObject(it) }
+            .filter { it.optInt("distance_m", Int.MAX_VALUE) in 0..40 }
+            .minByOrNull { it.getInt("distance_m") }
+    }
+
+    fun asksWhere(text: String) = Regex("""(?iu)\b(?:где (?:я|мы)|что (?:здесь|рядом|вокруг)|где (?:сейчас|именно) (?:я|мы)|мо[её] местоположение)\b""").containsMatchIn(text)
 
     fun search(factory: Call.Factory, key: String, question: String, place: String): Call {
         require(LiveSession.valid(key) && question.isNotBlank())

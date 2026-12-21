@@ -4,6 +4,8 @@ import android.Manifest
 import com.artkashin.aiwalkingguide.pack.*
 import com.artkashin.aiwalkingguide.tour.Poi
 import com.artkashin.aiwalkingguide.tour.Position
+import com.artkashin.aiwalkingguide.tour.isFresh
+import com.artkashin.aiwalkingguide.tour.WalkingFixes
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -74,13 +76,17 @@ class LiveWalkActivity : ComponentActivity() {
     private var latest: com.artkashin.aiwalkingguide.tour.Position? = null
     private var prior: com.artkashin.aiwalkingguide.tour.Position? = null
     private var sentGpsAt = 0L
-    private var hadFix = false
+    private var liveFixes = WalkingFixes()
+    private var lastGpsStamp: Long? = null
     private val tracker by lazy {
         com.artkashin.aiwalkingguide.tour.PhoneLocation(applicationContext, { p ->
-            if (armed && (autoTour || activeId!=0 && sendGps) && p.accuracy<=50) {
-                val last=latest
-                if (prior == null || (last!=null && prior!!.distance(last) > 40)) prior=last
-                latest=p
+            if (armed && (autoTour || activeId!=0 && sendGps)) {
+                val accepted = liveFixes.accept(p)
+                if (accepted != null) {
+                    if (accepted.startsSegment) prior = null
+                    else if (prior == null || (prior?.distance(p) ?: 0.0) > 40) prior = latest
+                    latest = p
+                }
             }
         }, { latest=null; prior=null })
     }
@@ -89,23 +95,35 @@ class LiveWalkActivity : ComponentActivity() {
     private val locationPermission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (!stopped && hasLocation()) arm() else page.evaluateJavascript("statusText('Разрешите геолокацию или отключите автоэкскурсию и GPS.')",null)
     }
-    private fun freshPosition(): com.artkashin.aiwalkingguide.tour.Position? {
-        if (!needsLocation || !hasLocation()) return null
-        val state=guide.state.value
-        val point=if (state.active && !state.replay && !state.gpsUncertain) state.position else latest
-        return point?.takeIf { it.accuracy<=50 && it.fixElapsedRealtimeMs?.let { t -> now()-t in 0L..30000L }==true }
+    private fun freshPosition(): Position? {
+        val state = guide.state.value
+        if (state.replay || !hasLocation()) return null
+        val walk = state.position?.takeIf { state.active && !state.gpsUncertain && (needsLocation || share) }
+        return listOfNotNull(walk, latest?.takeIf { needsLocation })
+            .filter { it.isFresh(now()) && it.accuracy in 0.1f..35f }
+            .maxByOrNull { it.fixElapsedRealtimeMs!! }
     }
-    private fun gpsUpdate() {
-        val point=freshPosition()
-        if (sentGpsAt>0 && hadFix==(point!=null) && now()-sentGpsAt < 12000) return
-        val state=guide.state.value
-        val fix=LiveGuide.position(sendGps,point,prior ?: state.previousFix,now())
-        hadFix=fix!=null
-        sentGpsAt=now()
-        val data=JSONObject().put("current_location",fix ?: JSONObject.NULL)
-        if (share && fix!=null) {
-            val places=contextFor("").getJSONArray("places")
-            places.optJSONObject(0)?.let { data.put("nearest",it.optString("title")).put("facts",it.optString("facts").take(220)) }
+
+    private fun gpsUpdate(force: Boolean = false) {
+        if (readyAt == 0L || activeId == 0 || ending) return
+        val point = freshPosition()
+        val stamp = point?.fixElapsedRealtimeMs
+        if (!force && sentGpsAt > 0 && stamp == lastGpsStamp) return
+        lastGpsStamp = stamp
+        sentGpsAt = now()
+        val data = JSONObject().put("current_location", LiveGuide.position(sendGps, point,
+            prior ?: guide.state.value.previousFix, now()) ?: JSONObject.NULL)
+            .put("nearest", JSONObject.NULL)
+        if (share && point != null) {
+            LiveGuide.nearby(contextFor(""))?.let { place ->
+                data.put("nearest", place.getString("title")).put("distance_m",place.getInt("distance_m"))
+            }
+        }
+        arrival?.let {
+            if (point == null || point.distance(it.position) > 40) {
+                arrival = null
+                if (subject == it.title) subject = ""
+            }
         }
         page.evaluateJavascript("gpsUpdate($activeId,"+JSONObject.quote(data.toString())+")",null)
     }
@@ -145,12 +163,13 @@ class LiveWalkActivity : ComponentActivity() {
             if (needsLocation) runCatching { tracker.stop() }
             latest=null
             prior=null
+            liveFixes=WalkingFixes()
         }
         arrival=null
         readyAt=0L
         arrivals.resetFixes()
         sentGpsAt=0L
-        hadFix=false
+        lastGpsStamp=null
         guide.liveAudio(false)
         lookup?.cancel()
         lookup = null
@@ -282,7 +301,7 @@ class LiveWalkActivity : ComponentActivity() {
                 subject=place?.title.orEmpty()
                 activeId=++sequence
                 pendingKey=secret.toCharArray()
-                if (sendGps && !autoTour && !guide.state.value.active) tracker.start()
+                if (sendGps && !autoTour) tracker.start()
                 guide.liveAudio(true)
                 LiveAudioService.paid(true)
                 lastSpeech=now()
@@ -546,6 +565,7 @@ class LiveWalkActivity : ComponentActivity() {
             if (activeId==id && id!=0 && !ending) {
                 readyAt=now()
                 lastSpeech=readyAt
+                if (sendGps || share) gpsUpdate(true)
             }
         }
 
@@ -564,7 +584,7 @@ class LiveWalkActivity : ComponentActivity() {
         promoted = background
         if (autoTour) {
             guide.liveTour(true)
-            if (!trackingWalk) tracker.start()
+            tracker.start()
         }
         waitForWake()
         monitor = lifecycleScope.launch {
@@ -576,7 +596,7 @@ class LiveWalkActivity : ComponentActivity() {
                 if (autoTour) detectArrival()
                 if (activeId != 0 && !ending) {
                     page.evaluateJavascript("livePulse($level)", null)
-                    if (sendGps) gpsUpdate()
+                    if (sendGps || share) gpsUpdate()
                     if (readyAt==0L && now()-lastSpeech>=40000) return@launch stopLive("Нет подтверждения от сервера")
                     if (readyAt!=0L && now()-lastSpeech >= 30000 && lookup?.isActive != true) standby("Пауза 30 секунд")
                 }
@@ -598,7 +618,7 @@ class LiveWalkActivity : ComponentActivity() {
     private fun contextFor(query: String, known: List<com.artkashin.aiwalkingguide.tour.Poi> = emptyList()): JSONObject {
         val s=guide.state.value
         val p=freshPosition()
-        val snapshot=if (sendGps) s.copy(position=p,active=p!=null,gpsUncertain=p==null) else s
+        val snapshot=s.copy(position=p,active=p!=null,gpsUncertain=p==null)
         return LiveGuide.context(snapshot,guide.liveCatalogue(),known + (if (share) s.cards.mapNotNull { it.walkPlace() } else emptyList()),query,share,now()).apply {
             if (sendGps) put("current_location",LiveGuide.position(true,p,prior ?: s.previousFix,now()) ?: JSONObject.NULL)
         }
@@ -609,6 +629,7 @@ class LiveWalkActivity : ComponentActivity() {
         val newInput = user && (!previousInput || now()-lastSpeech > 3500)
         lastSpeech = now()
         if (newInput) {
+            if (sendGps || share) gpsUpdate(true)
             search = QuestionSearch()
             answerId = java.util.UUID.randomUUID().toString()
             draft = null
@@ -655,14 +676,22 @@ class LiveWalkActivity : ComponentActivity() {
             val known = if (share) withContext(Dispatchers.IO) { runCatching { guide.knownPlaces() }.getOrDefault(emptyList()) } else emptyList()
             val context = contextFor(text,known)
             val item = context.getJSONArray("places").optJSONObject(0)
-            val local = item?.takeIf { it.optBoolean("matched") || it.optBoolean("selected") || it.optInt("distance_m",9999)<=100 ||
-                text.contains("куда дальше",true) } ?: arrival?.let { JSONObject(LiveArrivals.card(it)) }
+            val where = LiveGuide.asksWhere(text)
+            val nearby = LiveGuide.nearby(context)
+            val local = if (where) nearby else item?.takeIf {
+                it.optBoolean("matched") || it.optInt("distance_m",9999)<=40 || text.contains("куда дальше",true)
+            }
             val turn = search
             val matched = local?.optBoolean("matched") == true
-            if (text.isNotBlank()) subject = LiveWeb.subject(text, if (matched) local?.optString("title").orEmpty() else "", subject)
-            val requested = LiveWeb.requested(text, token.isNotEmpty(), matched)
+            if (where) subject = nearby?.optString("title").orEmpty()
+            else if (text.isNotBlank()) subject = LiveWeb.subject(text, if (matched) local?.optString("title").orEmpty() else "", subject)
+            val requested = !where && LiveWeb.requested(text, token.isNotEmpty(), matched)
             val packet = JSONObject().put("token",token)
             if (local != null && (matched || !requested)) packet.put("place",local)
+            if (where && nearby == null) packet.put("notice", when {
+                freshPosition() == null -> "Нет свежей позиции. Не называй старое место. Проверьте геолокацию в Live."
+                else -> "Рядом нет подтверждённого ориентира. Не угадывай здание по прошлым рассказам."
+            })
             if (internet && requested && turn.claim()) {
                 page.evaluateJavascript("searching($id)",null)
                 try {

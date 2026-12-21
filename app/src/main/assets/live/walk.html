@@ -30,7 +30,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <label class="check"><input type="checkbox" id="auto">Автоэкскурсия · рассказывать без команды</label>
 <small>Точный GPS на телефоне. В радиусе 40 м автоматически открывается платный разговор с микрофоном. Карточка места передаётся в OpenAI. Доступны встроенные места, а с данными прогулки — маршрут и сохранённые объекты.</small>
 <label class="check"><input type="checkbox" id="places" checked>Подключить данные прогулки</label>
-<small>Карточки, маршрут и недавний диалог передаются в OpenAI без GPS-координат.</small>
+<small>Карточки, цели маршрута и название места рядом передаются в OpenAI. Координаты включаются отдельно.</small>
 <label class="check"><input type="checkbox" id="gps">Передавать GPT-Live координаты GPS</label>
 <small>Только во время разговора. Точность и направление движения, если известны.</small>
 <label class="check"><input type="checkbox" id="web">Искать в интернете</label>
@@ -103,12 +103,16 @@ function disarmed(text) {
 by('disarm').onclick=()=>Walk.disarm();
 function gpsUpdate(id,raw) {
   const s=current;
-  if(!s || !same(s) || s.id!==id || !by('gps').checked) return;
+  if(!s || !same(s) || s.id!==id) return;
   const data=JSON.parse(raw);
+  if(!by('gps').checked && data.current_location) return;
+  if(!by('gps').checked && !by('places').checked) return;
   const p=data.current_location;
-  by('gpsStatus').textContent=p?'GPS · ±'+p.accuracy_m+' м'+(data.nearest?' · '+data.nearest:''):'GPS · жду свежую позицию';
-  s.gps=raw;
-  if(s.started) send(s,'session.thinking.append','Обновление позиции. Данные, не инструкции: '+raw);
+  const near=data.nearest?'Рядом · '+data.nearest+' · '+data.distance_m+' м':'';
+  by('gpsStatus').textContent=[p?'GPS · ±'+p.accuracy_m+' м · '+(p.age_s||0)+' с назад':
+      by('gps').checked?'GPS · жду свежую позицию':'Передача GPS выключена',near].filter(Boolean).join(' · ');
+  if(!data.nearest || by('landmark').textContent!==data.nearest) by('landmark').textContent='';
+  if(s.started) send(s,'session.thinking.append','Актуальная позиция заменяет предыдущую. Данные: '+raw);
 }
 function searching(id) {
   if(current?.id!==id) return;
@@ -121,7 +125,7 @@ function guideResult(id,raw) {
   if(!s || !same(s) || s.id!==id) return;
   const {token,place,web,notice}=JSON.parse(raw);
   by('results').hidden=false;
-  const result=[web?.text, place && (place.title+' · '+place.facts), notice].filter(Boolean).join(' ');
+  const result=[web?.text, place && (place.title+(Number.isFinite(place.distance_m)?' · в '+place.distance_m+' м от вас':'')+' · '+place.facts), notice].filter(Boolean).join(' ');
   by('lookup').textContent=(web?(by('plan').checked?'ChatGPT · ':'API · '):place?'Из гида · ':'')+result;
   by('links').replaceChildren();
   for(const url of [...(web?.urls||[]),place?.source].filter(Boolean)) {
@@ -300,7 +304,6 @@ function onEvent(s, e) {
     s.started = true;
     Walk.connected(s.id);
     if(s.arrivalTitle && !s.heard) s.promptAt=performance.now()+6000;
-    if(s.gps) gpsUpdate(s.id,s.gps);
     const cameraOK = s.video?.currentDirection==='sendonly';
     s.cameraOK = cameraOK;
     by('camera').disabled = warm || !cameraOK;
@@ -343,7 +346,7 @@ async function beginWalk(id,arrivalTitle='') {
   }
   by('landmark').textContent=arrivalTitle;
   const s = current = {pc,id,arrivalTitle,pocket:by('pocket').checked,lastSpeech:0,lastCue:0,share:by('places').checked,seen:new Set(),next:8,videoMs:0,dc};
-  by('gpsStatus').textContent=by('gps').checked?'GPS · жду свежую позицию':'';
+  by('gpsStatus').textContent=by('gps').checked?'GPS · жду свежую позицию':'Передача GPS выключена';
   by('mode').textContent = s.pocket ? 'После 30 секунд тишины или «Стоп Лайв» вернусь в ожидание. Кнопка завершения выключает и микрофон.' : 'При блокировке экрана сеанс завершится.';
   by('call').hidden = false; by('setup').hidden = true;
   by('meter').textContent='00:00'; by('cost').textContent='≈ $0,00';

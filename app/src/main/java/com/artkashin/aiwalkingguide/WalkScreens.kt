@@ -106,6 +106,17 @@ internal fun WalkScreen(
             else -> "Автоматический гид выключен"
         }, style = MaterialTheme.typography.titleMedium)
         AutoRadiusButton(s.autoMetres, onAutoMetres)
+        val fix = s.position
+        if (fix?.fixElapsedRealtimeMs != null) {
+            val age by produceState(0L, fix) {
+                while (true) {
+                    value = (android.os.SystemClock.elapsedRealtime() - fix.fixElapsedRealtimeMs).coerceAtLeast(0L) / 1000
+                    kotlinx.coroutines.delay(1000)
+                }
+            }
+            Text("GPS · ±${kotlin.math.ceil(fix.accuracy.toDouble()).toInt()} м · $age с назад",
+                style = MaterialTheme.typography.bodySmall)
+        }
         val blocker = s.inferenceBlocker
         Text(when {
             s.questionBusy -> "Готовим ответ гида…"
@@ -116,7 +127,7 @@ internal fun WalkScreen(
             s.automatic && blocker == InferenceBlocker.MODEL_LOADING -> "Проверяем доступные модели…"
             s.automatic && blocker != null -> "Нужно восстановить доступ к ChatGPT."
             s.automatic && s.voiceReady == false -> "Нужен русский офлайн-голос."
-            s.gpsUncertain -> "Проверяем точность GPS. Автоматические рассказы ждут новой позиции."
+            s.gpsUncertain && s.position != null -> "Проверяем точность GPS. Автоматические рассказы ждут новой позиции."
             s.position == null -> "Ждём свежую позицию GPS…"
             s.position.accuracy > 15 -> "Ждём более точную позицию GPS (сейчас ±${s.position.accuracy.toInt()} м)."
             s.preparingAhead != null -> "Заранее готовим «${s.preparingAhead}». Автостарт в пределах ${s.autoMetres} м."
@@ -149,7 +160,7 @@ internal fun WalkScreen(
     val places = remember(s.pois, s.position, s.cards, s.active, s.replay) { s.position?.let { GuidePolicy.nearby(it, s.withLocalPlaces()) } ?: s.pois }
     if (s.active || places.isNotEmpty()) Text("Рядом", style = MaterialTheme.typography.titleLarge)
     if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (s.active) TextButton(onClick = onRetry, enabled = !s.busy && s.position != null) { Text("Обновить места") }
+    if (s.active) TextButton(onClick = onRetry, enabled = !s.busy) { Text(if (s.position == null || s.gpsUncertain) "Обновить GPS" else "Обновить места") }
     places.forEach { place ->
         val heard = place.id in s.listened || place.aliases.any(s.listened::contains)
         OutlinedCard(Modifier.fillMaxWidth()) {

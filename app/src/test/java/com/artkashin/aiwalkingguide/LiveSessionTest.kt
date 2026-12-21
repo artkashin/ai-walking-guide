@@ -80,6 +80,26 @@ class LiveSessionTest {
         assertTrue(LiveGuide.context(s,listOf(poi to listOf("Paper Boat")),emptyList(),"расскажи про бумажный кораблик",false,2000L).toString().contains("Факты гида"))
     }
 
+    @Test fun previousChurchDoesNotFollowTheVisitorToCoworking() {
+        val office = Position(55.403289,10.398307,8f,20000L)
+        val church = museum.copy(title="Sankt Albani Kirke",position=Position(55.395,10.392))
+        val coworking = park.copy(title="Coworking Plus",position=office)
+        val s = com.artkashin.aiwalkingguide.tour.GuideState(active=true,position=office,current=church,
+            goals=listOf(church),pois=listOf(church))
+        fun context(time:Long, q:String="", state:com.artkashin.aiwalkingguide.tour.GuideState=s) =
+            LiveGuide.context(state,listOf(coworking to emptyList()),emptyList(),q,true,time)
+        assertFalse(context(21000).toString().contains("Albani"))
+        assertTrue(LiveGuide.asksWhere("Где я сейчас?"))
+        assertEquals("Coworking Plus", LiveGuide.nearby(context(21000,"Где я сейчас?"))?.getString("title"))
+        assertNull(LiveGuide.nearby(context(32001)))
+        assertNull(LiveGuide.nearby(context(21000,state=s.copy(gpsUncertain=true))))
+        assertNull(LiveGuide.nearby(context(21000,state=s.copy(replay=true))))
+        assertNull(LiveGuide.nearby(context(21000,state=s.copy(position=office.copy(accuracy=33f)))))
+        assertNull(LiveGuide.position(true,office,null,32001L))
+        assertTrue(context(21000,"расскажи про Albani").toString().contains("Albani"))
+        assertEquals("Coworking Plus",LiveGuide.nearby(context(21000,"расскажи про Albani"))?.getString("title"))
+    }
+
     @Test fun locationIsOptInFreshAndDirectionIsConditional() {
         val p = com.artkashin.aiwalkingguide.tour.Position(55.39781,10.39201,6f,20000L)
         val before=p.copy(lon=p.lon-0.0005,fixElapsedRealtimeMs=4000L)

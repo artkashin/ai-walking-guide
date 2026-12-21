@@ -77,6 +77,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private var searchJob: Job?=null;private var storyJob: Job?=null;private var museumJob: Job?=null;private var authJob: Job?=null
     private var authGeneration=0L
     private var generation=0L;private var searchPosition: Position?=null;private var searchAt=0L
+    private var fixExpiry: Job? = null
     private var lastFix=0L
     private val offlineModel=OfflineVoiceModel(context)
     private var modelJob: Job?=null
@@ -186,8 +187,25 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         searchPosition=null
         db.running(session,true)
         location.start()
+        fixExpiry?.cancel()
+        fixExpiry = scope.launch {
+            while (isActive && state.value.active) {
+                delay(1000)
+                val old = state.value
+                val current = old.expirePosition(android.os.SystemClock.elapsedRealtime())
+                if (current !== old) {
+                    searchJob?.cancel()
+                    searchPosition = null
+                    nextStory.cancel()
+                    mutable.value = current
+                }
+            }
+        }
     }
     fun stop() {
+        fixExpiry?.cancel()
+        lastFix = 0
+        if (!state.value.replay) mutable.update { it.copy(position=null,previousFix=null,pois=emptyList(),gpsUncertain=false) }
         warmed.clear()
         retryAfter.clear()
         mutable.update { it.copy(readyAhead = emptySet(), queueSize = 0) }
@@ -303,13 +321,20 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         lastFix = position.fixElapsedRealtimeMs ?: return
         mutable.update { it.copy(position = position, previousFix = fixes.previous, gpsUncertain = false) }
         loadGoals();maybeNarrate()
-        if(searchJob?.isActive==true)return
         val now=android.os.SystemClock.elapsedRealtime()
-        if(now-searchAt<30000 && searchPosition!=null)return
-        if(searchPosition?.distance(position)?.let{it<90}==true && now-searchAt<180000)return
-        search(position)
+        if (needsNearbyRefresh(position, searchPosition, now - searchAt)) search(position)
     }
-    fun searchAgain() { state.value.position?.let { if(!state.value.replay)search(it) }?:notice("Сначала дождитесь позиции GPS.") }
+    fun searchAgain() {
+        val s = state.value
+        if (!s.active || s.replay) return
+        val p = s.position
+        if (p != null && !s.gpsUncertain && p.isFresh(android.os.SystemClock.elapsedRealtime())) search(p)
+        else {
+            location.start()
+            searchPosition = null
+            notice("Запросили свежую позицию GPS.")
+        }
+    }
     private fun search(position: Position) {
         if(!searchConsent() || !state.value.active)return
         searchJob?.cancel()
@@ -317,9 +342,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             searchAt=android.os.SystemClock.elapsedRealtime();searchPosition=position
             fun combined(found: List<Poi>) = citySources.nearby(position, found)
                 .map(db::resolve).distinctBy { it.id }
-            val local = citySources.nearby(position, emptyList())
-            val initial = if (local.isEmpty()) null else combined(db.cached(position))
-            mutable.update { it.copy(busy = true, pois = initial ?: it.pois) }
+            val initial = combined(db.cached(position))
+            mutable.update { it.copy(busy = true, pois = initial) }
             try {
                 val found = wiki.nearby(position)
                 ensureActive()
@@ -330,11 +354,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
                 refreshMemory();maybeNarrate()
             } catch(e: CancellationException) { throw e }
             catch(e: Exception) {
-                val saved = initial ?: combined(db.cached(position))
+                ensureActive()
+                val saved = initial
                 mutable.update { it.copy(pois = saved) }
                 notice("Сетевой поиск недоступен. Показаны сохранённые места, если они есть.")
                 refreshMemory();maybeNarrate()
-            } finally { mutable.update{it.copy(busy=false)} }
+            } finally { if (isActive) mutable.update{it.copy(busy=false)} }
         }
     }
     private fun textCache(p: Poi, s: GuideState): File {

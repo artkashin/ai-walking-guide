@@ -80,12 +80,18 @@ const path = require('node:path');
     assert.equal(await page.evaluate(()=>window.label),'oai-events');
     assert.equal(await page.evaluate(()=>current.cam == null),true);
     await page.evaluate(()=>gpsUpdate(current.id,JSON.stringify({current_location:{latitude:55.38}})));
-    assert.equal(await page.evaluate(()=>current.gps),undefined);
+    assert.equal(await page.evaluate(()=>events.some(e=>e.content?.includes('55.38'))),false);
     await page.evaluate(()=>{
       by('gps').checked=true;
       gpsUpdate(current.id,JSON.stringify({current_location:{latitude:55.38,accuracy_m:6}}));
-      gpsUpdate(current.id,JSON.stringify({current_location:null}));
+      by('landmark').textContent='Albani Kirke';
+      gpsUpdate(current.id,JSON.stringify({current_location:{latitude:55.403289,accuracy_m:7},nearest:'Coworking Plus',distance_m:4}));
     });
+    assert.match(await page.innerText('#gpsStatus'),/Coworking Plus/);
+    assert.equal(await page.innerText('#landmark'),'');
+    await page.evaluate(()=>gpsUpdate(current.id,JSON.stringify({current_location:null,nearest:null})));
+    assert.match(await page.innerText('#gpsStatus'),/жду свежую позицию/);
+    await page.waitForFunction(()=>events.some(e=>e.content?.includes('Coworking Plus')));
     await page.waitForFunction(()=>events.some(e=>e.type==='session.thinking.append' && e.content.includes('55.38')));
     await page.waitForFunction(()=>events.some(e=>e.type==='session.thinking.append' && e.content.includes('current_location":null')));
     if(await page.isEnabled('#camera')){

@@ -26,7 +26,7 @@ class PhoneLocationTest {
         val activity=ActivityScenario.launch(MainActivity::class.java)
         val manager=context.getSystemService(LocationManager::class.java)
         val result=AtomicReference<Position>();val received=CountDownLatch(1)
-        val source=PhoneLocation(context,{result.set(it);received.countDown()},{})
+        val source=PhoneLocation(context,{result.set(it);received.countDown()},{}, allowTestLocations = true)
         try {
             @Suppress("DEPRECATION")
             manager.addTestProvider(LocationManager.GPS_PROVIDER,false,false,false,false,true,true,true,1,1)
