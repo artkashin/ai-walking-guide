@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.artkashin.aiwalkingguide.audio.NarrationItem
 import com.artkashin.aiwalkingguide.audio.PlaybackPhase
 import com.artkashin.aiwalkingguide.tour.*
+import com.artkashin.aiwalkingguide.pack.withLocalPlaces
 
 internal enum class AccessRequest { WALK, AUTOMATIC, ACTION }
 
@@ -45,7 +46,7 @@ internal fun AccessDialog(
         blocker == InferenceBlocker.MODEL -> s.modelError.ifBlank { "Доступная модель ChatGPT не выбрана." }
         else -> buildString {
             if (starting && !searchConsent) append("Для поиска мест текущая позиция передаётся Wikipedia. Точки пути сохраняются на телефоне до очистки истории. GPS продолжит работать с уведомлением.\n\n")
-            if (automatic) append("Гид будет автоматически отправлять факты о новых местах в ChatGPT с использованием лимита подписки, в том числе поверх Google Maps. Для ближайшего места подготовка начнётся за 50 м до радиуса автостарта. Даже если пройти мимо, это может расходовать лимит ChatGPT. Автоозвучка не расходует квоту Gemini.\n\n")
+            if (automatic) append("Гид будет автоматически отправлять факты о новых местах в ChatGPT с использованием лимита подписки, в том числе поверх Google Maps. В пределах 500 м гид готовит все подходящие места по очереди. Даже если пройти мимо, это может расходовать лимит ChatGPT. Автоозвучка не расходует квоту Gemini.\n\n")
             if (confirmCredits) append("Подтвердите, что дополнительные кредиты и автопокупки отключены для гида в ChatGPT. Приложение не может проверить это на сервере. Если отключить их нельзя, оставьте AI-запросы выключенными.")
         }.trim()
     }
@@ -98,6 +99,7 @@ internal fun WalkScreen(
     onDirections: (Poi) -> Unit, onNarrate: (Poi, String?) -> Unit, onDetails: (Poi) -> Unit, onRetry: () -> Unit,
     onCancelQuestion: () -> Unit, onVoiceSettings: () -> Unit, onPermissionSettings: (() -> Unit)?,
     onAutoMetres: (Int) -> Unit = {},
+    linkedObject: @Composable (Poi) -> Unit = {},
     trackMap: @Composable () -> Unit = {}
 ) {
     Text("Гид рядом", style = MaterialTheme.typography.headlineMedium)
@@ -131,6 +133,9 @@ internal fun WalkScreen(
                 "Новых мест для рассказа пока нет." else "Рассказ начнётся после двух замеров в пределах ${s.autoMetres} м."
             else -> "Можно выбрать рассказ вручную."
         })
+        if (s.automatic && s.queueSize > 0) {
+            Text("Готово в радиусе 500 м · ${s.readyAhead.size} из ${s.queueSize}")
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onAutomatic) {
                 Text(if (s.automatic && !s.automaticHeld) "Приостановить гида" else "Продолжить с гидом")
@@ -149,7 +154,7 @@ internal fun WalkScreen(
     }
     if (s.active) trackMap()
     if (s.active) com.artkashin.aiwalkingguide.art.WalkIllustration(s)
-    val places = remember(s.pois, s.position) { s.position?.let { GuidePolicy.nearby(it, s.pois) } ?: s.pois }
+    val places = remember(s.pois, s.position, s.cards, s.active, s.replay) { s.position?.let { GuidePolicy.nearby(it, s.withLocalPlaces()) } ?: s.pois }
     if (s.active || places.isNotEmpty()) Text("Рядом", style = MaterialTheme.typography.titleLarge)
     if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (s.active) TextButton(onClick = onRetry, enabled = !s.busy && s.position != null) { Text("Обновить места") }
@@ -161,7 +166,10 @@ internal fun WalkScreen(
                 Text(place.sourceLabel(), style = MaterialTheme.typography.bodySmall)
                 Directions(place, s, onDirections)
                 if (heard) Text("Прослушано", style = MaterialTheme.typography.bodySmall)
-                StoryButtons(place, s, onChoose = onNarrate)
+                linkedObject(place)
+                if (place.source.startsWith("guide-pack:")) {
+                    Button({ onNarrate(place, null) }) { Text("Слушать сохранённый рассказ") }
+                } else StoryButtons(place, s, onChoose = onNarrate)
                 TextButton(onClick = { onDetails(place) }) { Text("О месте и маршруте") }
             }
         }
@@ -172,6 +180,10 @@ internal fun WalkScreen(
 internal fun StoryLibrary(s: GuideState, onNarrate: (Poi, String?) -> Unit, play: (NarrationItem) -> Unit, guide: TourController? = null) {
     LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Истории прогулки", style = MaterialTheme.typography.headlineMedium) }
+        if (guide != null) item {
+            PackLibrary(guide, s)
+            LocalLibrary(guide, s)
+        }
         if (s.savedNarrations.isEmpty()) item { Text("Сохранённых рассказов пока нет.") }
         items(s.savedNarrations.distinctBy { if (it.kind == "FOLLOW_UP") it.id else it.poi?.id ?: it.id }, key = { it.id }) { story ->
             val label = when (story.kind) {
@@ -183,7 +195,10 @@ internal fun StoryLibrary(s: GuideState, onNarrate: (Poi, String?) -> Unit, play
                 Column(Modifier.padding(12.dp)) {
                     Text(story.title, style = MaterialTheme.typography.titleMedium)
                     Text("$label · ${if (story.listened) "Прослушано" else "Сохранено"}", style = MaterialTheme.typography.bodySmall)
-                    if (story.kind == "FOLLOW_UP") Text(story.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (story.kind == "FOLLOW_UP") {
+                        Text(story.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (guide != null) SavePlace(guide, s, story.id, story.text)
+                    }
                     if (story.poi != null && story.kind != "FOLLOW_UP") {
                         StoryButtons(story.poi, s, onChoose = onNarrate)
                         if (guide != null && story.kind == "POI") RecordingButton(guide, story.poi)
@@ -259,6 +274,7 @@ internal fun StoryButtons(place: Poi, s: GuideState, selected: String? = null, o
     val action = when {
         selected != null -> "Длина рассказа"
         generating -> "Готовим рассказ"
+        place.id in s.readyAhead && current == s.detail -> "Готово · слушать"
         else -> "Слушать"
     }
     Text("$action · ${StoryLengths.label(current)} · ${StoryLengths.target(current)}",
@@ -303,7 +319,7 @@ internal fun AutoRadiusButton(metres: Int, onSave: (Int) -> Unit) {
         title = { Text("Радиус автостарта · $value м") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Подготовка текста и звука для ближайшего места — в пределах ${value + GuidePolicy.PREPARE_AHEAD_METRES} м. Воспроизведение — после двух точных замеров в пределах $value м.")
+                Text("Гид по очереди готовит места в пределах ${GuidePolicy.PREPARE_RADIUS_METRES} м. Это расходует лимит ChatGPT даже для мест, мимо которых вы пройдёте. Воспроизведение — после двух точных замеров в пределах $value м.")
                 Slider(
                     value = value.toFloat(),
                     onValueChange = { n -> draft = radii.minBy { kotlin.math.abs(it - n) } },

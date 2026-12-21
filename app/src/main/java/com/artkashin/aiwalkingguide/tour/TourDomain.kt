@@ -20,7 +20,7 @@ enum class NarrationState { RESERVED, PLAYING, PAUSED, COMPLETED, SKIPPED }
 /** Navigation is intentionally absent from eligibility. */
 object GuidePolicy {
     const val AUTO_METRES = 20
-    const val PREPARE_AHEAD_METRES = 50
+    const val PREPARE_RADIUS_METRES = 500
     val autoRadii = 5..100 step 5
     private val administrativeArea = Regex("""(?i)\b(municipality|kommune|муниципалитет|коммуна)\b""")
     fun administrative(p: Poi) = administrativeArea.containsMatchIn(p.title)
@@ -39,7 +39,7 @@ object GuidePolicy {
         if (!position.accuracy.isFinite() || position.accuracy > 15 || position.accuracy <= 0) return null
         if (previous == null || previous.accuracy > 15) return null
         return pois.filter { !administrative(it) && previous.distance(it.position) <= radius && it.id !in excluded && it.aliases.none(excluded::contains) &&
-            it.extract.length >= 100 && position.distance(it.position) <= radius }
+            (it.extract.length >= 100 || it.source.startsWith("guide-pack:") && it.extract.isNotBlank()) && position.distance(it.position) <= radius }
             .minByOrNull { position.distance(it.position) }
     }
     fun route(position: Position, goals: List<Poi>, finished: Set<String>): List<Poi> {

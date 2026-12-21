@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI Walking Guide object pack v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "schemaVersion", "objects"],
+  "properties": {
+    "format": {"const": "ai-walking-guide.pack"},
+    "schemaVersion": {"const": 1},
+    "objects": {
+      "type": "array", "minItems": 1, "maxItems": 500,
+      "items": {"$ref": "#/$defs/card"}
+    }
+  },
+  "$defs": {
+    "card": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"},
+        "location": {
+          "type": ["object","null"],
+          "required": ["lat","lon"],
+          "additionalProperties": false,
+          "properties": {
+            "lat": {"type":"number","minimum":-90,"maximum":90},
+            "lon": {"type":"number","minimum":-180,"maximum":180}
+          }
+        },
+        "links": {
+          "type": ["array","null"], "maxItems": 500,
+          "items": {"type":"string","format":"uri","pattern":"^https://","maxLength":2048}
+        },
+        "xrefs": {
+          "type": ["array","null"], "maxItems": 500,
+          "items": {"type":"string","pattern":"^(wd:Q[1-9][0-9]{0,17}|wiki:[a-z][a-z0-9-]{0,19}:[1-9][0-9]{0,17}|odensezoo:[a-z0-9-]{1,100}|awg:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$"}
+        },
+        "locales": {
+          "type": ["object","null"],
+          "propertyNames": {"maxLength":48,"pattern":"^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$"},
+          "additionalProperties": {"$ref":"#/$defs/translation"}
+        }
+      }
+    },
+    "translation": {
+      "type":"object","additionalProperties":false,
+      "properties":{
+        "title":{"type":["string","null"],"maxLength":240},
+        "text":{"type":["string","null"],"maxLength":100000},
+        "audio":{"type":["string","null"],"pattern":"^(media/[a-zA-Z0-9_-]{1,120}[.](mp3|wav|m4a|aac|ogg|opus|flac))?$"},
+        "video":{"type":["string","null"],"pattern":"^(media/[a-zA-Z0-9_-]{1,120}[.](mp4|webm))?$"}
+      }
+    }
+  }
+}

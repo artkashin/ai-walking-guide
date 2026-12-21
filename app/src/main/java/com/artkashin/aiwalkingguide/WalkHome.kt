@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 internal fun WalkHome(
     active: Boolean, next: String?,
     onNearby: () -> Unit, onRoute: () -> Unit, onPhoto: () -> Unit,
-    onSettings: () -> Unit, onHistory: () -> Unit, onMuseum: (() -> Unit)? = null
+    onSettings: () -> Unit, onHistory: () -> Unit
 ) {
     val host = androidx.compose.ui.platform.LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -72,9 +72,6 @@ internal fun WalkHome(
             }
             OutlinedButton(onClick = onPhoto, modifier = target, shape = shape) {
                 ActionLabel(HomeAction.CAMERA, "Что на фото?", null)
-            }
-            if (onMuseum != null) OutlinedButton(onClick = onMuseum, modifier = target, shape = shape) {
-                Text("Музей и зоопарк", style = MaterialTheme.typography.titleLarge)
             }
         }
     }

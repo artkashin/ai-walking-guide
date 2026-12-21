@@ -19,6 +19,8 @@ internal class NextStory<T>(private val scope: CoroutineScope) {
     private var key: String? = null
     private var job: Deferred<Result<T>>? = null
 
+    val activeKey get() = key?.takeIf { job?.isActive == true }
+
     fun offer(id: String, work: suspend () -> T) {
         if (key == id) return
         cancel()
