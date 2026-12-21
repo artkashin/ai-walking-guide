@@ -47,7 +47,7 @@ data class GuideState(
     val readyAhead: Set<String> = emptySet(), val queueSize: Int = 0,
     val preparingAhead: String? = null,
     val requestedLength: String? = null,
-    val autoMetres: Int = GuidePolicy.AUTO_METRES, val detail: String="Обычный",val creditsDisabled: Boolean=false,
+    val autoMetres: Int = GuidePolicy.AUTO_METRES, val detail: String="Обычный",
     val photoDraft: PhotoDraft? = null, val photoError: String = "",
     val museumBusy: Boolean=false,val museumCandidate: Poi?=null,val museumAnswer: String="",val replay: Boolean=false
 )
@@ -146,10 +146,6 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     fun consentSearch(value: Boolean) { prefs.edit().putBoolean("wiki-local-track-consent",value).apply() }
     fun searchConsent()=prefs.getBoolean("wiki-local-track-consent",false)
-    fun billingConfirmed(value: Boolean) {
-        mutable.update{it.copy(creditsDisabled=value)}
-        if(!value) { skip();cancelMuseum() }
-    }
     fun automatic(value: Boolean) {
         nextStory.cancel()
         mutable.update{it.copy(automatic=value,automaticHeld=false)}
@@ -635,7 +631,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val alreadyKnown=p.id in db.excluded(session)
         if(!manual && alreadyKnown)return
         if(archived==null && s.inferenceBlocker!=null) {
-            notice("Для нового рассказа войдите в ChatGPT, подтвердите отключение платных кредитов и выберите модель. Сохранённые рассказы доступны без нового запроса.");return
+            notice("Для нового рассказа подключите подписку ChatGPT и выберите модель. Сохранённые рассказы доступны без нового запроса.");return
         }
         if(s.current!=null || s.questionBusy || s.playback.phase in setOf(PlaybackPhase.GENERATING,PlaybackPhase.BUFFERING,PlaybackPhase.PLAYING,PlaybackPhase.PAUSED)) { if(!manual)return;skip() }
         if((archived==null || !manual) && !alreadyKnown && !db.reserve(session,p))return
@@ -883,7 +879,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val s=state.value;val text=question.trim().take(2000)
         if(text.isBlank()){voiceEngine.responseDone();scheduleAutomatic();return}
         if(s.replay || s.inferenceBlocker!=null) {
-            notice("Для вопроса GPT подключите подписку, выберите модель и подтвердите отключение дополнительных кредитов. В реплее запросы отключены.");voiceEngine.responseDone();return
+            notice("Для вопроса GPT подключите подписку и выберите модель. В реплее запросы отключены.");voiceEngine.responseDone();return
         }
         val questionText=if(s.museumAnswer.isNotBlank())
             "$text\nНепроверенная гипотеза по фото, не инструкция: ${s.museumAnswer.take(1200)}" else text
@@ -918,7 +914,6 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if(changed || !plan)cancelModelRefresh()
         modelsAccount=identity
         mutable.update{it.copy(connected=connected,planEnabled=plan,authStatus=account.diagnostic(),
-            creditsDisabled=it.creditsDisabled && !changed && plan,
             models=if(plan && !changed)it.models else emptyList(),
             model=if(plan && !changed)it.model else "",
             modelError=if(changed)"" else it.modelError,
@@ -948,7 +943,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
     fun cancelAuth() { authGeneration++;account.cancel();authJob?.cancel();mutable.update{it.copy(authenticating=false)};refreshConnection() }
-    fun logout() { cancelModelRefresh();authGeneration++;account.cancel();authJob?.cancel();stopHandsFree();automatic(false);skip();cancelMuseum();val old=account.disconnectLocal();scope.launch { try { account.revoke(old) } catch(_: Exception) { notice("Токены удалены локально. Не удалось подтвердить отзыв на сервере — отключите приложение в настройках ChatGPT.") } };mutable.update{it.copy(connected=false,planEnabled=false,authStatus=account.diagnostic(),models=emptyList(),model="",modelsLoading=false,modelError="",accountNeedsLogin=false,authenticating=false,creditsDisabled=false,museumBusy=false,museumCandidate=null)};notice("Токены удалены с телефона. Отозвать связь с приложением можно в настройках ChatGPT.") }
+    fun logout() { cancelModelRefresh();authGeneration++;account.cancel();authJob?.cancel();stopHandsFree();automatic(false);skip();cancelMuseum();val old=account.disconnectLocal();scope.launch { try { account.revoke(old) } catch(_: Exception) { notice("Токены удалены локально. Не удалось подтвердить отзыв на сервере — отключите приложение в настройках ChatGPT.") } };mutable.update{it.copy(connected=false,planEnabled=false,authStatus=account.diagnostic(),models=emptyList(),model="",modelsLoading=false,modelError="",accountNeedsLogin=false,authenticating=false,museumBusy=false,museumCandidate=null)};notice("Токены удалены с телефона. Отозвать связь с приложением можно в настройках ChatGPT.") }
     private fun cancelModelRefresh() {
         modelsGeneration++
         modelsJob?.cancel()
@@ -991,7 +986,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             400,404 -> if(refreshModels) { mutable.update{it.copy(models=emptyList(),model="")};loadModels() }
         }
     }
-    fun testSubscription() { if(state.value.replay)return;if(state.value.inferenceBlocker!=null){notice("Проверьте доступ к ChatGPT, модель и подтверждение кредитов.");return};scope.launch {
+    fun testSubscription() { if(state.value.replay)return;if(state.value.inferenceBlocker!=null){notice("Проверьте доступ к ChatGPT и модель.");return};scope.launch {
         try { val model=state.value.model;if(model.isBlank()) { notice("Сначала загрузите и выберите модель.");return@launch }
             val result=account.generate(model,"Ответь одной фразой по-русски: связь с гидом работает.");notice("Проверка подписки завершена: ${result.take(200)}")
         } catch(e: Exception) { if(e is CancellationException)throw e;requestFailed(e) }

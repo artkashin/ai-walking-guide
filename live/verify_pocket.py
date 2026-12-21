@@ -57,7 +57,6 @@ start()
 
 adb("shell","cmd","location","set-location-enabled","true")
 find("Автоэкскурсия ·", tap=True)
-find("Согласен на платный", tap=True)
 find("Ввести ключ", tap=True)
 find("android.widget.EditText", tap=True)
 adb("shell", "input", "text", "sk-only-a-local-fixture-never-used")

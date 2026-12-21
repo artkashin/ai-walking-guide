@@ -26,14 +26,13 @@ internal val GuideState.storyInProgress: Boolean
 internal fun AccessDialog(
     s: GuideState, request: AccessRequest, searchConsent: Boolean,
     onDismiss: () -> Unit, onExitReplay: () -> Unit, onAuth: (Boolean) -> Unit, onCancelAuth: () -> Unit,
-    onModels: () -> Unit, onVoice: () -> Unit, onUsage: () -> Unit, onConfirm: (Boolean, Boolean) -> Unit
+    onModels: () -> Unit, onVoice: () -> Unit, onConfirm: (Boolean) -> Unit
 ) {
     val blocker = s.inferenceBlocker
     val starting = request == AccessRequest.WALK
     val automatic = request != AccessRequest.ACTION
-    val checkVoice = automatic && blocker in listOf(null, InferenceBlocker.CREDITS) && s.voiceReady != true
-    val confirmCredits = blocker == InferenceBlocker.CREDITS && !checkVoice
-    val needsConfirmation = (blocker == null || confirmCredits) && !checkVoice
+    val checkVoice = automatic && blocker == null && s.voiceReady != true
+    val needsConfirmation = blocker == null && !checkVoice
     val message = when {
         s.authenticating -> "Завершите вход в браузере и вернитесь в приложение."
         checkVoice && s.voiceReady == null -> "Проверяем установленный русский голос…"
@@ -46,8 +45,7 @@ internal fun AccessDialog(
         blocker == InferenceBlocker.MODEL -> s.modelError.ifBlank { "Доступная модель ChatGPT не выбрана." }
         else -> buildString {
             if (starting && !searchConsent) append("Для поиска мест текущая позиция передаётся Wikipedia. Точки пути сохраняются на телефоне до очистки истории. GPS продолжит работать с уведомлением.\n\n")
-            if (automatic) append("Гид будет автоматически отправлять факты о новых местах в ChatGPT с использованием лимита подписки, в том числе поверх Google Maps. В пределах 500 м гид готовит все подходящие места по очереди. Даже если пройти мимо, это может расходовать лимит ChatGPT. Автоозвучка не расходует квоту Gemini.\n\n")
-            if (confirmCredits) append("Подтвердите, что дополнительные кредиты и автопокупки отключены для гида в ChatGPT. Приложение не может проверить это на сервере. Если отключить их нельзя, оставьте AI-запросы выключенными.")
+            if (automatic) append("Гид готовит рассказы в радиусе 500 м за счёт лимита ChatGPT.\n\n")
         }.trim()
     }
     AlertDialog(
@@ -62,10 +60,9 @@ internal fun AccessDialog(
                 Text(message)
                 if (s.authenticating || blocker == InferenceBlocker.MODEL_LOADING || checkVoice && s.voiceReady == null)
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (confirmCredits) TextButton(onClick = onUsage) { Text("Настройки лимитов ChatGPT") }
                 if (starting && !s.replay) {
                     if (!searchConsent && !needsConfirmation) Text("Для поиска мест GPS-позиция передаётся Wikipedia. Точки пути сохраняются на телефоне до очистки истории. Прогулка продолжится с уведомлением.")
-                    TextButton(onClick = { onConfirm(false, true) }) { Text(if (searchConsent) "Начать без AI" else "Разрешить поиск и начать без AI") }
+                    TextButton(onClick = { onConfirm(true) }) { Text(if (searchConsent) "Начать без AI" else "Разрешить поиск и начать без AI") }
                 }
             }
         },
@@ -77,13 +74,8 @@ internal fun AccessDialog(
                 blocker == InferenceBlocker.ACCOUNT -> TextButton(onClick = { onAuth(false) }) { Text("Войти через ChatGPT") }
                 blocker == InferenceBlocker.PLAN -> TextButton(onClick = { onAuth(true) }) { Text("Разрешить подписку") }
                 blocker == InferenceBlocker.MODEL -> TextButton(onClick = onModels) { Text("Повторить проверку моделей") }
-                needsConfirmation -> TextButton(onClick = { onConfirm(confirmCredits, false) }) {
-                    Text(when {
-                        starting && confirmCredits -> "Подтвердить и начать"
-                        starting -> "Разрешить и начать"
-                        confirmCredits -> "Подтверждаю"
-                        else -> "Включить рассказы"
-                    })
+                needsConfirmation -> TextButton(onClick = { onConfirm(false) }) {
+                    Text(if (starting) "Начать с гидом" else "Включить рассказы")
                 }
             }
         },

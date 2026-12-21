@@ -42,7 +42,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <small>Responses и веб-поиск оплачиваются сверх счётчика Live.</small>
 </div>
 <label class="check"><input type="checkbox" id="pocket" checked>Слушать и при блокировке экрана</label>
-<label class="check"><input type="checkbox" id="agree"><span id="payment">Согласен на платный API по команде. Голос $0,05/мин, видео $0,07/мин.</span></label>
+<small id="payment">API по команде · голос $0,05/мин, видео $0,07/мин.</small>
 <button id="start" disabled>Ввести ключ</button>
 </div>
 <div id="standby" hidden>
@@ -81,8 +81,7 @@ by('savePlace').onclick=()=>Walk.savePlace();
 by('forget').onclick = () => { if (!current) Walk.forgetKey() };
 function tourHint(text) { by('range').textContent=text }
 by('auto').onchange=()=>{
-  by('agree').checked=false;
-  by('payment').textContent='Согласен на платный API '+(by('auto').checked?'при каждом приближении к новому месту и по команде':'по команде')+'. Голос $0,05/мин, видео $0,07/мин.';
+  by('payment').textContent='Платный API '+(by('auto').checked?'при каждом приближении к новому месту и по команде':'по команде')+'. Голос $0,05/мин, видео $0,07/мин.';
   tourHint('');
   validate();
 };
@@ -99,7 +98,7 @@ function waiting(text) {
 }
 function disarmed(text) {
   by('setup').hidden=false; by('standby').hidden=true;
-  by('agree').checked=false; validate(); statusText(text);
+  validate(); statusText(text);
 }
 by('disarm').onclick=()=>Walk.disarm();
 function gpsUpdate(id,raw) {
@@ -162,9 +161,8 @@ function returnToStandby(reason) {
   endWalk(reason);
 }
 function validate() {
-  by('start').disabled = !keyReady || !!current || !by('agree').checked;
+  by('start').disabled = !keyReady || !!current;
 }
-by('agree').onchange = validate;
 function send(s, type, content, delegation_id = null) {
   if(s.dc.readyState !== 'open') return;
   s.dc.send(JSON.stringify(content == null ? {type} : {type,content,delegation_id,event_id:'guide_'+(++seq)}));
@@ -236,7 +234,6 @@ function finish(s, message) {
   by('audio').srcObject = null;
   by('call').hidden = true;
   by('setup').hidden = false;
-  if(!s.rearm) by('agree').checked = false;
   by('setup').hidden=!!s.rearm;
   by('standby').hidden=!s.rearm;
   by('stop').disabled = false;
@@ -330,7 +327,7 @@ by('start').onclick = () => {
   Walk.requestStart(by('pocket').checked,by('places').checked,by('web').checked,by('gps').checked,by('auto').checked,by('plan').checked);
 };
 async function beginWalk(id,arrivalTitle='') {
-  if(current || !by('agree').checked) return Walk.done(id,false);
+  if(current) return Walk.done(id,false);
   by('standby').hidden=true;
   by('results').hidden=true;
   by('question').textContent=by('reply').textContent=by('lookup').textContent='';

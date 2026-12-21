@@ -13,7 +13,7 @@ import org.junit.Test
 class WalkAccessTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun returningWalkConfirmsBillingAndAutomaticNarrationInOneDialog() {
+    @Test fun startWalkWithoutBillingGate() {
         var confirmations = 0
         compose.setContent {
             var start by remember { mutableStateOf(false) }
@@ -22,9 +22,8 @@ class WalkAccessTest {
                 if (start) AccessDialog(
                     GuideState(connected = true, planEnabled = true, model = "fixture", voiceReady = true),
                     AccessRequest.WALK, searchConsent = true, onDismiss = { start = false }, onExitReplay = {},
-                    onAuth = {}, onCancelAuth = {}, onModels = {}, onVoice = {}, onUsage = {},
-                    onConfirm = { confirmed, gpsOnly ->
-                        assertEquals(true, confirmed)
+                    onAuth = {}, onCancelAuth = {}, onModels = {}, onVoice = {},
+                    onConfirm = { gpsOnly ->
                         assertFalse(gpsOnly)
                         confirmations++
                         start = false
@@ -33,8 +32,8 @@ class WalkAccessTest {
             }
         }
         compose.onNodeWithText("Начать прогулку").performClick()
-        compose.onNodeWithText("Подтвердите, что дополнительные кредиты", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Подтвердить и начать").performClick()
+        compose.onNodeWithText("Подтвердите, что дополнительные кредиты", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Начать с гидом").performClick()
         compose.runOnIdle { assertEquals(1, confirmations) }
     }
 }

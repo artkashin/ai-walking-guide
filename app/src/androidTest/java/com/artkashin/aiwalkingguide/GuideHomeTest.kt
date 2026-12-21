@@ -58,7 +58,7 @@ class GuideHomeTest {
         compose.onNodeWithText("Настройки").performClick()
         compose.onNodeWithText("Подключить Gemini TTS").performScrollTo().performClick()
         compose.onNodeWithText("Ключ Gemini API").performScrollTo().assertIsDisplayed()
-        val enable = compose.onNodeWithText("Согласен, включить Gemini")
+        val enable = compose.onNodeWithText("Включить Gemini")
         enable.performScrollTo().assertIsNotEnabled()
         val key = compose.onNodeWithText("Ключ Gemini API")
         key.performTextReplacement("short")

@@ -407,9 +407,8 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     else request?.let { current ->
         AccessDialog(s, current, guide.searchConsent(), onDismiss = { request = null; pendingAction = null; pendingPlan=null; showRoute = false },
             onExitReplay = guide::exitReplay, onAuth = { guide.beginAuth(::open, it) }, onCancelAuth = guide::cancelAuth,
-            onModels = guide::loadModels, onVoice = { showSpeech = true }, onUsage = { open("https://chatgpt.com/settings/usage") },
-            onConfirm = { acknowledgeCredits, gpsOnly ->
-                if (acknowledgeCredits) guide.billingConfirmed(true)
+            onModels = guide::loadModels, onVoice = { showSpeech = true },
+            onConfirm = { gpsOnly ->
                 if (current != AccessRequest.ACTION) {
                     request = null
                     automaticApproved = !gpsOnly
@@ -521,8 +520,7 @@ private fun GuideSettings(
         Text(if(s.planEnabled)"Разрешение подписки предоставлено. Управляйте лимитами в ChatGPT; приложение не покупает кредиты и не переключается на API-ключ." else "Вход в профиль выполнен. AI-запросы отключены, пока использование подписки не будет отдельно разрешено.")
     }
     TextButton(onClick={open("https://chatgpt.com/settings/usage")}) { Text("Управлять использованием ChatGPT") }
-    Text("Перед AI-запросами отключите использование дополнительных кредитов и автоматические покупки для этого приложения в ChatGPT. Приложение не может проверить эти настройки на сервере. Если отключить их нельзя — не включайте AI-запросы.")
-    Row { Checkbox(s.creditsDisabled,{guide.billingConfirmed(it)});Text("Подтверждаю: дополнительные кредиты и автопокупки отключены",Modifier.padding(top=12.dp)) }
+    Text("Лимиты и автопокупки настраиваются в ChatGPT. Гид не видит эти настройки.")
     if(s.connected && s.planEnabled) {
         if(s.modelsLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(s.modelError.isNotBlank())Text(s.modelError)
@@ -532,7 +530,7 @@ private fun GuideSettings(
             OutlinedButton(onClick={expanded=true},enabled=s.models.isNotEmpty()) { Text(s.models.firstOrNull{it.first==s.model}?.second?:"Выберите модель") }
             DropdownMenu(expanded,onDismissRequest={expanded=false}) { s.models.forEach { (id,name) -> DropdownMenuItem(text={Text(name)},onClick={guide.model(id);expanded=false}) } }
         }
-        Button(onClick={guide.testSubscription()},enabled=s.creditsDisabled && s.model.isNotBlank()) { Text("Проверить связь по подписке") }
+        Button(onClick={guide.testSubscription()},enabled=s.inferenceBlocker == null) { Text("Проверить связь по подписке") }
     }
     HorizontalDivider()
     Text("По умолчанию для новых рассказов · ${StoryLengths.target(s.detail)}. Для каждого места можно выбрать другую длину.")

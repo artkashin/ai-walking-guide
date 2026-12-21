@@ -122,12 +122,12 @@ class SpeechPreparationTest {
     @Test fun staleOrDistantFixAndLostConsentBlockAutoplay() {
         val p = Poi("one", "story", Position(55.0, 10.0), EXTENDED, "fixture")
         val ready = GuideState(active = true, automatic = true, connected = true, planEnabled = true,
-            creditsDisabled = true, model = "fixture", voiceReady = true, current = p, position = p.position, previousFix = p.position,
+            model = "fixture", voiceReady = true, current = p, position = p.position, previousFix = p.position,
             playback = PlaybackState(phase = PlaybackPhase.BUFFERING), excluded = setOf(p.id))
         assertTrue(ready.canStartPrepared(p, 0))
         assertFalse(ready.canStartPrepared(p, 30_001))
         assertFalse(ready.copy(position = Position(56.0, 10.0)).canStartPrepared(p, 0))
-        assertFalse(ready.copy(creditsDisabled = false).canStartPrepared(p, 0))
+        assertFalse(ready.copy(planEnabled = false).canStartPrepared(p, 0))
         assertFalse(ready.copy(active = false).canStartPrepared(p, 0))
     }
 
@@ -135,7 +135,7 @@ class SpeechPreparationTest {
         val p = Poi("one", "story", Position(55.0, 10.0), "История места. ".repeat(12), "fixture")
         val fix = Position(55.00025, 10.0) // 28 m
         val s = GuideState(active = true, automatic = true, connected = true, planEnabled = true,
-            creditsDisabled = true, model = "fixture", voiceReady = true, position = fix,
+            model = "fixture", voiceReady = true, position = fix,
             previousFix = fix, pois = listOf(p))
         fun selected(state: GuideState) = buildList<Poi> {
             state.dispatchNearby(100, 100, false) { add(it) }

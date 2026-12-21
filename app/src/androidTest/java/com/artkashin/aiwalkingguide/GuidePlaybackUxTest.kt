@@ -222,7 +222,7 @@ class GuidePlaybackUxTest {
             compose.setContent {
                 val state by guide.state.collectAsState()
                 GuideTheme {
-                    GuideHome(guide, state.copy(active = true, connected = true, planEnabled = true, creditsDisabled = true,
+                    GuideHome(guide, state.copy(active = true, connected = true, planEnabled = true,
                         model = "fixture", voiceReady = true, museumCandidate = museum,
                         museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."), capturePhoto = { uri -> context.contentResolver.delete(uri,null,null) })
                 }

@@ -44,7 +44,6 @@ internal object LiveWeb {
     }
 
     fun planProblem(s: GuideState) = when (s.inferenceBlocker) {
-        InferenceBlocker.CREDITS -> "В настройках гида подтвердите отключение дополнительных кредитов."
         InferenceBlocker.MODEL, InferenceBlocker.MODEL_LOADING -> "В настройках гида выберите модель ChatGPT."
         InferenceBlocker.REPLAY -> "В реплее поиск отключён."
         null -> null
