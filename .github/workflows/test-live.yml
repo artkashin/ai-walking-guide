@@ -1,5 +1,7 @@
 name: Test Live without API calls
 on:
+  pull_request:
+    branches: ["experiment/gpt-live-1-2"]
   push:
     branches: ['experiment/gpt-live-1-2']
     paths: ['live/**', 'app/src/main/assets/live/**', '.github/workflows/test-live.yml']
