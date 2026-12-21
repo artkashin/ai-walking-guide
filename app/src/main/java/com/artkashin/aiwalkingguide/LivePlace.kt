@@ -47,18 +47,12 @@ internal fun LiveWalkActivity.placeDialog(draft: LivePlaceDraft, guide: TourCont
             text = "По кнопке в ChatGPT уйдут выбранные реплики и текст карточки. Ответ заменит черновик дополнения."
         },body.indexOfChild(button)+1)
         button.setOnClickListener {
-            val model = guide.state.value.model
             button.isEnabled = false
             story.isEnabled = false
             button.text = "Выбираю факты…"
             extraction = lifecycleScope.launch {
                 try {
-                    val result = withTimeoutOrNull(30000L) {
-                        val access = guide.account.access()
-                        check(LiveWeb.planProblem(guide.state.value) == null && guide.state.value.model == model)
-                        PlanSearch.execute(LiveWeb.factsRequest(LiveSession.client(), access, model, draft, name.text.toString()),true,true)
-                    }
-                    val facts = result?.getString("summary")
+                    val facts = guide.extractFacts(draft,name.text.toString())
                     if (facts.isNullOrBlank()) info.text = "Новых фактов не найдено или истекло время ожидания. Черновик не изменён."
                     else story.setText(facts)
                 } catch (e: CancellationException) { throw e }

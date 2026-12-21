@@ -32,7 +32,8 @@ internal fun GuideState.withLocalPlaces(): List<Poi> {
     if (!active || replay || cards.isEmpty()) return pois
     val linked = pois.mapNotNull { cards.linkedCard(it)?.id }.toSet()
     val visible = pois.map { p ->
-        if (p.id.startsWith("awg:")) cards.linkedCard(p)?.walkPlace() ?: p else p
+        val card = cards.linkedCard(p)
+        if (p.id.startsWith("awg:") || card?.id == conversationId(p.id)) card?.walkPlace() ?: p else p
     }
     return visible + cards.filterNot { it.id in linked }.mapNotNull { it.walkPlace() }
         .filter { here.distance(it.position) <= 2000 }

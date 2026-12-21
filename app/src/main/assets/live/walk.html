@@ -25,7 +25,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <p role="status" id="status">Выберите автоэкскурсию или позовите гида фразой «Окей, Лайв».</p>
 <div id="setup">
 <button id="history">История Live</button>
-<small>Текст разговоров и ссылки сохраняются на телефоне. Выберите реплики в истории, чтобы дополнить место или создать новое. Там же можно очистить историю.</small>
+<small>Текст разговоров и ссылки сохраняются на телефоне. Выберите реплики в истории, чтобы дополнить место или создать новое. Там же можно очистить историю. По голосовой команде «Выбери факты» реплики по теме и текст карточки передаются в ChatGPT по подписке.</small>
 <p id="keyNote">Проверяю ключ на телефоне…</p>
 <button id="forget" hidden>Удалить ключ</button>
 <details id="help"><summary>Как получить ключ</summary>Откройте platform.openai.com/api-keys в браузере телефона. Создайте отдельный ключ с коротким сроком действия. Проверьте баланс API. Скопируйте ключ до запуска и очистите буфер обмена после вставки.</details>
@@ -57,7 +57,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <video id="preview" hidden autoplay muted playsinline></video><audio id="audio" autoplay></audio>
 <button id="camera" disabled>Включить камеру · +$0,02/мин</button>
 <button id="stop">Завершить</button>
-<small>Скажите «Сделай достопримечательность», чтобы завершить разговор и выбрать факты.</small><p id="mode"></p><small>Стоимость ориентировочная.</small>
+<small>«Сделай достопримечательность» откроет голосовой черновик. «Добавь…», «Замени на…», «Сохрани» или «Отмени».</small><p id="mode"></p><small>Стоимость ориентировочная.</small>
 </div>
 <section id="results" hidden>
 <p id="question"></p><p id="reply"></p>
@@ -155,6 +155,14 @@ function guideResult(id,raw) {
   appendSearch(s,token,data,speak);
   if(phase==='addition' && web.addition)
     appendSearch(s,token,'Дополнение к ответу. '+web.addition,true);
+}
+function placeReply(id,message,token) {
+  const s=current;
+  if(!s || !same(s) || s.id!==id || !s.started) return;
+  by('results').hidden=false;
+  by('lookup').textContent=message;
+  by('savePlace').hidden=true;
+  appendSearch(s,token,'Сообщение редактора. Прочитай вслух целиком. '+message,true);
 }
 function appendSearch(s,token,data,speak) {
   // The Live limit is 500 tokens per append. Bound each fragment by UTF-8 bytes

@@ -20,7 +20,7 @@ const path = require('node:path');
       window.stopped = 0;
       window.offers = 0;
       window.Walk = {
-        forgetKey(){window.keyState(false)}, savePlace(){window.saved=true},
+        history(){window.viewed=true}, forgetKey(){window.keyState(false)}, savePlace(){window.saved=true},
         back(){}, done(){window.stopped++},
         nearby(){return 'Odense Slot'},
         connected(id){window.connectedId=id},
@@ -55,6 +55,9 @@ const path = require('node:path');
     assert.equal(await page.locator('input[type=password]').count(),0);
     assert(await page.isDisabled('#start'));
     assert.equal(await page.locator('#agree').count(),0);
+    await page.click('#history');
+    assert(await page.evaluate(()=>window.viewed));
+    assert.equal(await page.evaluate(()=>window.offers),0);
     await page.evaluate(()=>keyState(false));
     assert.equal(await page.innerText('#start'),'Ввести ключ');
     assert(await page.isChecked('#pocket'));
@@ -146,6 +149,9 @@ const path = require('node:path');
     assert(!stream.some(e=>e.type==='session.commentary.append' && (e.content.includes('Общий итог') || e.content.includes('Итог без повтора'))));
     assert.match(await page.innerText('#lookup'),/Итог без повтора/);
     await page.click('#savePlace');
+    await page.evaluate(()=>placeReply(current.id,'Черновик для Coworking Plus. В основном безвредна.','edit'));
+    await page.waitForFunction(()=>events.some(e=>e.delegation_id==='edit' && e.type==='session.commentary.append' && e.content.includes('безвредна')));
+    assert.match(await page.innerText('#lookup'),/безвредна/);
     assert(await page.evaluate(()=>window.saved));
     await page.evaluate(()=>returnToStandby('тишина'));
     await page.waitForFunction(()=>window.stopped===2);

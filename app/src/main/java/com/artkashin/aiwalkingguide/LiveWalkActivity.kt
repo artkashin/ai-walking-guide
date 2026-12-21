@@ -140,6 +140,8 @@ class LiveWalkActivity : ComponentActivity() {
     private var pendingArrival: Poi? = null
     private var lastTurn: DiscussionTurn? = null
     private var placeCommandHandled = false
+    private var voicePlace = LivePlaceVoice()
+    private val recentTurns = ArrayDeque<DiscussionTurn>()
     private var answerId = ""
     private var links = emptySet<String>()
     private var lastSpeech = 0L
@@ -166,6 +168,8 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun endTurn() {
         archiveTurn()
+        voicePlace = LivePlaceVoice()
+        recentTurns.clear()
         topic = null
         pendingArrival = null
         if (!armed || !autoTour) {
@@ -330,7 +334,7 @@ class LiveWalkActivity : ComponentActivity() {
             stopLive("Прогулка остановлена или геолокация недоступна.")
             return
         }
-        if (ending || starting?.isActive==true || state.playing || state.questionBusy || state.voice.enabled ||
+        if (ending || voicePlace.draft != null || starting?.isActive==true || state.playing || state.questionBusy || state.voice.enabled ||
             activeId!=0 && (readyAt==0L || now()-lastSpeech < 10000 || lookup?.isActive==true)) {
             arrivals.resetFixes()
             return
@@ -516,7 +520,7 @@ class LiveWalkActivity : ComponentActivity() {
         }
 
         @JavascriptInterface fun delegate(id: Int, token: String) = runOnUiThread {
-            if (activeId == id && id != 0 && !ending && token.length in 1..160) {
+            if (activeId == id && id != 0 && !ending && !placeCommandHandled && token.length in 1..160) {
                 delegation = token
                 scheduleLookup()
             }
@@ -645,8 +649,11 @@ class LiveWalkActivity : ComponentActivity() {
         val named = pendingArrival?.let { LiveTopic(it.title,it.id) }
             ?: LiveDiscussion.match(q, guide.liveCatalogue(), if (share) guide.state.value.cards else emptyList())
         val target = LiveDiscussion.topic(q, named, topic)
-        val turn = DiscussionTurn(answerId, turnTime, target, q, a, search.result?.optString("text").orEmpty(), links)
-        if (!LiveDiscussion.command(q) && (q.isNotBlank() || pendingArrival != null)) {
+        val control = placeCommandHandled || LiveDiscussion.command(q)
+        val turn = DiscussionTurn(answerId, turnTime, target, q, a, search.result?.optString("text").orEmpty(), links, control)
+        if (!control && (q.isNotBlank() || pendingArrival != null)) {
+            recentTurns.addFirst(turn)
+            if (recentTurns.size > 24) recentTurns.removeLast()
             topic = target
             lastTurn = turn
         }
@@ -708,7 +715,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun receive(user: Boolean, delta: String) {
         if (delta.isEmpty()) return
-        val newInput = user && (!previousInput || now()-lastSpeech > 3500)
+        val newInput = user && (!previousInput || placeCommandHandled || now()-lastSpeech > 3500)
         lastSpeech = now()
         if (newInput) {
             archiveTurn()
@@ -736,13 +743,68 @@ class LiveWalkActivity : ComponentActivity() {
             response = spokenAnswer.takeLast(1600)
         }
         previousInput = user
-        if (question.isNotBlank() && !LiveDiscussion.command(question)) guide.liveTranscript(question,response)
+        if (question.isNotBlank() && !placeCommandHandled && voicePlace.draft == null && !LiveDiscussion.command(question)) guide.liveTranscript(question,response)
         if (user) {
             if (com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(question) in
                 setOf("стоп лайв","стоп лайф","лайв стоп","лайф стоп","стоп live","выключи лайв","выключи лайф")) {
                 standby("Перехожу в ожидание")
             } else scheduleLookup()
         }
+    }
+
+    private suspend fun handlePlaceCommand(id: Int, text: String, token: String): Boolean {
+        val editor = voicePlace
+        val action = editor.action(text) ?: return false
+        if (placeCommandHandled) return true
+        placeCommandHandled = true
+        fun report(message: String) {
+            if (activeId != id || ending || editor !== voicePlace) return
+            lastSpeech = now()
+            page.evaluateJavascript("placeReply($id," + JSONObject.quote(message) + "," + JSONObject.quote(token) + ")",null)
+        }
+        if (editor.saving) {
+            report("Сохранение ещё идёт.")
+            return true
+        }
+        when (action) {
+            LivePlaceVoice.Action.CREATE -> {
+                val catalogue = guide.liveCatalogue()
+                val cards = if (share) guide.state.value.cards else emptyList()
+                val named = LiveDiscussion.match(text,catalogue,cards)
+                val target = named ?: lastTurn?.topic
+                if (target == null || target.title.isBlank()) {
+                    report("Сначала обсудим место. Назовите его и задайте вопрос.")
+                    return true
+                }
+                val rows = if (share && named != null) withContext(Dispatchers.IO) {
+                    runCatching { guide.liveHistory() }.getOrDefault(emptyList())
+                } else recentTurns.toList()
+                val turns = LivePlaceVoice.select(rows,target)
+                if (turns.isEmpty()) {
+                    report("В истории нет обсуждения «${target.title}». Сначала расскажите о месте.")
+                    return true
+                }
+                val draft = LiveDiscussion.draft(turns,target,catalogue,cards,null)
+                val brief = draft.answer.take(480).let { part ->
+                    if (part.length == draft.answer.length) part
+                    else part.substringBeforeLast('.',part.substringBeforeLast(' ')) + "."
+                }
+                report(editor.start(draft.copy(answer=brief)))
+            }
+            LivePlaceVoice.Action.SAVE -> editor.save(guide,::report)
+            LivePlaceVoice.Action.REFINE -> {
+                val draft = requireNotNull(editor.draft)
+                if (LiveWeb.planProblem(guide.state.value) != null) {
+                    report("Для отбора фактов нужна подключённая подписка ChatGPT. Можно продиктовать текст командой «Замени на».")
+                } else try {
+                    val facts = guide.extractFacts(draft,draft.title)
+                    report(if (facts.isNullOrBlank()) "Дополнение не изменилось." else editor.start(draft.copy(answer=facts)))
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { report("Не удалось выбрать новые факты. Черновик остался без изменений.") }
+            }
+            else -> report(editor.edit(action,text))
+        }
+        return true
     }
 
     private fun scheduleLookup() {
@@ -755,13 +817,7 @@ class LiveWalkActivity : ComponentActivity() {
             val token = delegation
             delegation = ""
             if (id!=activeId || ending || (token.isEmpty() && (text.isEmpty() || text==previousLookup))) return@launch
-            if (LiveDiscussion.command(text)) {
-                if (!placeCommandHandled) {
-                    placeCommandHandled = true
-                    createPlace(text)
-                }
-                return@launch
-            }
+            if (placeCommandHandled || handlePlaceCommand(id,text,token)) return@launch
             previousLookup=text
             val known = if (share) withContext(Dispatchers.IO) { runCatching { guide.knownPlaces() }.getOrDefault(emptyList()) } else emptyList()
             val context = contextFor(text,known)

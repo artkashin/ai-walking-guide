@@ -33,6 +33,27 @@ class LiveDiscussionTest {
         assertNotEquals(target,LiveDiscussion.topic("Расскажи про Лувр",null,target))
     }
 
+    @Test fun voiceEditingNeverChangesTheOriginalAndRequiresAnExplicitSave() {
+        val voice = LivePlaceVoice()
+        assertNull(voice.action("Сохрани"))
+        assertEquals(LivePlaceVoice.Action.CREATE,voice.action("Сделай достопримечательность Coworking Plus"))
+        val turns = LivePlaceVoice.select(listOf(second.copy(control=true),second,first,
+            first.copy(topic=LiveTopic("Музей")),first.copy(time=-900000)),target)
+        assertEquals(listOf(first,second),turns)
+        val draft = LiveDiscussion.draft(turns,target,catalogue,emptyList(),null)
+        voice.start(draft)
+        fun say(text: String) = voice.edit(requireNotNull(voice.action(text)),text)
+        say("Замени на «В основном безвредна»")
+        assertEquals("В основном безвредна",voice.draft?.answer)
+        say("Добавь ещё одну деталь.")
+        assertTrue(say("Прочитай").contains("ещё одну деталь"))
+        assertEquals(poi.extract,voice.draft?.base)
+        assertEquals(LivePlaceVoice.Action.HELP,voice.action("Напомни, как сохранить"))
+        assertEquals(LivePlaceVoice.Action.SAVE,voice.action("Сохрани."))
+        say("Не сохраняй!")
+        assertNull(voice.draft)
+    }
+
     @Test fun previewCollectsDistinctNewFactsAndOnlySelectedTurnsGoToPlan() {
         val draft = LiveDiscussion.draft(listOf(first,second),target,catalogue,emptyList(),Position(1.0,2.0))
         assertEquals(id,draft.id)

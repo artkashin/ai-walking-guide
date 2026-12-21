@@ -44,7 +44,7 @@ internal fun LiveWalkActivity.historyDialog(
                     row.question.takeIf { it.isNotBlank() }?.let { "Вы · $it" },
                     row.answer.takeIf { it.isNotBlank() }?.let { "Гид · $it" },
                     row.research.takeIf { it.isNotBlank() }?.let { "Поиск · $it" }).joinToString("\n")
-                isEnabled = !LiveDiscussion.command(row.question)
+                isEnabled = !row.control && !LiveDiscussion.command(row.question)
                 isChecked = row.id in selected
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) selected.add(row.id) else selected.remove(row.id)
@@ -58,12 +58,12 @@ internal fun LiveWalkActivity.historyDialog(
         val query = search.text.toString().trim()
         val known = LiveDiscussion.match(query, catalogue, cards)
         shown = rows.filter { it.contains(query) || known != null && known.key == it.topic.key }
+        selected.retainAll(shown.map { it.id }.toSet())
         adapter.notifyDataSetChanged()
         update()
     }
     if (target != null) {
-        val matches = rows.filter { it.topic == target && !LiveDiscussion.command(it.question) }
-        matches.take(8).filter { matches.first().time - it.time <= 600000 }.forEach { selected.add(it.id) }
+        LivePlaceVoice.select(rows,target).forEach { selected.add(it.id) }
     }
     filter()
     search.doAfterTextChanged { filter() }
@@ -73,7 +73,7 @@ internal fun LiveWalkActivity.historyDialog(
         setPadding(pad, 0, pad, 0)
         addView(search)
         addView(count)
-        addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        addView(list, LinearLayout.LayoutParams(-1, resources.displayMetrics.heightPixels / 3, 1f))
         addView(choose)
     }
     val dialog = AlertDialog.Builder(this).setTitle("История Live").setView(body)

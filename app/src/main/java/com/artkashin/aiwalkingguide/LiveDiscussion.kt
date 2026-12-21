@@ -9,7 +9,7 @@ import java.net.URI
 internal data class LiveTopic(val title: String, val key: String? = null)
 internal data class DiscussionTurn(
     val id: String, val time: Long, val topic: LiveTopic, val question: String, val answer: String,
-    val research: String = "", val links: Set<String> = emptySet()
+    val research: String = "", val links: Set<String> = emptySet(), val control: Boolean = false
 ) {
     fun contains(query: String) = listOf(topic.title, question, answer, research).any { it.contains(query.trim(), true) }
 }
@@ -44,7 +44,7 @@ internal object LiveDiscussion {
               cards: List<GuideCard>, fix: Position?): LivePlaceDraft {
         require(turns.isNotEmpty())
         val poi = catalogue.firstOrNull { it.first.id == topic.key }?.first
-        val existing = cards.singleOrNull { topic.key in it.keys }
+        val existing = poi?.let { cards.linkedCard(it) } ?: cards.singleOrNull { topic.key in it.keys }
         val id = existing?.id ?: topic.key?.takeIf { it.startsWith("awg:") }?.removePrefix("awg:")
             ?: conversationId(topic.key ?: turns.last().id)
         val links = (turns.flatMap { it.links } + listOfNotNull(poi?.source)).filter { url ->

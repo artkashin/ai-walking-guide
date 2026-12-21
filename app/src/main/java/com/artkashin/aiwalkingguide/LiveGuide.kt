@@ -47,11 +47,12 @@ internal object LiveGuide {
         val candidates = catalogue + if (share && !s.replay)
             (listOfNotNull(s.current,s.selectedNarration?.poi) + s.goals + s.pois + known).map { it to emptyList<String>() }
             else emptyList()
+        val knownKeys = candidates.flatMap { it.first.aliases + it.first.id }.toSet()
         val saved = cards.mapNotNull { card ->
             val tr = card.russian() ?: return@mapNotNull null
             val title = tr.title ?: return@mapNotNull null
             val facts = tr.text ?: return@mapNotNull null
-            if (candidates.any { it.first.id in card.keys }) return@mapNotNull null
+            if (card.keys.any { it in knownKeys }) return@mapNotNull null
             val score = words(title).intersect(terms).size
             if (score == 0) return@mapNotNull null
             val obj = JSONObject().put("title",title).put("facts",facts.takeLast(800)).put("matched",true)
