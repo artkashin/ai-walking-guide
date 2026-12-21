@@ -18,6 +18,8 @@ internal class CitySources(json: String) {
         }
     }
 
+    fun catalogue() = entries.map { it.first to it.second }
+
     fun nearby(position: Position, discovered: List<Poi>): List<Poi> {
         val result = discovered.toMutableList()
         for ((entry, names) in entries) {

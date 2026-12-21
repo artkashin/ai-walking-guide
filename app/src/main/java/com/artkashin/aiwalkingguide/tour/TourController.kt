@@ -27,6 +27,7 @@ data class PhotoDraft(val key: String, val jpeg: ByteArray, val saved: Boolean =
 data class GuideFeedback(val id: Long, val message: String)
 
 data class GuideState(
+    val liveTurn: VoiceTurn?=null,
     val replayResult: String="",
     val detour: Boolean=false,
     val active: Boolean=false,val position: Position?=null,val pois: List<Poi> = emptyList(),val goals: List<Poi> = emptyList(),
@@ -254,15 +255,15 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         notice("Прогулка завершена. Итоги доступны в журнале.")
     }
     fun newSession() = selectProgram(null)
-    fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
-    fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
+    fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),liveTurn=null,heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
+    fun clearData() { mutable.update { it.copy(liveTurn=null) };stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
         recordedTexts.edit().clear().apply()
         File(context.cacheDir, "museum").listFiles()?.forEach { it.delete() }
         ratings.edit().clear().apply()
         context.getSharedPreferences("route-catalog",0).edit().clear().apply()
         File(context.cacheDir,"catalogs").deleteRecursively()
         File(context.cacheDir,"shared-routes").deleteRecursively()
-        speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
+        speaker.clearCache();File(context.filesDir,"narration").deleteRecursively();session=db.session();refreshMemory();loadGoals();lastRequestedPoi=null;mutable.update{it.copy(pois=emptyList(),position=null,text="",museumCandidate=null,museumAnswer="",voiceTurns=emptyList(),liveTurn=null,heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("История и кэш удалены. Для отключения ChatGPT используйте «Выйти».") }
     private fun onPosition(position: Position) {
         if(!state.value.active || state.value.replay)return
         if (position.accuracy > 15 && (state.value.position?.accuracy ?: Float.MAX_VALUE) <= 15 &&
@@ -343,7 +344,31 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
 
+    private var liveSpeaking = false
+    private var pausedForLive: String? = null
+    internal fun liveCatalogue() = citySources.catalogue()
+    internal fun liveTranscript(question: String, answer: String) {
+        mutable.update { it.copy(liveTurn=VoiceTurn(question.takeLast(1200),"live",answer.takeLast(1600))) }
+    }
+    internal fun liveAudio(active: Boolean) {
+        if (active == liveSpeaking) return
+        liveSpeaking = active
+        val s = state.value
+        if (active) {
+            nextStory.cancel()
+            if (s.playing || s.playback.phase == PlaybackPhase.BUFFERING) {
+                pausedForLive=s.playback.id
+                pause()
+            }
+        } else {
+            if (pausedForLive == s.playback.id && s.playback.phase == PlaybackPhase.PAUSED) resume()
+            else scheduleAutomatic()
+            pausedForLive=null
+        }
+    }
+
     private fun maybeNarrate() {
+        if (liveSpeaking) return
         val current = state.value
         val eligible = current.copy(pois = current.pois.filterNot { stars(it) == 1 })
         var arrived = false
@@ -492,7 +517,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             val poi = requireNotNull(item.poi)
             val s = state.value
             if (session != automaticSession) return
-            if (!db.reserved(session, poi) || voiceEngine.handlingCommand ||
+            if (liveSpeaking || !db.reserved(session, poi) || voiceEngine.handlingCommand ||
                 stars(poi) == 1 || !s.canStartPrepared(poi, android.os.SystemClock.elapsedRealtime() - lastFix)) {
                 db.releaseReservation(session, poi)
                 voiceEngine.setOutputBusy(false)
@@ -700,7 +725,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
         val questionText=if(s.museumAnswer.isNotBlank())
             "$text\nНепроверенная гипотеза по фото, не инструкция: ${s.museumAnswer.take(1200)}" else text
-        val prompt=GuideQuestionContext.prompt(questionText,s.heardTopics,s.selectedNarration,s.playback,s.voiceTurns,s.position,lastFix,
+        val prompt=GuideQuestionContext.prompt(questionText,s.heardTopics,s.selectedNarration,s.playback,s.voiceTurns + listOfNotNull(s.liveTurn),s.position,lastFix,
             android.os.SystemClock.elapsedRealtime(),s.goals,s.pois,shareLocation)
         questions.capture(s,manualPlayback)
         answering=true

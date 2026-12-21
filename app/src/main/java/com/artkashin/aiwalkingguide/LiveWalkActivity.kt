@@ -47,7 +47,25 @@ class LiveWalkActivity : ComponentActivity() {
     private var promoted = false
     private var ending = false
     private var visible = false
-    private var deferredOffer: String? = null
+    private var armed = false
+    private var share = false
+    private var internet = false
+    private var wakeJob: Job? = null
+    private val wake by lazy { LiveWake(applicationContext) }
+    private var lookup: Job? = null
+    private var webCall: Call? = null
+    private var searched = false
+    private var links = emptySet<String>()
+    private var lastSpeech = 0L
+    private var question = ""
+    private var response = ""
+    private var previousInput = false
+    private var delegation = ""
+    private var previousLookup = ""
+    private val mic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed && !stopped) arm() else page.evaluateJavascript("statusText('Разрешите микрофон для локальной команды.')", null)
+    }
+    private fun now() = android.os.SystemClock.elapsedRealtime()
     private var monitor: Job? = null
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed && !stopped) askKey() else notificationHint()
@@ -60,18 +78,35 @@ class LiveWalkActivity : ComponentActivity() {
     private fun thermalLevel(): Int = if (Build.VERSION.SDK_INT >= 29)
         getSystemService(PowerManager::class.java).currentThermalStatus else 0
 
+    private fun endTurn() {
+        guide.liveAudio(false)
+        lookup?.cancel()
+        lookup = null
+        webCall?.cancel()
+        webCall = null
+        request?.cancel()
+        request = null
+        pendingKey?.fill('\u0000')
+        pendingKey = null
+        activeId = 0
+        ending = false
+        question = ""
+        response = ""
+        previousInput = false
+        searched = false
+        delegation = ""
+        previousLookup = ""
+    }
+
     private fun clearAttempt() {
+        armed = false
+        wakeJob?.cancel()
+        wakeJob = null
+        endTurn()
         monitor?.cancel()
         monitor = null
         promoted = false
-        ending = false
-        deferredOffer = null
-        activeId = 0
         LiveAudioService.release(this)
-        pendingKey?.fill('\u0000')
-        pendingKey = null
-        request?.cancel()
-        request = null
     }
 
     private var keyBusy = false
@@ -93,25 +128,50 @@ class LiveWalkActivity : ComponentActivity() {
             keyBusy = false
             if (stopped || isFinishing || isDestroyed) return@launch
             page.evaluateJavascript("keyState($saved)", null)
-            if (value != null && visible) {
-                pendingKey = value.toCharArray()
-                activeId = ++sequence
-                page.evaluateJavascript("beginWalk($activeId)", null)
-                monitor = lifecycleScope.launch {
-                    while (isActive) {
-                        val level = thermalLevel()
-                        if (level >= 3) {
-                            stopLive("Сильный нагрев. Сеанс остановлен. Дайте телефону остыть.")
-                            break
-                        }
-                        if (promoted && !LiveAudioService.notificationsAvailable(this@LiveWalkActivity)) {
-                            stopLive("Уведомления отключены. Фоновый сеанс остановлен.")
-                            break
-                        }
-                        page.evaluateJavascript("livePulse($level)", null)
-                        delay(10_000)
-                    }
+            if (value != null && !armed) {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                    mic.launch(Manifest.permission.RECORD_AUDIO)
+                else arm()
+            }
+        }
+    }
+
+    private fun arm() {
+        if (armed || stopped || isFinishing) return
+        armed = true
+        page.evaluateJavascript("waiting('Загружаю локальное распознавание…')", null)
+        if (!background) audioReady() else try {
+            LiveAudioService.start(this)
+        } catch (_: Exception) {
+            stopLive("Проверьте разрешения микрофона и уведомлений.")
+        }
+    }
+
+    private fun waitForWake() {
+        if (!armed || ending || activeId != 0) return
+        LiveAudioService.paid(false)
+        page.evaluateJavascript("waiting('Готовлю микрофон…')", null)
+        wakeJob = lifecycleScope.launch {
+            try {
+                wake.listen {
+                    page.evaluateJavascript("waiting('Скажите «Окей, Лайв» · соединения нет')", null)
                 }
+                ensureActive()
+                if (!armed || stopped || thermalLevel() >= 3) return@launch stopLive("Ожидание остановлено")
+                val secret = withContext(Dispatchers.IO) { LiveKeyStore.read(applicationContext) }
+                if (!armed || stopped) return@launch
+                pendingKey = secret.toCharArray()
+                activeId = ++sequence
+                guide.liveAudio(true)
+                LiveAudioService.paid(true)
+                lastSpeech = now()
+                page.evaluateJavascript("beginWalk($activeId)", null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: LinkageError) {
+                stopLive("Локальная модель несовместима с устройством.")
+            } catch (_: Exception) {
+                stopLive("Не удалось запустить голосовой режим. Проверьте ключ и микрофон.")
             }
         }
     }
@@ -136,7 +196,7 @@ class LiveWalkActivity : ComponentActivity() {
     private fun askKey() {
         if (stopped || activeId != 0 || prompt != null || keyBusy) return
         val state = guide.state.value
-        if (state.playing || state.busy || state.voice.enabled || state.automatic || state.replay) {
+        if (state.voice.enabled || state.questionBusy || state.replay) {
             page.evaluateJavascript("startDenied()", null)
             return
         }
@@ -158,12 +218,12 @@ class LiveWalkActivity : ComponentActivity() {
         }
         val pad = (24 * resources.displayMetrics.density).toInt()
         val dialog = AlertDialog.Builder(this).setTitle("Ключ проекта OpenAI")
-            .setMessage("Гид сохранит ключ на этом телефоне в зашифрованном виде и начнёт платный сеанс. На разблокированном телефоне ключ можно использовать без повторного ввода.")
+            .setMessage("Гид сохранит ключ на этом телефоне в зашифрованном виде и включит локальное ожидание команды. Оплата Live начнётся после «Окей, Лайв». На разблокированном телефоне ключ можно использовать без повторного ввода.")
             .setView(android.widget.FrameLayout(this).apply {
                 setPadding(pad, 0, pad, 0)
                 addView(field)
             })
-            .setNegativeButton("Отмена", null).setPositiveButton("Сохранить и начать", null).create()
+            .setNegativeButton("Отмена", null).setPositiveButton("Сохранить и слушать", null).create()
         prompt = dialog
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnDismissListener {
@@ -233,7 +293,7 @@ class LiveWalkActivity : ComponentActivity() {
                     PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
                     else -> return request.deny()
                 }
-                if (stopped || !visible || pending != null || request.origin.toString().trimEnd('/') != origin) {
+                if (stopped || (!visible && !(armed && promoted && activeId != 0 && needed == Manifest.permission.RECORD_AUDIO)) || pending != null || request.origin.toString().trimEnd('/') != origin) {
                     request.deny()
                 } else if (checkSelfPermission(needed) == PackageManager.PERMISSION_GRANTED) {
                     request.grant(request.resources)
@@ -254,30 +314,36 @@ class LiveWalkActivity : ComponentActivity() {
     private inner class Bridge {
         @JavascriptInterface fun back() = runOnUiThread { finish() }
 
-        @JavascriptInterface fun nearby(): String {
-            val state = guide.state.value
-            val fix = state.position ?: return ""
-            if (!state.active || state.gpsUncertain || state.replay) return ""
-            val stamp = fix.fixElapsedRealtimeMs ?: return ""
-            if (android.os.SystemClock.elapsedRealtime() - stamp !in 0L..30000L || fix.accuracy > 50f) return ""
-            return (state.goals + state.pois).filter { it.id !in state.excluded }
-                .minByOrNull { fix.distance(it.position) }
-                ?.takeIf { fix.distance(it.position) <= 80 }
-                ?.title?.take(100).orEmpty()
+        @JavascriptInterface fun transcript(id: Int, user: Boolean, delta: String) = runOnUiThread {
+            if (activeId == id && id != 0 && !ending) receive(user, delta.take(1600))
         }
+
+        @JavascriptInterface fun delegate(id: Int, token: String) = runOnUiThread {
+            if (activeId == id && id != 0 && !ending && token.length in 1..160) {
+                delegation = token
+                scheduleLookup()
+            }
+        }
+
+        @JavascriptInterface fun openSource(url: String) = runOnUiThread {
+            if (visible && url in links && url.startsWith("https://"))
+                runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                    .addCategory(android.content.Intent.CATEGORY_BROWSABLE)) }
+            Unit
+        }
+
+        @JavascriptInterface fun disarm() = runOnUiThread { stopLive("Ожидание отключено") }
 
         @JavascriptInterface fun forgetKey() = runOnUiThread { confirmForget() }
 
-        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean) = runOnUiThread {
-            if (!visible || stopped || activeId != 0 || keyBusy || prompt != null) return@runOnUiThread
+        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean) = runOnUiThread {
+            if (armed || !visible || stopped || activeId != 0 || keyBusy || prompt != null) return@runOnUiThread
             if (thermalLevel() >= 3) {
                 page.evaluateJavascript("statusText('Сильный нагрев. Дайте телефону остыть перед запуском.')", null)
                 return@runOnUiThread
             }
-            if (places && !guide.state.value.active) {
-                page.evaluateJavascript("statusText('Сначала запустите прогулку через «Что рядом?» или снимите флажок мест рядом.')", null)
-                return@runOnUiThread
-            }
+            share = places
+            internet = web
             background = pocket
             if (pocket && Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -289,36 +355,144 @@ class LiveWalkActivity : ComponentActivity() {
 
         @JavascriptInterface fun offer(id: Int, sdp: String) {
             runOnUiThread {
-                if (stopped || activeId != id || request != null || ending || deferredOffer != null) return@runOnUiThread
-                if (!visible || pendingKey == null) return@runOnUiThread stopLive("Откройте Live для подключения.")
-                if (!background) return@runOnUiThread connect(id, sdp)
-                deferredOffer = sdp
-                try {
-                    LiveAudioService.start(this@LiveWalkActivity)
-                } catch (_: Exception) {
-                    stopLive("Фоновый звук недоступен. Проверьте разрешения.")
-                }
+                if (!armed || stopped || activeId != id || request != null || ending || pendingKey == null) return@runOnUiThread
+                connect(id, sdp)
             }
         }
 
-        @JavascriptInterface fun done(id: Int) = runOnUiThread {
-            if (id == activeId) clearAttempt()
+        @JavascriptInterface fun done(id: Int, resume: Boolean) = runOnUiThread {
+            if (id == activeId && id != 0) {
+                if (armed && !ending && resume && !stopped) {
+                    endTurn()
+                    waitForWake()
+                } else clearAttempt()
+            }
         }
     }
 
     internal fun audioReady() {
-        val sdp = deferredOffer ?: return
-        deferredOffer = null
-        if (!visible || ending || stopped || activeId == 0) return stopLive("Запустите Live с открытым экраном.")
-        promoted = true
-        connect(activeId, sdp)
+        if (!armed || stopped) return stopLive("Откройте Live для запуска")
+        promoted = background
+        waitForWake()
+        monitor = lifecycleScope.launch {
+            while (isActive) {
+                val level=thermalLevel()
+                if (level>=3) return@launch stopLive("Сильный нагрев. Сеанс остановлен. Дайте телефону остыть.")
+                if (promoted && !LiveAudioService.notificationsAvailable(this@LiveWalkActivity))
+                    return@launch stopLive("Уведомления отключены. Фоновый сеанс остановлен.")
+                if (activeId != 0 && !ending) {
+                    page.evaluateJavascript("livePulse($level)", null)
+                    if (now()-lastSpeech >= 30000 && lookup?.isActive != true) standby("Пауза 30 секунд")
+                }
+                delay(if (activeId == 0) 4000L else 1500L)
+            }
+        }
+    }
+
+    private fun standby(message: String) {
+        val id = activeId
+        if (!armed || id==0 || ending) return
+        page.evaluateJavascript("returnToStandby(" + JSONObject.quote(message) + ")", null)
+        lifecycleScope.launch {
+            delay(3500)
+            if (activeId == id) stopLive("Соединение остановлено")
+        }
+    }
+
+    private fun contextFor(query: String, known: List<com.artkashin.aiwalkingguide.tour.Poi> = emptyList()) =
+        LiveGuide.context(guide.state.value, guide.liveCatalogue(), known, query, share, now())
+
+    private fun receive(user: Boolean, delta: String) {
+        if (delta.isEmpty()) return
+        val newInput = user && (!previousInput || now()-lastSpeech > 3500)
+        lastSpeech = now()
+        if (newInput) {
+            question = ""
+            response = ""
+            previousLookup = ""
+            if (lookup?.isActive == true && webCall != null) {
+                webCall?.cancel()
+                lookup?.cancel()
+                delegation = ""
+            }
+        }
+        if (user) question = (question+delta).takeLast(1200)
+        else response = (response+delta).takeLast(1600)
+        previousInput = user
+        if (question.isNotBlank()) guide.liveTranscript(question,response)
+        if (user) {
+            if (com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(question) in
+                setOf("стоп лайв","стоп лайф","лайв стоп","лайф стоп","стоп live","выключи лайв","выключи лайф")) {
+                standby("Перехожу в ожидание")
+            } else scheduleLookup()
+        }
+    }
+
+    private fun scheduleLookup() {
+        val id = activeId
+        if (webCall != null && lookup?.isActive == true) return
+        lookup?.cancel()
+        lookup = lifecycleScope.launch {
+            delay(if (question.isBlank()) 2200L else 1050L)
+            val text = question.trim()
+            val token = delegation
+            delegation = ""
+            if (id!=activeId || ending || (token.isEmpty() && (text.isEmpty() || text==previousLookup))) return@launch
+            previousLookup=text
+            val known = if (share) withContext(Dispatchers.IO) { runCatching { guide.knownPlaces() }.getOrDefault(emptyList()) } else emptyList()
+            val context = contextFor(text,known)
+            val item = context.getJSONArray("places").optJSONObject(0)
+            val local = item?.takeIf { it.optBoolean("matched") || it.optBoolean("selected") || it.optInt("distance_m",9999)<=100 ||
+                text.contains("куда дальше",true) }
+            val explicit = Regex("интернет|поищи|проверь|загугл|найди в сети|сайт|стоимост|сколько стоит|цен[аыу]|открыт|часы работы|до скольки|сегодня|билет", RegexOption.IGNORE_CASE).containsMatchIn(text)
+            val web = internet && !searched && text.isNotEmpty() && (explicit || token.isNotEmpty() && local==null)
+            val packet=JSONObject().put("token",token)
+            if (local!=null) packet.put("place",local)
+            if (web) {
+                searched=true
+                page.evaluateJavascript("searching($id)",null)
+                try {
+                    val key=withContext(Dispatchers.IO) { LiveKeyStore.read(applicationContext) }
+                    val call=LiveGuide.search(http,key,text,local?.optString("title").orEmpty())
+                    webCall=call
+                    val result=withContext(Dispatchers.IO) {
+                        call.execute().use {
+                            check(it.isSuccessful)
+                            LiveGuide.parse(JSONObject(it.peekBody(524288).string()))
+                        }
+                    }
+                    packet.put("web",result)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    packet.put("notice","Поиск не подтверждён. Проверьте доступ ключа к Responses и баланс.")
+                } finally {
+                    if (id==activeId) webCall=null
+                }
+            } else if (explicit || token.isNotEmpty() && local==null) {
+                packet.put("notice",when {
+                    text.isEmpty() -> "Не получен вопрос. Попроси повторить."
+                    !internet -> "Веб-поиск выключен. Используй только известные данные."
+                    searched -> "Один веб-запрос за разговор уже использован."
+                    else -> "Нет точного совпадения. Уточни объект."
+                })
+            }
+            if (id!=activeId || ending || packet.length()==1) return@launch
+            lastSpeech=now()
+            val urls=packet.optJSONObject("web")?.optJSONArray("urls")
+            links=buildSet {
+                local?.optString("source")?.let { add(it) }
+                if(urls!=null) for (i in 0 until urls.length()) add(urls.getString(i))
+            }
+            page.evaluateJavascript("guideResult($id,"+JSONObject.quote(packet.toString())+")",null)
+        }
     }
 
     private fun connect(id: Int, sdp: String) {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp)
+            LiveSession.create(http, String(key), sdp, contextFor("").toString())
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return
@@ -341,7 +515,12 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     internal fun stopLive(message: String) {
-        if (activeId == 0 || ending) return
+        if (activeId == 0) {
+            clearAttempt()
+            if (!isDestroyed) page.evaluateJavascript("window.disarmed && disarmed("+JSONObject.quote(message)+")",null)
+            return
+        }
+        if (ending) return
         ending = true
         val id = activeId
         request?.cancel()
@@ -378,7 +557,7 @@ class LiveWalkActivity : ComponentActivity() {
             pending?.deny()
             pending = null
             prompt?.dismiss()
-            if (activeId != 0) stopLive("Разговор завершён")
+            if (armed) stopLive("Разговор завершён")
         }
         super.onStop()
     }

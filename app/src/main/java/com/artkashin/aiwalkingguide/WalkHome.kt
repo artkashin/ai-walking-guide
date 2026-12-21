@@ -56,7 +56,15 @@ internal fun WalkHome(
             if (active) Text("Прогулка продолжается", style = MaterialTheme.typography.bodyLarge)
             val shape = RoundedCornerShape(22.dp)
             val target = Modifier.fillMaxWidth().heightIn(min = 80.dp)
-            Button(onClick = onNearby, modifier = target, shape = shape) {
+            Button(onClick = {
+                host.startActivity(android.content.Intent(host, LiveWalkActivity::class.java))
+            }, modifier = target, shape = shape) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text("Окей, Лайв", style = MaterialTheme.typography.titleLarge)
+                    Text("Голосовой гид по команде", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            OutlinedButton(onClick = onNearby, modifier = target, shape = shape) {
                 ActionLabel(HomeAction.LISTEN, "Что рядом?", if (active) "Вернуться к гиду" else "Свободная прогулка")
             }
             OutlinedButton(onClick = onRoute, modifier = target, shape = shape) {

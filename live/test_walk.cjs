@@ -23,7 +23,10 @@ const path = require('node:path');
         forgetKey(){window.keyState(false)},
         back(){}, done(){window.stopped++},
         nearby(){return 'Odense Slot'},
-        requestStart() {window.beginWalk(window.offers+1)},
+        requestStart() {window.waiting('локально')},
+        disarm(){window.disarmed('выключено')},
+        transcript(id,user,delta){window.received=[id,user,delta]},
+        delegate(id,token){window.guideResult(id,JSON.stringify({token,place:{title:'Музей',facts:'из базы гида',source:'https://example.org'}}))},
         async offer(id, sdp) {
           if(arguments.length!==2 || !sdp.startsWith('v=0')) throw Error('Unexpected bridge arguments');
           window.offers++;
@@ -55,14 +58,20 @@ const path = require('node:path');
     assert(await page.isChecked('#pocket'));
     await page.check('#agree');
     await page.click('#start');
+    assert(await page.isVisible('#standby'));
+    assert.equal(await page.evaluate(()=>current),null);
+    await page.evaluate(()=>window.beginWalk(window.offers+1));
     await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ключ отклонён');
     assert(await page.isDisabled('#start'));
     await page.evaluate(()=>keyState(true));
-    assert.equal(await page.innerText('#start'),'Начать разговор');
+    assert.equal(await page.innerText('#start'),'Включить ожидание');
     assert(await page.isDisabled('#start'));
     await page.check('#places');
     await page.check('#agree');
     await page.click('#start');
+    assert(await page.isVisible('#standby'));
+    assert.equal(await page.evaluate(()=>current),null);
+    await page.evaluate(()=>window.beginWalk(window.offers+1));
     await page.waitForFunction(()=>window.label && document.querySelector('#status').innerText.includes('Гид слушает'),null,{timeout:8500});
     assert.equal(await page.evaluate(()=>window.label),'oai-events');
     assert.equal(await page.evaluate(()=>current.cam == null),true);
@@ -82,40 +91,25 @@ const path = require('node:path');
       console.log('Camera enabled and stopped');
     } else console.log('Audio only, Chromium H.264 unavailable');
     await page.evaluate(()=>{
-      current.startMs-=12000; tick(current);
-      current.startMs-=50000; tick(current);
-    });
-    await page.waitForFunction(()=>events.some(e=>e.type==='session.commentary.append'));
-    assert.equal(await page.evaluate(()=>events.filter(e=>e.type==='session.commentary.append').length),1);
-    await page.evaluate(()=>{
-      setHidden(true);
       window.mic=current.mic.getAudioTracks()[0];
-      current.startMs-=300000;
-      onEvent(current,{type:'session.output_transcript.delta',delta:'слово'});
-      livePulse(0);
+      onEvent(current,{type:'session.input_transcript.delta',delta:'Расскажи о музее'});
+      onEvent(current,{type:'session.delegation.created',delegation:{id:'test-id',target:'client'}});
     });
-    const resumeCue = ()=>events.filter(e=>e.type==='session.instructions.append' && e.content.includes('После паузы')).length;
-    assert.equal(await page.evaluate(resumeCue),0);
-    await page.evaluate(()=>{current.startMs-=80000; livePulse(0);livePulse(0)});
-    await page.waitForFunction(resumeCue);
-    assert.equal(await page.evaluate(resumeCue),1);
-    await page.evaluate(()=>setHidden(false));
-    assert.equal(await page.evaluate(()=>window.mic.readyState),'live');
-    assert.equal(await page.evaluate(()=>current.closing || false),false);
-    assert.equal(await page.evaluate(()=>events.some(e=>e.type==='session.close')),false);
-    await page.evaluate(()=>{current.startMs=performance.now()-3661000;tick(current)});
-    assert.match(await page.innerText('#meter'),/^01:01:0/);
-    assert.match(await page.innerText('#cost'),/3,0/);
-    await page.click('#stop');
+    assert.deepEqual(await page.evaluate(()=>window.received),[2,true,'Расскажи о музее']);
+    assert.match(await page.innerText('#lookup'),/из базы гида/);
+    await page.waitForFunction(()=>events.some(e=>e.type==='session.commentary.append' && e.delegation_id==='test-id'));
+    await page.evaluate(()=>returnToStandby('тишина'));
     await page.waitForFunction(()=>window.stopped===2);
     assert.equal(await page.evaluate(()=>window.mic.readyState),'ended');
     assert.equal(await page.evaluate(()=>events.filter(e=>e.type==='session.close').length),1);
     assert.match(await page.innerText('#status'),/18 с/);
     assert.equal(await page.evaluate(()=>window.offers),2);
+    assert(await page.isVisible('#standby'));
+    await page.click('#disarm');
     await page.click('#forget');
     assert.equal(await page.innerText('#start'),'Ввести ключ');
     assert(await page.isHidden('#forget'));
     assert.deepEqual(errors,[]);
-    console.log('PASS: consent, denial, WebRTC, one place cue, continued past five minutes and one hour, manual stop, final usage and cleanup.');
+    console.log('PASS: consent, denial, WebRTC, speech and delegated lookup, return to standby, final usage and cleanup.');
   } finally {await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});

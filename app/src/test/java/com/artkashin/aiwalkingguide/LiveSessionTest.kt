@@ -12,6 +12,40 @@ class LiveSessionTest {
     private val fake = "sk-" + "synthetic-only-for-unit-testing"
     private val sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
 
+    @Test fun wakeGrammar() {
+        fun sample(word:String,confidence:Double)=JSONObject("""{"result":[{"word":"окей","conf":1.0,"start":0.2},{"word":"$word","conf":$confidence,"end":1.0}]}""")
+        assertTrue(WakePhrase.matches(sample("лайв",0.9)))
+        assertTrue(WakePhrase.matches(sample("лайф",0.79)))
+        assertFalse(WakePhrase.matches(sample("лайв",0.51)))
+        assertFalse(WakePhrase.matches(sample("гид",1.0)))
+        assertFalse(WakePhrase.matches(JSONObject()))
+    }
+
+    @Test fun routeAndCatalogueWithoutCoordinates() {
+        val p = com.artkashin.aiwalkingguide.tour.Position(55.39781,10.39201,10f,1000L)
+        val poi=com.artkashin.aiwalkingguide.tour.Poi("test","Бумажный кораблик",p,"Факты гида","https://example.org")
+        val s=com.artkashin.aiwalkingguide.tour.GuideState(active=true,position=p,goals=listOf(poi))
+        val shared=LiveGuide.context(s,emptyList(),emptyList(),"",true,2000L).toString()
+        assertTrue(shared.contains("Факты гида") && shared.contains("distance_m"))
+        assertFalse(shared.contains("55.39781"))
+        assertFalse(LiveGuide.context(s,emptyList(),emptyList(),"",true,41000L).toString().contains("distance_m"))
+        assertFalse(LiveGuide.context(s,emptyList(),emptyList(),"",false,2000L).toString().contains("кораблик"))
+        assertTrue(LiveGuide.context(s,listOf(poi to listOf("Paper Boat")),emptyList(),"расскажи про бумажный кораблик",false,2000L).toString().contains("Факты гида"))
+    }
+
+    @Test fun groundedSearch() {
+        val req=LiveGuide.search(LiveSession.client(),fake,"Часы работы?","Музей").request()
+        assertEquals("https://api.openai.com/v1/responses",req.url.toString())
+        val body=JSONObject(Buffer().also { req.body!!.writeTo(it) }.readUtf8())
+        assertFalse(body.getBoolean("store"))
+        assertEquals("web_search",body.getJSONArray("tools").getJSONObject(0).getString("type"))
+        assertEquals(1,body.getInt("max_tool_calls"))
+        val result=JSONObject("""{"output":[{"type":"web_search_call","status":"completed"},{"type":"message","content":[{"type":"output_text","text":"Ответ","annotations":[{"type":"url_citation","url":"https://example.org"}]}]}]}""")
+        assertEquals("Ответ",LiveGuide.parse(result).getString("text"))
+        result.getJSONArray("output").remove(0)
+        assertThrows(IllegalStateException::class.java) { LiveGuide.parse(result) }
+    }
+
     @Test fun onlyProjectSecrets() {
         assertTrue(LiveSession.valid(fake))
         for (invalid in listOf("", "1234567890123456", "https://example.org#$fake", "$fake\nextra", "sk-admin-$fake"))

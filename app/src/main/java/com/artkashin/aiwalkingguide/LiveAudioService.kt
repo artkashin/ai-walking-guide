@@ -18,6 +18,8 @@ class LiveAudioService : Service() {
     companion object {
         private const val CHANNEL = "live-speech"
         private const val STOP = "live.stop"
+        private var running = WeakReference<LiveAudioService>(null)
+        fun paid(value: Boolean) { running.get()?.updateNotice(value) }
         private var owner = WeakReference<LiveWalkActivity>(null)
 
         fun start(activity: LiveWalkActivity) {
@@ -44,6 +46,15 @@ class LiveAudioService : Service() {
         }
     }
 
+    private lateinit var builder: NotificationCompat.Builder
+    private fun updateNotice(paid: Boolean) {
+        if (!::builder.isInitialized) return
+        val note = builder.setContentTitle(if (paid) "GPT-Live · платный сеанс" else "Ожидаю «Окей, Лайв»")
+            .setContentText(if (paid) "Микрофон · звук передаётся в OpenAI" else "Микрофон работает локально · Live отключён")
+            .build()
+        runCatching { getSystemService(NotificationManager::class.java).notify(47,note) }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -61,20 +72,21 @@ class LiveAudioService : Service() {
             val stop = PendingIntent.getService(this, 47, Intent(this, LiveAudioService::class.java).setAction(STOP), options)
             val open = PendingIntent.getActivity(this, 48, Intent(this, LiveWalkActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP), options)
-            val notification = NotificationCompat.Builder(this, CHANNEL)
+            builder = NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_guide)
-                .setContentTitle("GPT-Live · платный сеанс")
-                .setContentText("Микрофон включён · звук передаётся в OpenAI")
+                .setContentTitle("Ожидаю «Окей, Лайв»")
+                .setContentText("Микрофон работает локально · Live отключён")
                 .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .addAction(0, "Завершить Live", stop).build()
+                .addAction(0, "Завершить Live", stop)
             val types = when {
                 Build.VERSION.SDK_INT >= 30 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 else -> 0
             }
-            ServiceCompat.startForeground(this, 47, notification, types)
+            ServiceCompat.startForeground(this, 47, builder.build(), types)
+            running = WeakReference(this)
             activity.audioReady()
         } catch (_: Exception) {
             activity.stopLive("Не удалось включить фоновый звук. Проверьте разрешения.")
@@ -84,6 +96,7 @@ class LiveAudioService : Service() {
     }
 
     override fun onDestroy() {
+        running.clear()
         owner.get()?.stopLive("Фоновая служба остановлена")
         super.onDestroy()
     }
