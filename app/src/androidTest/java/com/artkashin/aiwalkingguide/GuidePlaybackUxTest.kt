@@ -21,7 +21,41 @@ import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
 class GuidePlaybackUxTest {
-    @Test fun museumVisitCanSaveAndReopenWithoutAccountCameraOrGps() {
+    @Test fun walkMenuReplacesWalkContentAndReturnsAfterScrollingSettings() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = "walk-menu-test.db"
+        ctx.deleteDatabase(database)
+        lateinit var guide: TourController
+        compose.runOnUiThread { guide = TourController(ctx, TourStore(ctx, database), ::Audio) }
+        try {
+            compose.setContent {
+                val state by guide.state.collectAsState()
+                GuideTheme { GuideHome(guide, state.copy(active = true)) }
+            }
+            for (item in listOf("Настройки", "Микрофон", "Настройки")) {
+                compose.onNodeWithText("Гид рядом").assertIsDisplayed()
+                compose.onNodeWithText("Ещё").performClick()
+                compose.onNodeWithText(item).performClick()
+                compose.onNodeWithText("Гид рядом").assertDoesNotExist()
+                compose.onNodeWithText("Ещё").assertDoesNotExist()
+                if (item == "Настройки") {
+                    compose.onNodeWithText("Настройки").assertIsDisplayed()
+                    compose.onNodeWithText("Русская озвучка").assertIsDisplayed()
+                    compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo()
+                } else {
+                    compose.onNodeWithText("Микрофон на прогулке").assertIsDisplayed()
+                    compose.onNodeWithText("Фраза пробуждения:", substring = true).assertIsDisplayed()
+                }
+                compose.onNodeWithText("← Прогулка").performClick()
+                compose.onNodeWithText("Гид рядом").assertIsDisplayed()
+            }
+        } finally {
+            compose.runOnUiThread { guide.release() }
+            ctx.deleteDatabase(database)
+        }
+    }
+
+    @Test fun walkPhotosCanSaveAndReopenWithoutUploadOrCamera() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val database = "museum-visit-test.db"
         ctx.deleteDatabase(database)
@@ -31,9 +65,9 @@ class GuidePlaybackUxTest {
         try {
             compose.setContent {
                 val state by guide.state.collectAsState()
-                GuideTheme { GuideHome(guide, state) { error("Unexpected camera launch") } }
+                GuideTheme { GuideHome(guide, state.copy(active = true)) { error("Unexpected camera launch") } }
             }
-            compose.onNodeWithText("Музей и зоопарк").performScrollTo().performClick()
+            compose.onNodeWithText("Фото").performClick()
             compose.onNodeWithText("Зоопарк").performScrollTo().performClick()
             compose.onNodeWithText("Выбрать Odense ZOO").performScrollTo().performClick()
             val uri = android.net.Uri.fromFile(original)
@@ -115,6 +149,7 @@ class GuidePlaybackUxTest {
                     }
                 }
             }
+            compose.onNodeWithText("Музей и зоопарк").assertDoesNotExist()
             screenshot("three-actions")
             compose.onNodeWithText("Что на фото?").performClick()
             compose.onNodeWithText("Выбрать фотографию").performScrollTo().assertIsDisplayed()

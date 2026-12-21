@@ -40,6 +40,8 @@ data class GuideState(
     val connected: Boolean=false,val planEnabled: Boolean=false,val authStatus: String="",val authenticating: Boolean=false,val models: List<Pair<String,String>> = emptyList(),val model: String="",
     val automatic: Boolean=false,val automaticHeld: Boolean=false,val questionOpen: Boolean=false,
     val modelsLoading: Boolean=false,val modelError: String="",val accountNeedsLogin: Boolean=false,val voiceReady: Boolean?=null,
+    val localTracks: List<NarrationItem> = emptyList(), val importing: Boolean = false, val importStatus: String = "",
+    val readyAhead: Set<String> = emptySet(), val queueSize: Int = 0,
     val preparingAhead: String? = null,
     val requestedLength: String? = null,
     val autoMetres: Int = GuidePolicy.AUTO_METRES, val detail: String="Обычный",val creditsDisabled: Boolean=false,
@@ -62,6 +64,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     val account=ChatGptAccount(context)
     private val mutable=MutableStateFlow(GuideState(connected=account.connected(),planEnabled=account.planEnabled(),authStatus=account.diagnostic(),detail=preferences.detail, autoMetres=preferences.autoMetres))
     val state=mutable.asStateFlow()
+    private val tracks = LocalTracks(context)
     private val wiki=WikipediaPois()
     private val citySources by lazy {
         CitySources(context.assets.open("places/odense.json").bufferedReader().use { it.readText() })
@@ -76,6 +79,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private var modelsAccount: String?=null
     private var modelsGeneration=0L
     private var preparationId = 0L
+    private val warmed = linkedSetOf<String>()
+    private val retryAfter = mutableMapOf<String, Long>()
     private val nextStory = NextStory<NarrationItem>(scope)
     private var voiceCheck: Job?=null
     private val voiceEngine=HandsFreeEngine(context,{phase->mutable.update{it.copy(voice=it.voice.copy(phase=phase))}},
@@ -104,6 +109,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     },{ id -> if(id=="$session:$generation" && id==state.value.playback.id)complete() },{ id -> if(id=="$session:$generation" && id==state.value.playback.id){notice("Ошибка воспроизведения. Повторите рассказ в плеере или проверьте русский голос.");skip(true)} },
         PlaybackTransport({ pause() },{ resume() },{ stopPlayback() })))
     init {
+        mutable.update { it.copy(localTracks = tracks.items()) }
         val interrupted=prefs.getString("photo-walk",null)==session
         val saved=if(interrupted)db.narration(session,prefs.getString("photo-item","").orEmpty()) else null
         db.running(session,false);db.recover(session,saved?.poi);refreshMemory();loadGoals()
@@ -154,6 +160,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     internal val speechSettings get() = speaker as? RussianSpeaker
     fun refreshVoice() {
+        warmed.clear()
         nextStory.cancel()
         voiceCheck?.cancel()
         voiceCheck=scope.launch {
@@ -173,6 +180,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         location.start()
     }
     fun stop() {
+        warmed.clear()
+        retryAfter.clear()
+        mutable.update { it.copy(readyAhead = emptySet(), queueSize = 0) }
         voiceEngine.manualQuestion(false)
         photos.take()
         clearPhotoBookmark()
@@ -218,7 +228,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             playback=PlaybackState(playbackId,item.title,PlaybackPhase.BUFFERING)) }
         storyJob=scope.launch {
             try {
-                val files=speaker.prepareStory(item)
+                val files=playbackFiles(item)
                 if(epoch==generation)speaker.play(files,playbackId,item.title)
             } catch(e: CancellationException) { throw e }
             catch(e: Exception) { if(epoch==generation)skip(true) }
@@ -256,6 +266,9 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun newSession() = selectProgram(null)
     fun selectProgram(version: String?) { stop();session=db.beginWalk(version);mutable.update { it.copy(position=null) };refreshMemory();loadGoals();lastRequestedPoi=null;speaker.stop(true);mutable.update{it.copy(text="",pois=emptyList(),replay=false,voiceTurns=emptyList(),heardTopics=emptyList(),questionDraft="",selectedNarration=null,playback=PlaybackState())};notice("Новая экскурсия. Память предыдущей сохранена локально.") }
     fun clearData() { stop();speechSettings?.gemini?.disable();refreshVoice();learning=false;resetLearning();com.artkashin.aiwalkingguide.art.walkArtCache(context).clear();db.clear()
+        importJob?.cancel()
+        tracks.clear()
+        mutable.update { it.copy(localTracks = emptyList(), importStatus = "") }
         recordedTexts.edit().clear().apply()
         File(context.cacheDir, "museum").listFiles()?.forEach { it.delete() }
         ratings.edit().clear().apply()
@@ -324,21 +337,44 @@ class TourController(private val context: Context,private val db: TourStore=Tour
 
     private fun prepareNext(s: GuideState) {
         val eligible = s.copy(pois = s.pois.filterNot { stars(it) == 1 })
-        val next = eligible.upcomingStory(android.os.SystemClock.elapsedRealtime() - lastFix, voiceEngine.handlingCommand)
-        if (next == null) { nextStory.cancel(); return }
-        nextStory.offer(predictionKey(next, s)) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val queue = eligible.preparationQueue(now - lastFix, voiceEngine.handlingCommand)
+            .associateBy { predictionKey(it, s) }
+        val ready = queue.filterKeys { it in warmed }.values.mapTo(mutableSetOf()) { it.id }
+        mutable.update { it.copy(readyAhead = ready, queueSize = queue.size) }
+        // Keep the in-flight request even if two neighbours swap order on each GPS fix.
+        if (nextStory.activeKey?.let { it in queue } == true) return
+        val pending = queue.entries.firstOrNull { (key, _) ->
+            key !in warmed && now >= (retryAfter[key] ?: 0L)
+        }
+        if (pending == null) { nextStory.cancel(); return }
+        val (key, next) = pending
+        nextStory.offer(key) {
             val owner = ++preparationId
             mutable.update { it.copy(preparingAhead = next.title) }
             try {
                 val item = archivedStory(next, s, true) ?: generateStory(next, s)
                 currentCoroutineContext().ensureActive()
                 if (!item.isSilent() && state.value.inferenceBlocker == null) {
-                    // Warm the voice-specific disk cache without a reservation or history entry.
                     speaker.prepareStory(item)
-                }
+                    currentCoroutineContext().ensureActive()
+                    warmed.add(key)
+                    if (warmed.size > 200) warmed.remove(warmed.first())
+                } else retryAfter[key] = Long.MAX_VALUE
                 item
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                retryAfter[key] = android.os.SystemClock.elapsedRealtime() + 120_000L
+                throw e
             } finally {
-                if (owner == preparationId) mutable.update { it.copy(preparingAhead = null) }
+                if (owner == preparationId) {
+                    mutable.update { it.copy(preparingAhead = null) }
+                    if (currentCoroutineContext().isActive) scope.launch {
+                        yield()
+                        if (owner == preparationId) prepareNext(state.value)
+                    }
+                }
             }
         }
     }
@@ -367,6 +403,31 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
 
     private fun NarrationItem.isSilent() = text.trim().trimEnd('.').equals("SILENCE", ignoreCase = true)
+
+    private var importJob: Job? = null
+    internal fun importTracks(uris: List<Uri>) {
+        if (importJob?.isActive == true || uris.isEmpty()) return
+        importJob = scope.launch {
+            var added = 0
+            try {
+                uris.forEachIndexed { index, uri ->
+                    mutable.update { it.copy(importing = true, importStatus = "Импорт · ${index + 1} из ${uris.size}") }
+                    try {
+                        tracks.add(uri)
+                        added++
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Continue with the remaining documents. */ }
+                }
+                val all = withContext(Dispatchers.IO) { tracks.items() }
+                mutable.update { it.copy(localTracks = all, importStatus = "Добавлено: $added. Пропущено: ${uris.size - added}.") }
+            } finally {
+                mutable.update { it.copy(importing = false) }
+            }
+        }
+    }
+
+    private suspend fun playbackFiles(item: NarrationItem) =
+        if (item.kind == "LOCAL") listOf(tracks.file(item)) else speaker.prepareStory(item)
 
     private val recordedTexts = context.getSharedPreferences("recorded-stories", 0)
 
@@ -403,9 +464,25 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         recordedTexts.edit().putString(item.id, payload.toString()).apply()
     }
 
+    internal fun cachedStory(p: Poi, detail: String): NarrationItem? {
+        val place = p.copy(id = db.canonical(p.id))
+        val cache = textCache(place, state.value.copy(detail = detail))
+        if (!cache.isFile) return null
+        return runCatching {
+            val raw = cache.readText()
+            val json = if (raw.startsWith("{")) JSONObject(raw) else null
+            val origin = json?.let { db.decode(it.getString("origin")) } ?: place
+            val text = json?.getString("text") ?: raw
+            require(text.isNotBlank() && origin.id == place.id)
+            NarrationItem(StoryLengths.id(place.id, detail), origin, text,
+                if (place.id.startsWith("art:")) "MUSEUM" else "POI")
+        }.getOrNull()
+    }
+
     private fun archivedStory(p: Poi, s: GuideState, legacy: Boolean) =
         s.savedNarrations.forPlace(p).firstOrNull { it.lengthChoice == s.detail }
             ?: recordedStory(p, s.detail)
+            ?: cachedStory(p, s.detail)
             ?: if (legacy) db.narration(session, p.id) else null
 
     private suspend fun generateStory(p: Poi, s: GuideState): NarrationItem {
@@ -413,7 +490,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             StoryLengths.all.indexOf(it.lengthChoice.orEmpty()) < StoryLengths.all.indexOf(s.detail)) }
         val cache=textCache(p,s)
         var origin = p
-        val text=if(cache.exists())cache.readText() else {
+        cachedStory(p, s.detail)?.let { return it }
+        val text=run {
             val article = if (p.id.startsWith("art:")) null else optionalSource { wiki.storyMaterial(p) }
             val (used, result) = WalkEditor.choose(article?.primary ?: p, {
                 article?.let { optionalSource { wiki.alternate(it) } }
@@ -435,9 +513,15 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val item = NarrationItem(StoryLengths.id(p.id, s.detail), origin, text,
             if (p.id.startsWith("art:")) "MUSEUM" else "POI")
         // Alternate sources keep their own attribution. Never cache silence.
-        if (origin.source == p.source && !item.isSilent() && !cache.exists()) {
-            cache.writeText(text)
-            trimTextCache(cache.parentFile!!)
+        if (!item.isSilent()) {
+            runCatching {
+                val temp = File.createTempFile("draft", ".tmp", cache.parentFile)
+                try {
+                    temp.writeText(JSONObject().put("origin", db.encode(origin)).put("text", text).toString())
+                    check(temp.renameTo(cache))
+                    trimTextCache(cache.parentFile!!)
+                } finally { temp.delete() }
+            }
         }
         return item
     }
@@ -457,7 +541,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if((archived==null || !manual) && !alreadyKnown && !db.reserve(session,p))return
         manualPlayback=(manual && archived!=null) || alreadyKnown
         lastRequestedPoi=p
-        val prediction = if (manual) null else nextStory.claim(predictionKey(p, s))
+        val prediction = nextStory.claim(predictionKey(p, s))
         nextStory.cancel()
         refreshMemory();val epoch=++generation;val playbackId="$session:$epoch"
         // stop() also cancels ongoing synthesis. Let an in-flight prediction finish first.
@@ -484,9 +568,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if (prediction != null) storyJob?.invokeOnCompletion { prediction.cancel() }
     }
     private suspend fun synthesizeAndPlay(item: NarrationItem,epoch: Long,playbackId: String,automaticSession: String?=null) {
-        db.saveNarration(session,item);refreshMemory()
+        if (item.kind != "LOCAL") {
+            db.saveNarration(session,item)
+            refreshMemory()
+        }
         mutable.update{it.copy(text=item.text,selectedNarration=item,playback=it.playback.copy(phase=PlaybackPhase.BUFFERING),message="Готовим озвучку…")}
-        val files=speaker.prepareStory(item)
+        val files=playbackFiles(item)
         if(epoch!=generation)return
         if (automaticSession != null) {
             val poi = requireNotNull(item.poi)
@@ -546,7 +633,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         voiceEngine.setOutputBusy(true)
         storyJob=scope.launch {
             try {
-                val files=speaker.prepareStory(item)
+                val files=playbackFiles(item)
                 if(epoch!=generation)return@launch
                 speaker.play(files,id,item.title)
                 speaker.seekTo(bookmark.position)
@@ -644,7 +731,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if(s.selectedNarration==null)return
         if(!manualPlayback && s.current!=null)db.state(session,s.current,NarrationState.COMPLETED)
         if(s.active) s.selectedNarration?.let { note(Observation(Evidence.HEARD,it.title,"Player",it.poi,key="heard:${it.id}")) }
-        s.selectedNarration?.let{db.markListened(session,it.id)}
+        s.selectedNarration?.takeUnless { it.kind == "LOCAL" }?.let{db.markListened(session,it.id)}
         mutable.update{it.copy(current=null,playing=false,resumable=true,selectedNarration=it.selectedNarration?.copy(listened=true),playback=it.playback.copy(phase=PlaybackPhase.COMPLETED,listened=true))}
         refreshMemory()
         if(answering)returnFromQuestion() else scheduleAutomatic()

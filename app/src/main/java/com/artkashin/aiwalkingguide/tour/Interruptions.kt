@@ -26,12 +26,14 @@ internal fun GuideState.dispatchNearby(now: Long, fix: Long, handlingCommand: Bo
     GuidePolicy.candidate(position?:return,pois,excluded,radius = autoMetres.toDouble(), previous = previousFix)?.let(speak)
 }
 
-internal fun GuideState.upcomingStory(ageMs: Long, handlingCommand: Boolean): Poi? {
-    val fix = position ?: return null
+internal fun GuideState.preparationQueue(ageMs: Long, handlingCommand: Boolean): List<Poi> {
+    val fix = position ?: return emptyList()
     val playingStory = playback.phase == PlaybackPhase.PLAYING && selectedNarration?.kind == "POI"
     if (!active || !automatic || automaticHeld || detour || questionOpen || questionBusy ||
         inferenceBlocker != null || voiceReady != true || gpsUncertain || handlingCommand ||
-        ageMs !in 0L..12_000L || !(canAutoNarrate || playingStory)) return null
-    return GuidePolicy.candidate(fix, pois.filterNot { current?.matchesPlace(it) == true }, excluded,
-        radius = (autoMetres + GuidePolicy.PREPARE_AHEAD_METRES).toDouble(), previous = previousFix)
+        ageMs !in 0L..12_000L || !(canAutoNarrate || playingStory)) return emptyList()
+    return pois.filter { place ->
+        current?.matchesPlace(place) != true && GuidePolicy.candidate(fix, listOf(place), excluded,
+            radius = GuidePolicy.PREPARE_RADIUS_METRES.toDouble(), previous = previousFix) != null
+    }.distinctBy { it.id }.sortedBy { fix.distance(it.position) }
 }
