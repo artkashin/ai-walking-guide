@@ -26,6 +26,27 @@ class TourStoreTest {
         assertTrue(store.history(session).any{it.second=="COMPLETED"})
         assertTrue(store.reserve(store.newSession(),canonical));store.clear();store.close()
     }
+    @Test fun localLiveHistorySurvivesReopeningAndCanBeClearedIndependently() {
+        val name = "live-history-test.db"
+        val turn = DiscussionTurn("a",1,LiveTopic("Coworking Plus"),"Вопрос","Текст".repeat(900),
+            "Факт",setOf("https://example.org"))
+        TourStore(context,name).use { store ->
+            store.clear()
+            store.saveLive(turn)
+        }
+        TourStore(context,name).use { store ->
+            assertEquals(turn,store.liveHistory().single())
+            val session = store.session()
+            store.clearLiveHistory()
+            assertTrue(store.liveHistory().isEmpty())
+            assertEquals(session,store.session())
+            store.saveLive(turn)
+            store.clear()
+            assertTrue(store.liveHistory().isEmpty())
+        }
+        context.deleteDatabase(name)
+    }
+
     @Test fun concurrentReservationsSelectOneNarration() {
         val store=TourStore(context);store.clear();val session=store.session()
         val results=Collections.synchronizedList(mutableListOf<Boolean>())

@@ -97,8 +97,20 @@ internal class PackStore(private val dir: File) {
         } finally { stage.deleteRecursively() }
     }
 
-    suspend fun addCard(card: GuideCard): List<GuideCard> {
-        val merged = GuidePack.merge(read(), listOf(card))
+    suspend fun addCard(card: GuideCard, existing: GuideCard? = null): List<GuideCard> {
+        val current = read()
+        // Only an explicit edit of the exact snapshot may extend text. ZIP imports remain additive.
+        val merged = if (existing == null) GuidePack.merge(current, listOf(card)) else {
+            require(existing.id == card.id && existing in current)
+            val tr = requireNotNull(card.russian())
+            val tag = existing.locales.keys.firstOrNull { it == "ru" }
+                ?: existing.locales.keys.firstOrNull { it.startsWith("ru-") } ?: "ru"
+            val old = existing.locales[tag] ?: Translation()
+            require(tr.text.orEmpty().startsWith(old.text.orEmpty()))
+            val updated = existing.copy(location = existing.location ?: card.location, links = existing.links + card.links,
+                locales = existing.locales + (tag to old.copy(title = old.title ?: tr.title, text = tr.text)))
+            current.map { if (it.id == existing.id) updated else it }
+        }
         val bytes = GuidePack.write(merged)
         require(GuidePack.read(bytes) == merged)
         dir.mkdirs()

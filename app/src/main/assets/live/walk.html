@@ -24,6 +24,8 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <h1>Окей, Лайв</h1>
 <p role="status" id="status">Выберите автоэкскурсию или позовите гида фразой «Окей, Лайв».</p>
 <div id="setup">
+<button id="history">История Live</button>
+<small>Текст разговоров и ссылки сохраняются на телефоне. Выберите реплики в истории, чтобы дополнить место или создать новое. Там же можно очистить историю.</small>
 <p id="keyNote">Проверяю ключ на телефоне…</p>
 <button id="forget" hidden>Удалить ключ</button>
 <details id="help"><summary>Как получить ключ</summary>Откройте platform.openai.com/api-keys в браузере телефона. Создайте отдельный ключ с коротким сроком действия. Проверьте баланс API. Скопируйте ключ до запуска и очистите буфер обмена после вставки.</details>
@@ -55,11 +57,11 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <video id="preview" hidden autoplay muted playsinline></video><audio id="audio" autoplay></audio>
 <button id="camera" disabled>Включить камеру · +$0,02/мин</button>
 <button id="stop">Завершить</button>
-<p id="mode"></p><small>Стоимость ориентировочная.</small>
+<small>Скажите «Сделай достопримечательность», чтобы завершить разговор и выбрать факты.</small><p id="mode"></p><small>Стоимость ориентировочная.</small>
 </div>
 <section id="results" hidden>
 <p id="question"></p><p id="reply"></p>
-<button id="savePlace" hidden>Завершить и сохранить место</button><p id="lookup"></p><div id="links"></div>
+<button id="savePlace" hidden>Завершить и выбрать факты</button><p id="lookup"></p><div id="links"></div>
 </section></main>
 <script>
 'use strict';
@@ -77,6 +79,7 @@ function keyState(saved) {
   validate();
 }
 by('web').onchange=()=>{by('searchOptions').hidden=!by('web').checked};
+by('history').onclick=()=>Walk.history();
 by('savePlace').onclick=()=>Walk.savePlace();
 by('forget').onclick = () => { if (!current) Walk.forgetKey() };
 function tourHint(text) { by('range').textContent=text }

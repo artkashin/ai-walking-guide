@@ -132,7 +132,14 @@ class LiveWalkActivity : ComponentActivity() {
     private var lookup: Job? = null
     private var search = QuestionSearch()
     private var usePlan = true
-    private var draft: LivePlaceDraft? = null
+    private var pendingPlace: LivePlaceDraft? = null
+    private var topic: LiveTopic? = null
+    private var turnTime = 0L
+    private var spokenQuestion = ""
+    private var spokenAnswer = ""
+    private var pendingArrival: Poi? = null
+    private var lastTurn: DiscussionTurn? = null
+    private var placeCommandHandled = false
     private var answerId = ""
     private var links = emptySet<String>()
     private var lastSpeech = 0L
@@ -158,6 +165,9 @@ class LiveWalkActivity : ComponentActivity() {
         getSystemService(PowerManager::class.java).currentThermalStatus else 0
 
     private fun endTurn() {
+        archiveTurn()
+        topic = null
+        pendingArrival = null
         if (!armed || !autoTour) {
             if (needsLocation) runCatching { tracker.stop() }
             latest=null
@@ -294,6 +304,8 @@ class LiveWalkActivity : ComponentActivity() {
                     waitForWake()
                     return@launch
                 }
+                lastTurn = null
+                pendingArrival = place
                 arrival=place
                 subject=place?.title.orEmpty()
                 activeId=++sequence
@@ -332,8 +344,8 @@ class LiveWalkActivity : ComponentActivity() {
             }
         }
         val personal = if (share) state.cards.mapNotNull { it.walkPlace() } else emptyList()
-        val places = guide.liveCatalogue().map { it.first } + personal + (if (!share) emptyList() else if (state.active) cached+state.pois else cached)
-        val goals=if (share) state.goals else emptyList()
+        val places = personal + guide.liveCatalogue().map { it.first } + (if (!share) emptyList() else if (state.active) cached+state.pois else cached)
+        val goals=if (share) state.goals.map { state.cards.linkedCard(it)?.walkPlace() ?: it } else emptyList()
         if (activeId==0) {
             val hint=if (!usable) "Жду точную позицию GPS" else {
                 val nearest=(goals+places).minOfOrNull { it.position.distance(point!!) }
@@ -347,6 +359,13 @@ class LiveWalkActivity : ComponentActivity() {
         }
         val next=arrivals.accept(point,now(),goals,places,state.excluded+state.listened) ?: return
         if (activeId==0) openTurn(next) else {
+            archiveTurn()
+            question = ""
+            response = ""
+            previousInput = false
+            search = QuestionSearch()
+            links = emptySet()
+            pendingArrival = next
             arrival=next
             subject=next.title
             lastSpeech=now()
@@ -504,13 +523,11 @@ class LiveWalkActivity : ComponentActivity() {
         }
 
         @JavascriptInterface fun savePlace() = runOnUiThread {
-            val item = draft ?: return@runOnUiThread
-            if (!visible || prompt != null || stopped) return@runOnUiThread
-            stopLive("Сохранение места")
-            val dialog = placeDialog(item, guide)
-            prompt = dialog
-            dialog.setOnDismissListener { if (prompt === dialog) prompt = null }
-            dialog.show()
+            if (visible && !stopped && prompt == null) createPlace("")
+        }
+
+        @JavascriptInterface fun history() = runOnUiThread {
+            if (visible && !stopped && !armed && prompt == null) showHistory(null, null)
         }
 
         @JavascriptInterface fun openSource(url: String) = runOnUiThread {
@@ -621,15 +638,83 @@ class LiveWalkActivity : ComponentActivity() {
         }
     }
 
+    private fun archiveTurn() {
+        if (answerId.isEmpty()) return
+        val q = spokenQuestion.trim()
+        val a = spokenAnswer.trim()
+        val named = pendingArrival?.let { LiveTopic(it.title,it.id) }
+            ?: LiveDiscussion.match(q, guide.liveCatalogue(), if (share) guide.state.value.cards else emptyList())
+        val target = LiveDiscussion.topic(q, named, topic)
+        val turn = DiscussionTurn(answerId, turnTime, target, q, a, search.result?.optString("text").orEmpty(), links)
+        if (!LiveDiscussion.command(q) && (q.isNotBlank() || pendingArrival != null)) {
+            topic = target
+            lastTurn = turn
+        }
+        if (q.isNotBlank() || a.isNotBlank()) {
+            runCatching { guide.saveLive(turn) }.onFailure {
+                android.widget.Toast.makeText(applicationContext,"Не удалось записать историю Live",android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        answerId = ""
+        spokenQuestion = ""
+        spokenAnswer = ""
+        pendingArrival = null
+    }
+
+    private fun showHistory(target: LiveTopic?, fix: Position?) {
+        lifecycleScope.launch {
+            val rows = withContext(Dispatchers.IO) { runCatching { guide.liveHistory() }.getOrNull() }
+            if (!visible || stopped || prompt != null) return@launch
+            if (rows == null || rows.isEmpty()) {
+                val note = if (rows == null) "Не удалось открыть историю Live" else "История Live пока пуста"
+                page.evaluateJavascript("statusText(" + JSONObject.quote(note) + ")",null)
+                return@launch
+            }
+            val dialog = historyDialog(guide, rows, target, fix) { showDraft(it) }
+            prompt = dialog
+            dialog.setOnDismissListener { if (prompt === dialog) prompt = null }
+            dialog.show()
+        }
+    }
+
+    private fun showDraft(item: LivePlaceDraft) {
+        if (!visible || stopped) {
+            pendingPlace = item
+            return
+        }
+        val dialog = placeDialog(item, guide)
+        prompt = dialog
+        dialog.setOnDismissListener { if (prompt === dialog) prompt = null }
+        dialog.show()
+    }
+
+    private fun createPlace(command: String) {
+        if (ending || prompt != null) return
+        val fix = freshPosition()
+        archiveTurn()
+        val target = LiveDiscussion.match(command, guide.liveCatalogue(), guide.state.value.cards) ?: lastTurn?.topic
+        stopLive("Выбор фактов из разговора")
+        pendingHistory = target to fix
+        resumeHistory()
+    }
+
+    private var pendingHistory: Pair<LiveTopic?, Position?>? = null
+
+    private fun resumeHistory() {
+        if (!visible || stopped || prompt != null) return
+        pendingPlace?.let { pendingPlace = null; showDraft(it); return }
+        pendingHistory?.let { pendingHistory = null; showHistory(it.first,it.second) }
+    }
+
     private fun receive(user: Boolean, delta: String) {
         if (delta.isEmpty()) return
         val newInput = user && (!previousInput || now()-lastSpeech > 3500)
         lastSpeech = now()
         if (newInput) {
+            archiveTurn()
+            placeCommandHandled = false
             if (sendGps || share) gpsUpdate(true)
             search = QuestionSearch()
-            answerId = java.util.UUID.randomUUID().toString()
-            draft = null
             links = emptySet()
             question = ""
             response = ""
@@ -639,17 +724,19 @@ class LiveWalkActivity : ComponentActivity() {
                 delegation = ""
             }
         }
-        if (user) question = (question+delta).takeLast(1200)
-        else response = (response+delta).takeLast(1600)
-        previousInput = user
-        if (question.isNotBlank()) guide.liveTranscript(question,response)
-        if (!user && question.isNotBlank() && response.isNotBlank()) {
-            val state = guide.state.value
-            val point = freshPosition() ?: state.position?.takeIf {
-                share && state.active && !state.replay && !state.gpsUncertain && hasLocation() && it.freshForPlace(now())
-            }
-            draft = LivePlaceDraft(answerId, question, response, point, links)
+        if (answerId.isEmpty()) {
+            answerId = java.util.UUID.randomUUID().toString()
+            turnTime = System.currentTimeMillis()
         }
+        if (user) {
+            spokenQuestion += delta
+            question = spokenQuestion.takeLast(1200)
+        } else {
+            spokenAnswer += delta
+            response = spokenAnswer.takeLast(1600)
+        }
+        previousInput = user
+        if (question.isNotBlank() && !LiveDiscussion.command(question)) guide.liveTranscript(question,response)
         if (user) {
             if (com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(question) in
                 setOf("стоп лайв","стоп лайф","лайв стоп","лайф стоп","стоп live","выключи лайв","выключи лайф")) {
@@ -668,6 +755,13 @@ class LiveWalkActivity : ComponentActivity() {
             val token = delegation
             delegation = ""
             if (id!=activeId || ending || (token.isEmpty() && (text.isEmpty() || text==previousLookup))) return@launch
+            if (LiveDiscussion.command(text)) {
+                if (!placeCommandHandled) {
+                    placeCommandHandled = true
+                    createPlace(text)
+                }
+                return@launch
+            }
             previousLookup=text
             val known = if (share) withContext(Dispatchers.IO) { runCatching { guide.knownPlaces() }.getOrDefault(emptyList()) } else emptyList()
             val context = contextFor(text,known)
@@ -701,7 +795,6 @@ class LiveWalkActivity : ComponentActivity() {
                     packet.optJSONObject("place")?.optString("source")?.takeIf { it.startsWith("https://") }?.let { add(it) }
                     if (urls != null) for (i in 0 until urls.length()) add(urls.getString(i))
                 }
-                draft = draft?.copy(links = links)
                 page.evaluateJavascript("guideResult($id,"+JSONObject.quote(packet.toString())+")",null)
             }
             if (internet && requested && turn.claim()) {
@@ -802,7 +895,7 @@ class LiveWalkActivity : ComponentActivity() {
             delay(1800)
             if (id == activeId) {
                 clearAttempt()
-                finish()
+                if (prompt == null && pendingHistory == null && pendingPlace == null) finish()
             }
         }
     }
@@ -815,6 +908,7 @@ class LiveWalkActivity : ComponentActivity() {
         super.onResume()
         stopped = false
         visible = true
+        resumeHistory()
         page.evaluateJavascript("window.setHidden && setHidden(false)", null)
     }
 
