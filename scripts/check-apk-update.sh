@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Run only on a fresh CI emulator, never on a connected user phone.
 set -euo pipefail
-[[ "$GITHUB_ACTIONS" == true && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
+[[ "${GITHUB_ACTIONS:-}" == true ]]
+serial=$(adb -e get-serialno)
+[[ "$serial" =~ ^emulator-[0-9]+$ ]]
+export ANDROID_SERIAL="$serial"
+echo "Verifying update on $serial"
+set -x
 pkg=com.artkashin.aiwalkingguide
 tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
 tools=$(dirname "$tools")
