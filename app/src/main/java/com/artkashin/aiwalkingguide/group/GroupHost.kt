@@ -216,7 +216,7 @@ internal class GroupHost(
                     }
                     val relay = if (sfu) OpusRelay(network.ip.hostAddress!!) else null
                     pending = GroupSession(network,bytes,SystemClock::elapsedRealtime,relay=relay,
-                        comparison={ host.assets.open("group/compare.html").use { it.readBytes() } }).start()
+                        comparison={ host.assets.open("group/compare.html") }).start()
                 }
                 if (ticket != attempt) return@launch
                 if (!allowed() || hot()) {

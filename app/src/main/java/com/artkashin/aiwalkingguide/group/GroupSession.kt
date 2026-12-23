@@ -72,7 +72,7 @@ internal class GroupSession(
     private val clock: () -> Long,
     private val lifetime: Long = 4 * 3600_000L,
     val relay: OpusRelay? = null,
-    private val comparison: (() -> ByteArray)? = null
+    private val comparison: (() -> java.io.InputStream)? = null
 ) : Closeable {
     val audio = AudioBus()
     fun count() = relay?.count() ?: audio.count()
@@ -197,7 +197,7 @@ internal class GroupSession(
 
     private fun serve(client: Socket) {
         client.tcpNoDelay = true
-        client.sendBufferSize = 2048
+        client.sendBufferSize = 128 * 1024
         client.soTimeout = 2000
         val input = client.getInputStream().buffered()
         val deadline = clock() + 2000
@@ -211,19 +211,21 @@ internal class GroupSession(
         val lines = request.toString().dropLast(4).split("\r\n")
         val headers = lines.drop(1).groupBy({ it.substringBefore(':').trim().lowercase() }, { it.substringAfter(':').trim() })
         val stream = relay == null && lines.first() == "GET /$token/audio HTTP/1.1"
+        val lease = relay != null && lines.first() == "GET /$token/network HTTP/1.1"
         val compare = comparison != null && lines.first() == "GET /$token/compare HTTP/1.1"
         val offer = relay != null && lines.first() == "POST /$token/offer HTTP/1.1"
         val length = headers["content-length"]?.singleOrNull()?.toIntOrNull() ?: 0
         val bodyAllowed = if (offer) length in 1..16384 &&
             headers["origin"] == listOf("http://$address") && headers["content-type"] == listOf("application/sdp")
             else "content-length" !in headers
-        val valid = bodyAllowed && (stream || compare || offer || lines.first() == "GET /$token/ HTTP/1.1") &&
+        val valid = bodyAllowed && (stream || compare || lease || offer || lines.first() == "GET /$token/ HTTP/1.1") &&
             headers["host"] == listOf(address) && headers["origin"]?.let { it == listOf("http://$address") } != false &&
             headers["sec-fetch-site"]?.contains("cross-site") != true &&
             "transfer-encoding" !in headers && !expired()
         val out = client.getOutputStream()
         fun reply(status: String, type: String = "text/plain") {
             out.write(("HTTP/1.1 $status\r\nContent-Type: $type\r\nConnection: close\r\n" +
+                "X-Group-Lease: $restores\r\n" +
                 "Cache-Control: no-store, no-transform\r\nReferrer-Policy: no-referrer\r\n" +
                 "X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n" +
                 "Permissions-Policy: microphone=(), camera=(), geolocation=()\r\n" +
@@ -231,6 +233,7 @@ internal class GroupSession(
                 "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n").toByteArray())
         }
         if (!valid) return reply("404 Not Found")
+        if (lease) return reply("204 No Content")
         if (offer) {
             val data = ByteArray(length)
             var received = 0
@@ -249,9 +252,11 @@ internal class GroupSession(
         }
         if (!stream) {
             reply("200 OK", "text/html; charset=utf-8")
-            out.write(if (compare) comparison!!.invoke() else page)
+            if (compare) comparison!!.invoke().use { it.copyTo(out,65536) }
+            else out.write(page)
             return
         }
+        client.sendBufferSize = 2048
         val member = synchronized(this) {
             if (closed || client !in sockets) null else audio.join()?.also { sockets[client] = it }
         } ?: return reply("503 Busy")

@@ -47,8 +47,8 @@ function measure(bytes,buffer,info='',decode) {
   if(now-stamp<500 && by('stats').textContent!=='Ждём звук') return;
   kbps=Math.round(traffic*8/Math.max(1,now-stamp));
   traffic=0;stamp=now;
-  by('stats').textContent='Первый звук '+first+' мс · '+kbps+' кбит/с · буфер p50/p95 '+percentiles(delays)+
-    ' мс · декодирование '+percentiles(decodeTimes)+' мс · переподключений '+retries+' · возврат '+(recovery||'—')+' мс · '+info;
+  by('stats').textContent='Первые данные '+first+' мс · '+kbps+' кбит/с · буфер p50/p95 '+percentiles(delays)+
+    ' мс · '+(sfu?'':'распаковка PCM '+percentiles(decodeTimes)+' мс · ')+'переподключений '+retries+' · возврат '+(recovery||'—')+' мс · '+info;
 }
 function interrupted(){if(!down) down=performance.now(); retries++}
 function status(text){if(by('state').textContent!==text) by('state').textContent=text}
@@ -148,7 +148,7 @@ async function listenOpus(id) {
   while(session===id && Date.now()<until) {
     const abort=controller=new AbortController();
     const nodes=[];
-    let pc,timer,watch,check;
+    let pc,timer,watch,check,poll;
     try {
       pc=new RTCPeerConnection({iceServers:[]});
       const finished=new Promise(resolve=>abort.signal.addEventListener('abort',resolve,{once:true}));
@@ -165,7 +165,7 @@ async function listenOpus(id) {
         nodes.push({node,element});
       };
       timer=setTimeout(()=>abort.abort(),12000);
-      let bytes=0,emitted=0,buffer=0,processing=0,received=0;
+      let bytes=0,emitted=0,buffer=0;
       pc.onconnectionstatechange=()=>{
         if(id!==session || abort.signal.aborted) return;
         clearTimeout(check);
@@ -182,30 +182,43 @@ async function listenOpus(id) {
             const audio=[...report.values()].filter(r=>r.type==='inbound-rtp');
             const total=k=>audio.reduce((n,r)=>n+(r[k]||0),0);
             const next=total('bytesReceived'), count=total('jitterBufferEmittedCount');
-            const wait=total('jitterBufferDelay'),proc=total('totalProcessingDelay'),packets=total('packetsReceived');
+            const wait=total('jitterBufferDelay');
             const pair=[...report.values()].find(r=>r.type==='candidate-pair' && r.nominated);
             if(next>bytes) {
               status('В эфире');
               measure(next-bytes,count>emitted?(wait-buffer)*1000/(count-emitted):undefined,
                 'потери '+total('packetsLost')+' пак. · джиттер '+Math.round(Math.max(0,...audio.map(a=>a.jitter||0))*1000)+
-                ' мс · RTT '+(pair?.currentRoundTripTime!=null?Math.round(pair.currentRoundTripTime*1000):'—')+' мс',
-                proc && packets>received?(proc-processing)*1000/(packets-received):undefined);
+                ' мс · RTT '+(pair?.currentRoundTripTime!=null?Math.round(pair.currentRoundTripTime*1000):'—')+' мс');
             } else status('Подключено · ждём рассказ');
-            bytes=next; emitted=count; buffer=wait; processing=proc;received=packets;
+            bytes=next; emitted=count; buffer=wait;
           } catch {}
         },500);
       };
       await pc.setLocalDescription(await pc.createOffer());
-      if(abort.signal.aborted) break;
+      if(abort.signal.aborted) throw Error();
       const response=await fetch('offer',{method:'POST',headers:{'Content-Type':'application/sdp'},
         signal:abort.signal,body:pc.localDescription.sdp,credentials:'omit',cache:'no-store',redirect:'error'});
       if(id!==session) return;
       if(response.status===404) return stop('Ссылка больше не действует. Попросите новый QR-код.');
       if(!response.ok) throw Error();
       await pc.setRemoteDescription({type:'answer',sdp:await response.text()});
+      // A hotspot returning with the same IP can outlive the browser's
+      // ICE consent timer. Reoffer only if the server replaced its sockets.
+      const lease=response.headers.get('X-Group-Lease');
+      let polling=false;
+      poll=setInterval(async()=>{
+        if(polling || abort.signal.aborted) return;
+        polling=true;
+        const request=new AbortController();
+        const cutoff=setTimeout(()=>request.abort(),1800);
+        try {
+          const state=await fetch('network',{signal:request.signal,credentials:'omit',cache:'no-store',redirect:'error'});
+          if(state.status===404 || state.ok && state.headers.get('X-Group-Lease')!==lease) abort.abort();
+        } catch {} finally {clearTimeout(cutoff);polling=false}
+      },2000);
       await finished;
     } catch {} finally {
-      clearTimeout(check);clearTimeout(timer);clearInterval(watch);
+      clearTimeout(check);clearTimeout(timer);clearInterval(watch);clearInterval(poll);
       abort.abort();
       pc?.close();
       for(const {node,element} of nodes){node.disconnect();element.srcObject=null}

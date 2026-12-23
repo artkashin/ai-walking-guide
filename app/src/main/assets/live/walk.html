@@ -176,27 +176,37 @@ function detachGroup() {
   if(tap.node) tap.node.disconnect();
   tap.ctx.close().catch(()=>{});
 }
+// Chromium may bypass transforms permanently once the first media flows.
+// Install inert pass-throughs synchronously, before the SDP offer. They do
+// not copy frames until a matching active call and group epoch arrive.
+let sfuEnabled=false;
+function prepareOpus(s,sender) {
+  if(!sfuEnabled || !supportsSFU) return;
+  const transceiver=s.pc.getTransceivers().find(t=>t.sender===sender);
+  if(!transceiver) return;
+  s.relays=[];
+  for(const endpoint of [transceiver.receiver,sender]) {
+    const worker=new Worker('/sfu-worker.js');
+    worker.onerror=()=>{s.relayFailed=true};
+    endpoint.transform=new RTCRtpScriptTransform(worker);
+    s.relays.push(worker);
+  }
+}
 function forwardOpus(s,config) {
   const {epoch,mode}=config;
   const valid=()=>same(s) && groupConfig===config;
   const fail=()=>{if(valid()) Walk.groupFailure(epoch)};
   try {
-    if(!supportsSFU) return fail();
+    if(!supportsSFU || s.relayFailed || !s.relays) return fail();
     const receiver=s.pc.getReceivers().find(r=>r.track===by('audio').srcObject.getAudioTracks()[0]);
     const sender=s.pc.getSenders().find(r=>r.track===s.mic.getAudioTracks()[0]);
-    s.relays??=[];
     for(const [kind,endpoint] of [receiver,...(mode==='mixed'?[sender]:[])].entries()) {
       const codecs=endpoint.getParameters().codecs;
       const types=codecs.filter(c=>c.mimeType.toLowerCase()==='audio/opus' && c.clockRate===48000 &&
         c.channels===2).map(c=>c.payloadType);
       const ignore=codecs.filter(c=>/^audio\/(cn|telephone-event)$/i.test(c.mimeType)).map(c=>c.payloadType);
       if(!types.length) return fail();
-      let worker=s.relays[kind];
-      if(!worker) {
-        worker=new Worker('/sfu-worker.js');
-        endpoint.transform=new RTCRtpScriptTransform(worker);
-        s.relays[kind]=worker;
-      }
+      const worker=s.relays[kind];
       worker.onerror=fail;
       worker.onmessage=({data})=>{
         if(!data.error) worker.postMessage('ack');
@@ -211,6 +221,7 @@ function forwardOpus(s,config) {
   } catch { fail() }
 }
 function groupMode(id,epoch,mode,sfu=false) {
+  sfuEnabled=sfu && !!mode;
   groupConfig=id ? {id,epoch,mode,sfu} : null;
   refreshGroup();
 }
@@ -876,7 +887,10 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value) {
     s.capture=mic;
     s.mic = address==='local' ? await localInput(s,mic) : mic;
     if(!same(s)) return;
-    for(const t of s.mic.getAudioTracks()) pc.addTrack(t,s.mic);
+    for(const t of s.mic.getAudioTracks()) {
+      const sender=pc.addTrack(t,s.mic);
+      try { prepareOpus(s,sender) } catch { s.relayFailed=true }
+    }
     for(const t of mic.getAudioTracks()) {
       t.onended=()=>{if(same(s)) endWalk('Микрофон отключён')};
     }

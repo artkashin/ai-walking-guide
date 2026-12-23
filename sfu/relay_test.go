@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"net"
+	"os"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -92,8 +95,10 @@ func group(t *testing.T, n int) {
 	}
 	t.Log("negotiation", time.Since(start))
 	body := []byte{0xf8, 0xff, 0xfe}
+	var delivery []time.Duration
 	test := func(track string, kind, epoch int, ts uint32, seq uint16) {
 		t.Helper()
+		sent := time.Now()
 		if !r.push(epoch, kind, ts, body, time.Now()) {
 			t.Fatal("frame rejected")
 		}
@@ -105,6 +110,7 @@ func group(t *testing.T, n int) {
 					t.Fatalf("invalid %+v", p)
 				}
 				seen[p.peer] = true
+				delivery = append(delivery, time.Since(sent))
 			case <-time.After(3 * time.Second):
 				t.Fatal("missing", len(seen), track)
 			}
@@ -128,4 +134,25 @@ func group(t *testing.T, n int) {
 		t.Fatal("stale mic")
 	}
 	test("guide", 0, 4, 1060, 3)
+	// Optional real speech from live/compare.cjs. Measure in-process
+	// submit to decrypted packet arrival only, on one monotonic clock.
+	if file := os.Getenv("GUIDE_OPUS"); file != "" {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		delivery = nil
+		start = time.Now()
+		total := 0
+		for i := 0; len(data) > 0; i++ {
+			size := int(binary.BigEndian.Uint16(data))
+			body = data[2 : 2+size]
+			data = data[2+size:]
+			time.Sleep(time.Until(start.Add(time.Duration(i) * 20 * time.Millisecond)))
+			test("guide", 0, 4, uint32(2020+i*960), uint16(4+i))
+			total += size
+		}
+		sort.Slice(delivery, func(i, j int) bool { return delivery[i] < delivery[j] })
+		t.Logf("n=%d packets=%d payload=%.1f kbit/s per peer p50=%s p95=%s", n, len(delivery), float64(total*8*n)/float64(len(delivery)*20), delivery[len(delivery)/2], delivery[len(delivery)*95/100])
+	}
 }
