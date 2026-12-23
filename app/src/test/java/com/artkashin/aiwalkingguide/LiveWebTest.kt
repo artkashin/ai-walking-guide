@@ -7,7 +7,7 @@ import org.junit.Test
 import okio.Buffer
 
 class LiveWebTest {
-    @Test fun oneAttemptPerQuestion() {
+    @Test fun oneInvestigationPerQuestion() {
         repeat(8) {
             val turn = QuestionSearch()
             assertTrue(turn.claim())
@@ -44,7 +44,8 @@ class LiveWebTest {
         assertTrue(hint.contains("Hvilke virksomheder"))
         val client = LiveSession.client()
         val key = "sk-" + "synthetic-only-for-unit-testing"
-        for (call in listOf(LiveWeb.planRequest(client,"test","model",q,hint),LiveGuide.search(client,key,q,hint))) {
+        run {
+            val call = LiveWeb.planRequest(client,"test","model",q,hint)
             val text = Buffer().also { call.request().body!!.writeTo(it) }.readUtf8()
             val body = JSONObject(text)
             val input = body.optJSONArray("input")?.getJSONObject(0)?.getString("content")
@@ -55,16 +56,29 @@ class LiveWebTest {
             assertTrue(body.getString("instructions").contains("по-датски"))
             assertFalse(input.contains("55.403289"))
         }
-        fun prompt(web:Boolean,plan:Boolean):String {
-            val request = LiveSession.create(client,key,"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",webEnabled=web,usePlan=plan).request()
+        fun prompt(web:Boolean):String {
+            val request = LiveSession.create(client,key,"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",webEnabled=web).request()
             return JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
                 .getJSONObject("session").getString("instructions")
         }
-        assertTrue(prompt(false,true).contains("Веб-поиск выключен"))
-        assertTrue(prompt(true,true).contains("не проверены"))
-        assertTrue(prompt(true,false).contains("неподтверждённые обвинения"))
-        assertTrue(prompt(true,true).contains("через подписку ChatGPT"))
-        assertTrue(prompt(true,false).contains("платный веб-поиск"))
+        assertTrue(prompt(false).contains("Веб-поиск выключен"))
+        assertTrue(prompt(true).contains("не проверены"))
+        assertTrue(prompt(true).contains("неподтверждённые обвинения"))
+        assertTrue(prompt(true).contains("через подписку ChatGPT"))
+        assertFalse(prompt(true).contains("платный веб-поиск"))
+    }
+
+    @Test fun stopCommandIsLocalAndBlocksLateDelegation() {
+        for (command in listOf("Останови поиск!", "Стоп, поиск", "Отмени исследование", "Хватит искать")) {
+            assertTrue(LiveKnowledge.stopSearch(command))
+            assertEquals(LookupRoute.NONE,QuestionSearch().route(command,"id",null,true))
+        }
+        assertFalse(LiveKnowledge.stopSearch("Как остановить поиск?"))
+        val turn = QuestionSearch()
+        turn.stop()
+        assertFalse(turn.claim())
+        assertEquals(LookupRoute.NONE,turn.route("Обнови информацию","late",null,true))
+        assertTrue(QuestionSearch().claim())
     }
 
     @Test fun planBodyAndTerminalEvents() {

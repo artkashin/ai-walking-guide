@@ -114,12 +114,6 @@ class LiveSessionTest {
     }
 
     @Test fun groundedSearch() {
-        val req=LiveGuide.search(LiveSession.client(),fake,"Часы работы?","Музей").request()
-        assertEquals("https://api.openai.com/v1/responses",req.url.toString())
-        val body=JSONObject(Buffer().also { req.body!!.writeTo(it) }.readUtf8())
-        assertFalse(body.getBoolean("store"))
-        assertEquals("web_search",body.getJSONArray("tools").getJSONObject(0).getString("type"))
-        assertEquals(1,body.getInt("max_tool_calls"))
         val result=JSONObject("""{"output":[{"type":"web_search_call","status":"completed"},{"type":"message","content":[{"type":"output_text","text":"Ответ","annotations":[{"type":"url_citation","url":"https://example.org"}]}]}]}""")
         assertEquals("Ответ",LiveGuide.parse(result).getString("text"))
         result.getJSONArray("output").remove(0)

@@ -151,7 +151,6 @@ class LiveWalkActivity : ComponentActivity() {
     private val wake by lazy { LiveWake(applicationContext) }
     private var lookup: Job? = null
     private var search = QuestionSearch()
-    private var usePlan = true
     private var pendingPlace: LivePlaceDraft? = null
     private var topic: LiveTopic? = null
     private var turnTime = 0L
@@ -557,8 +556,13 @@ class LiveWalkActivity : ComponentActivity() {
             if (activeId == id && id != 0 && !ending) receive(user, delta.take(1600))
         }
 
+        @JavascriptInterface fun stopSearch(id: Int) = runOnUiThread {
+            if (activeId == id && id != 0 && !ending && search.attempted && lookup?.isActive == true)
+                cancelResearch()
+        }
+
         @JavascriptInterface fun delegate(id: Int, token: String) = runOnUiThread {
-            if (activeId == id && id != 0 && !ending && !placeCommandHandled && token.length in 1..160) {
+            if (activeId == id && id != 0 && !ending && !placeCommandHandled && !search.stopped && token.length in 1..160) {
                 delegation = token
                 scheduleLookup()
             }
@@ -583,7 +587,7 @@ class LiveWalkActivity : ComponentActivity() {
 
         @JavascriptInterface fun forgetKey() = runOnUiThread { confirmForget() }
 
-        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean, plan: Boolean) = runOnUiThread {
+        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean) = runOnUiThread {
             if (armed || !visible || stopped || activeId != 0 || keyBusy || prompt != null) return@runOnUiThread
             if (thermalLevel() >= 3) {
                 page.evaluateJavascript("statusText('Сильный нагрев. Дайте телефону остыть перед запуском.')", null)
@@ -593,7 +597,6 @@ class LiveWalkActivity : ComponentActivity() {
             sendGps = location && !group.enabled
             share = places && !group.enabled
             internet = web
-            usePlan = plan
             // The account is only needed after a real web miss or an explicit refresh.
             background = pocket
             if (pocket && Build.VERSION.SDK_INT >= 33 &&
@@ -749,11 +752,19 @@ class LiveWalkActivity : ComponentActivity() {
         pendingHistory?.let { pendingHistory = null; showHistory(it.first,it.second) }
     }
 
+    private fun cancelResearch() {
+        search.stop()
+        lookup?.cancel()
+        delegation = ""
+        if (activeId != 0 && !ending) page.evaluateJavascript("searchStopped($activeId)",null)
+    }
+
     private fun receive(user: Boolean, delta: String) {
         if (delta.isEmpty()) return
-        val newInput = user && (!previousInput || placeCommandHandled || now()-lastSpeech > 3500)
+        val newInput = user && (!previousInput || placeCommandHandled || search.attempted || now()-lastSpeech > 3500)
         lastSpeech = now()
         if (newInput) {
+            val searchingPrevious = search.attempted
             archiveTurn()
             placeCommandHandled = false
             if (sendGps || share) gpsUpdate(true)
@@ -763,6 +774,7 @@ class LiveWalkActivity : ComponentActivity() {
             response = ""
             previousLookup = ""
             if (lookup?.isActive == true) {
+                if (searchingPrevious && activeId != 0) page.evaluateJavascript("clearSearch($activeId)",null)
                 lookup?.cancel()
                 delegation = ""
             }
@@ -779,6 +791,11 @@ class LiveWalkActivity : ComponentActivity() {
             response = spokenAnswer.takeLast(1600)
         }
         previousInput = user
+        if (user && LiveKnowledge.stopSearch(question)) {
+            placeCommandHandled = true
+            cancelResearch()
+            return
+        }
         if (question.isNotBlank() && !placeCommandHandled && voicePlace.draft == null && !LiveDiscussion.command(question)) guide.liveTranscript(question,response)
         if (user) {
             if (com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(question) in
@@ -848,7 +865,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun scheduleLookup() {
         val id = activeId
-        if (search.attempted && lookup?.isActive == true) return
+        if (search.stopped || search.attempted && lookup?.isActive == true) return
         lookup?.cancel()
         lookup = lifecycleScope.launch {
             delay(if (question.isBlank()) 2200L else 1050L)
@@ -895,7 +912,7 @@ class LiveWalkActivity : ComponentActivity() {
                 else -> "Рядом нет подтверждённого ориентира. Не угадывай здание по прошлым рассказам."
             })
             fun publish() {
-                if (turn !== search || id != activeId || ending || !isActive) return
+                if (turn !== search || turn.stopped || id != activeId || ending || !isActive) return
                 if (delegation.isNotEmpty()) {
                     packet.put("token",delegation)
                     delegation = ""
@@ -919,36 +936,37 @@ class LiveWalkActivity : ComponentActivity() {
                 page.evaluateJavascript("searching($id)",null)
                 try {
                     val hint = LiveWeb.hint(text,subject,guide.liveCatalogue())
-                    if (usePlan) {
-                        val state = guide.state.value
-                        LiveWeb.planProblem(state)?.let { throw LiveWeb.Failure(it) }
-                        val access = guide.account.access()
-                        ensureActive()
-                        fun checkPlan() {
-                            val current = guide.state.value
-                            LiveWeb.planProblem(current)?.let { throw LiveWeb.Failure(it) }
-                            if (current.model != state.model) throw LiveWeb.Failure("Модель изменилась. Задайте вопрос ещё раз.")
-                        }
-                        PlanSearch.collect(
-                            PlanSearch.languages(hint, freshPosition()),
-                            search = { language ->
-                                checkPlan()
-                                PlanSearch.execute(LiveWeb.planRequest(searchHttp,access,state.model,text,hint,language),true)
-                            },
-                            combine = { reports ->
-                                checkPlan()
-                                PlanSearch.execute(LiveWeb.synthesisRequest(searchHttp,access,state.model,text,reports),true,true)
-                            },
-                            publish = { update ->
-                                turn.result = update
-                                packet.put("web",update)
-                                publish()
-                            }
-                        )
-                        return@launch
+                    val state = guide.state.value
+                    val identity = guide.account.preferenceIdentity()
+                    fun checkPlan() {
+                        val current = guide.state.value
+                        LiveWeb.planProblem(current)?.let { throw LiveWeb.Failure(it,true) }
+                        if (current.model != state.model || identity != guide.account.preferenceIdentity())
+                            throw LiveWeb.Failure("Аккаунт или модель изменились. Задайте вопрос ещё раз.",true)
                     }
-                    val key = withContext(Dispatchers.IO) { LiveKeyStore.read(applicationContext) }
-                    turn.result = PlanSearch.execute(LiveGuide.search(searchHttp,key,text,hint),false)
+                    checkPlan()
+                    val access = guide.account.access()
+                    ensureActive()
+                    val languages = PlanSearch.languages(hint, freshPosition())
+                    PlanSearch.collect(
+                        languages,
+                        search = { language, refinement ->
+                            checkPlan()
+                            PlanSearch.execute(LiveWeb.planRequest(searchHttp,access,state.model,text,hint,language,refinement))
+                        },
+                        combine = { reports, previous ->
+                            checkPlan()
+                            PlanSearch.execute(LiveWeb.synthesisRequest(searchHttp,access,state.model,text,reports,
+                                previous,languages,hint),synthesis = true)
+                        },
+                        publish = { update ->
+                            checkPlan()
+                            turn.result = update
+                            packet.put("web",update)
+                            publish()
+                        }
+                    )
+                    return@launch
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: LiveWeb.Failure) {
@@ -975,7 +993,7 @@ class LiveWalkActivity : ComponentActivity() {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrival?.let(LiveArrivals::card), internet, usePlan, group.enabled)
+            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrival?.let(LiveArrivals::card), internet, group.enabled)
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return

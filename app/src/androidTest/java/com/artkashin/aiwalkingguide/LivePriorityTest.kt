@@ -6,6 +6,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LivePriorityTest {
+    @Test fun spokenStopCancelsRefinementAndAllowsNextQuestion() {
+        val type = LiveWalkActivity::class.java
+        fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+        val receive = type.getDeclaredMethod("receive",Boolean::class.javaPrimitiveType,String::class.java)
+            .apply { isAccessible = true }
+        ActivityScenario.launch(type).use { scenario ->
+            scenario.onActivity { activity ->
+                val job = Job()
+                field("lookup").set(activity,job)
+                field("previousInput").setBoolean(activity,true)
+                (field("search").get(activity) as QuestionSearch).claim()
+                receive.invoke(activity,true,"Останови ")
+                receive.invoke(activity,true,"поиск!")
+                assertTrue(job.isCancelled)
+                assertTrue((field("search").get(activity) as QuestionSearch).stopped)
+                assertEquals("",field("delegation").get(activity))
+                receive.invoke(activity,true,"Расскажи о музее")
+                assertFalse((field("search").get(activity) as QuestionSearch).stopped)
+            }
+        }
+    }
+
     @Test fun resolvesKnownPlaceAndShortQuestionBeforeWebAndHonorsDisabledSearch() {
         val type = LiveWalkActivity::class.java
         fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }

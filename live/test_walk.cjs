@@ -26,6 +26,7 @@ const path = require('node:path');
         connected(id){window.connectedId=id},
         requestStart(...args) {window.flags=args;window.waiting('локально')},
         disarm(){window.disarmed('выключено')},
+        stopSearch(id){window.cancelled=id;window.searchStopped(id)},
         transcript(id,user,delta){window.received=[id,user,delta]},
         delegate(id,token){window.guideResult(id,JSON.stringify({token,place:{title:'Музей',facts:'из базы гида',source:'https://example.org'}}))},
         async offer(id, sdp) {
@@ -62,8 +63,8 @@ const path = require('node:path');
     assert.equal(await page.innerText('#start'),'Ввести ключ');
     assert(await page.isChecked('#pocket'));
     await page.check('#web');
-    assert(await page.isChecked('#plan'));
-    assert(!(await page.isChecked('#api')));
+    assert.equal(await page.locator('#plan,#api').count(),0);
+    assert(await page.isVisible('#searchOptions'));
     await page.uncheck('#web');
     await page.click('#start');
     assert(await page.isVisible('#standby'));
@@ -131,7 +132,7 @@ const path = require('node:path');
     });
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='web-id' && e.content.includes('coworkingplus.dk')));
     await page.evaluate(()=>guideResult(current.id,JSON.stringify({token:'long-search',
-      web:{text:'Старинная фабрика. '.repeat(45)+'Завтрак',urls:['https://example.org/'+'x'.repeat(800)]}})));
+      web:{text:'Старинная фабрика. '.repeat(99)+'Утренний Завтрак',urls:['https://example.org/'+'x'.repeat(800)]}})));
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='long-search' && e.type==='session.commentary.append'));
     const parts=await page.evaluate(()=>events.filter(e=>e.delegation_id==='long-search'));
     assert(parts.length>1 && parts.every(e=>Buffer.byteLength(e.content)<=500));
@@ -143,7 +144,7 @@ const path = require('node:path');
       update('first','Первый факт');
       update('evidence','Второй источник');
       update('addition','Общий итог','Только дополнение');
-      update('done','Итог без повтора');
+      update('done','История старинной фабрики. '.repeat(99)+'Итог без повтора');
     });
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='parallel' && e.content.includes('Итог без повтора')));
     const stream=await page.evaluate(()=>events.filter(e=>e.delegation_id==='parallel'));
@@ -153,6 +154,12 @@ const path = require('node:path');
     assert(stream.some(e=>e.type==='session.thinking.append' && e.content.includes('Общий итог')));
     assert(!stream.some(e=>e.type==='session.commentary.append' && (e.content.includes('Общий итог') || e.content.includes('Итог без повтора'))));
     assert.match(await page.innerText('#lookup'),/Итог без повтора/);
+    assert(stream.every(e=>Buffer.byteLength(e.content)<=500));
+    await page.evaluate(()=>searching(current.id));
+    await page.click('#stopSearch');
+    assert(await page.evaluate(()=>cancelled===current.id && !current.closing));
+    assert(await page.isHidden('#stopSearch'));
+    assert.match(await page.innerText('#lookup'),/Поиск остановлен/);
     await page.click('#savePlace');
     await page.evaluate(()=>placeReply(current.id,'Черновик для Coworking Plus. В основном безвредна.','edit'));
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='edit' && e.type==='session.commentary.append' && e.content.includes('безвредна')));

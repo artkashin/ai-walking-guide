@@ -91,5 +91,5 @@ internal suspend fun TourController.extractFacts(draft: LivePlaceDraft, name: St
         ensureActive()
         check(LiveWeb.planProblem(state.value) == null && state.value.model == model)
         val call = LiveWeb.factsRequest(LiveSession.client(), access, model, draft, name)
-        PlanSearch.execute(call,true,true).getString("summary").takeIf { it.isNotBlank() }
+        PlanSearch.execute(call,synthesis = true).getString("text").takeIf { it.isNotBlank() }
     }
