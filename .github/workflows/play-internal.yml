@@ -29,7 +29,7 @@ jobs:
       - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
       - run: bash live/prepare_voice.sh
-      - run: ./gradlew --no-daemon testReleaseUnitTest lintRelease bundleRelease
+      - run: ./gradlew --no-daemon -PguideCommitTime="$(git log -1 --format=%ct)" testReleaseUnitTest lintRelease bundleRelease
       - name: Validate release bundle and native alignment
         run: |
           curl -fsSL --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o bundletool.jar
