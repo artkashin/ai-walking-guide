@@ -15,6 +15,7 @@ button{color:inherit;background:#dcebdd;border:0;border-radius:22px;font-weight:
 <h1>Слушать гида</h1>
 <p id="state" role="status">Наденьте наушники и подключитесь к точке доступа ведущего.</p>
 <button id="start">Начать слушать</button>
+<button id="resume" hidden>Вернуть звук в эфире</button>
 <section><label>Громкость<input id="volume" type="range" min="0" max="100" value="80"></label>
 <button id="mute">Без звука</button><button id="leave" hidden>Отключиться</button></section>
 <small>Только звук. Микрофон не нужен. Если в кармане звук пропадает, оставьте страницу открытой и экран включённым. Если связь пропадёт, вернитесь к той же точке доступа. Страница подключится сама.</small>
@@ -42,10 +43,31 @@ function stop(text){
   flush();
   if(ctx) ctx.close().catch(()=>{});
   ctx=gain=null;
+  by('resume').hidden=true;
   by('start').hidden=false;
   by('leave').hidden=true;
   status(text);
 }
+// Preserve the HTTP subscription through a browser audio interruption.
+// Never queue speech while the output clock is paused.
+function resumeAudio() {
+  const active=ctx;
+  if(!active || active.state==='running') return;
+  active.resume().catch(()=>{});
+}
+function audioState() {
+  if(!ctx) return;
+  const paused=ctx.state!=='running';
+  by('resume').hidden=!paused;
+  if(paused) {
+    flush();
+    status('Звук приостановлен браузером. Можно вернуться в эфир.');
+  }
+}
+by('resume').onclick=resumeAudio;
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden) resumeAudio();
+});
 by('leave').onclick=()=>stop('Вы отключились.');
 window.addEventListener('pagehide',by('leave').onclick);
 function unpackAudio(frame,channel) {
@@ -130,9 +152,9 @@ async function listen(id){
           }
           if(generation!==frame.getInt32(1)) flush();
           generation=frame.getInt32(1);
-          if(size===9) status('Подключено · ждём рассказ');
+          if(ctx.state!=='running') audioState();
+          else if(size===9) status('Подключено · ждём рассказ');
           else {
-            if(ctx.state!=='running') return stop('Браузер приостановил звук. Нажмите «Начать слушать».');
             play(frame);
             status('В эфире');
           }
@@ -156,6 +178,7 @@ by('start').onclick=async()=>{
   status('Подключаемся…');
   try {
     ctx=new (window.AudioContext||window.webkitAudioContext)();
+    ctx.onstatechange=audioState;
     gain=ctx.createGain();
     gain.connect(ctx.destination);
     volume();

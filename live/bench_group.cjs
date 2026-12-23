@@ -5,24 +5,27 @@ const {execFileSync}=require('node:child_process');
 const http=require('node:http');
 const fs=require('node:fs');
 const samples=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=660:sample_rate=16000:duration=12','-f','s16le','pipe:1']);
-const mp3=execFileSync('ffmpeg',['-v','error','-f','s16le','-ar','16000','-ac','1','-i','pipe:0','-c:a','libmp3lame','-b:a','64k','-f','mp3','pipe:1'],{input:samples});
+const source=fs.readFileSync('app/src/main/assets/live/group-processor.js','utf8');
+const mixer=new Function('window',source+';return window.GroupMixer')({});
+const blocks=[];
+const m=new mixer(48000,false,b=>blocks.push(Buffer.from(b)));
+const tone=Float32Array.from({length:48000*12},(_,i)=>.125*Math.sin(2*Math.PI*660*i/48000));
+m.push(tone,null,tone.length);
 const service=http.createServer((req,res)=>{
-  if(req.url==='/') return res.writeHead(200,{'Content-Type':'text/html'}).end(fs.readFileSync('app/src/main/assets/group/listen.html'));
-  const pcm=req.url==='/audio';
-  if(!pcm && req.url!=='/test.mp3') return res.writeHead(404).end();
-  res.writeHead(200,{'Content-Type':pcm?'application/octet-stream':'audio/mpeg','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
-  if(pcm) {const wait=Buffer.alloc(9);wait.writeInt32BE(Date.now()|0,5);res.write(wait)}
+  if(req.url==='/pcm/' || req.url==='/packed/') return res.writeHead(200,{'Content-Type':'text/html'}).end(fs.readFileSync('app/src/main/assets/group/listen.html'));
+  const pcm=req.url==='/pcm/audio';
+  if(!pcm && req.url!=='/packed/audio') return res.writeHead(404).end();
+  res.writeHead(200,{'Content-Type':'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+  {const wait=Buffer.alloc(9);wait.writeInt32BE(Date.now()|0,5);res.write(wait)}
   let n=0;
   const timer=setInterval(()=>{
-    if(n===120) { clearInterval(timer);res.end();return }
-    if(pcm) {
-      const header=Buffer.alloc(9);
-      header[0]=1;
-      header.writeInt32BE(Date.now()|0,5);
-      res.write(Buffer.concat([header,samples.subarray(3200*n,3200*(n+1))]));
-    } else res.write(mp3.subarray(800*n,800*(n+1)));
+    if(n===(pcm?120:240)) { clearInterval(timer);res.end();return }
+    const header=Buffer.alloc(9);
+    header[0]=pcm?1:2;
+    header.writeInt32BE(Date.now()|0,5);
+    res.write(Buffer.concat([header,pcm?samples.subarray(3200*n,3200*(n+1)):blocks[n]]));
     n++;
-  },100);
+  },pcm?100:50);
   res.on('close',()=>clearInterval(timer));
 });
 (async()=>{
@@ -31,22 +34,13 @@ const service=http.createServer((req,res)=>{
     await new Promise(resolve=>service.listen(0,'127.0.0.1',resolve));
     console.log('Chromium',browser.version(),'click to first nonzero audio graph sample, ms');
     for(let i=0;i<3;i++) {
-      const values=await Promise.all(['pcm','mp3'].map(async kind=>{
+      const values=await Promise.all(['pcm','packed'].map(async kind=>{
         const page=await browser.newPage();
-        await page.goto('http://127.0.0.1:'+service.address().port+'/');
-        const result=await page.evaluate(async kind=>{
-          let source,player;
+        await page.goto('http://127.0.0.1:'+service.address().port+'/'+kind+'/');
+        const result=await page.evaluate(async ()=>{
           const start=performance.now();
-          if(kind==='pcm') {
-            by('start').click();
-            source=gain;
-          } else {
-            ctx=new AudioContext();
-            await ctx.resume();
-            player=new Audio('/test.mp3');
-            source=ctx.createMediaElementSource(player);
-            player.play().catch(()=>{});
-          }
+          by('start').click();
+          const source=gain;
           const analyser=ctx.createAnalyser();
           source.connect(analyser);
           analyser.connect(ctx.destination);
@@ -57,7 +51,7 @@ const service=http.createServer((req,res)=>{
             await new Promise(r=>setTimeout(r,10));
           }
           return 'timeout';
-        },kind);
+        });
         await page.close();
         return [kind,result];
       }));

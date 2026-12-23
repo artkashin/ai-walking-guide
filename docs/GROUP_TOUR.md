@@ -31,9 +31,19 @@
 
 Run `node live/bench_quality.cjs /path/to/speech.wav` with FFmpeg. It checks every reconstructed sample and times only the codec. The desktop test excludes WebView, bridge, radio and speaker delay. Compare alternatives in [#75](https://github.com/artkashin/ai-walking-guide/issues/75). No test audio is committed.
 
-### Two-phone design for a future experiment
+### Два телефона с одним приложением · проект следующего этапа
 
-* The relay phone owns the hotspot, invitation, expiry and listener sockets. The guide phone joins that hotspot and opens one Live session. It sends a single packed copy to the relay, which feeds the existing AudioBus without transcoding. The relay never needs the OpenAI key. A separate foreground service would let it run without a microphone or a paid call.
+На оба телефона устанавливается один и тот же APK. В «Слушать группой» выбирают роль устройства. По умолчанию обе роли выполняет один телефон. Слушателю по-прежнему достаточно браузера.
+
+| Роль | Чем управляет | Что остаётся на устройстве |
+|---|---|---|
+| Гид | Разговор с Live, микрофон, камера, приватная пауза, выбор источников звука и одна упаковка потока | Ключ, поиск и контекст гида |
+| Раздача звука | Приём от одного гида, очередь для каждого слушателя, QR-код группы, список подключений, завершение эфира | Срок действия приглашения и адрес сервера |
+| Обе роли | Текущая работа на одном телефоне | Звук передаётся в AudioBus без сетевого перехода |
+
+Сеть настраивает человек. Для двух телефонов выгодно включить точку доступа на устройстве раздачи. Гид передаёт ему одну копию потока. При раздаче Wi-Fi с телефона гида каждая копия для слушателя может пройти через точку доступа ещё раз. Внешний роутер также возможен при доступности устройств друг для друга. Текущая версия сервера принимает только локальных клиентов собственной точки доступа. Поддержка общей сети потребует отдельного выбора интерфейса и проверки доступа.
+
+* Run the relay as a separate foreground service within the same app. It needs no microphone or OpenAI key. Forward the packed blocks directly to AudioBus without transcoding.
 * Add a private one-time pairing QR for the publisher. Use a separate authenticated TLS channel pinned by that QR, with one active publisher and short reconnect credentials. Keep the existing listener server read-only. Never put publishing rights in the guest URL.
 * Fence packets by publisher generation and sequence, discard queued speech on reconnect or privacy pause, and send waiting heartbeats to guests if the publisher disappears. A new publisher must not inherit microphone sharing.
 * First measure with 1, 5 and 10 guests. Account for the extra Wi-Fi hop, the upstream radio on the hotspot, LAN isolation, power on both phones and the added latency. Both roles still depend on the hotspot. A second phone can reduce contention on the guide, but cannot repair poor mobile coverage.
@@ -51,7 +61,7 @@ Run `node live/bench_quality.cjs /path/to/speech.wav` with FFmpeg. It checks eve
 | Simulated two hours | Two points narrated once each, revisit skipped, two listeners attached across silence | Virtual clock, 3 s steps, real arrival logic and audio bus with synthetic frames. No two-hour radio, browser or battery run |
 | APK size | Build 150 was 234,046,401 bytes. Main 148 was 233,289,425 bytes. Difference +756,976 bytes (~0.32%) | Observed packages differ in build type and signing. This is an approximate comparison, with no attribution to a single dependency |
 
-Run `CHROMIUM=/usr/bin/chromium node live/bench_group.cjs` with FFmpeg and Playwright installed. Three paired trials use a synthetic 660 Hz tone paced in 100 ms chunks. Time runs from player start to first nonzero audio graph sample. MP3 uses a desktop encoder as a reference. Android MP3 encoding and Safari background behavior remain unvalidated. The startup delay justified trying PCM first. This costs about 257 kb/s of payload per active listener (about 2.57 Mb/s for ten), excluding network overhead. These are calculated rates. No measured phone latency or battery claims. If Safari suspends Web Audio, test a native media stream before committing to this transport.
+Run `CHROMIUM=/usr/bin/chromium node live/bench_group.cjs` with FFmpeg and Playwright installed. Three paired trials use a synthetic 660 Hz tone. Time runs from player start to the first nonzero audio graph sample. In a Chromium 156 desktop run the original 16 kHz PCM path took 775, 474 and 371 ms. The packed 24 kHz path took 703, 323 and 276 ms. This local startup test does not measure phone latency, battery use or steady-state delay. The MP3 numbers above are historical only.
 
 Reproduce browser checks with `live/test_walk.cjs` and `live/test_group.cjs` as in test-live.yml. The first uses a synthetic WebRTC peer. The second injects distinct local tracks into the actual sender/ontrack code. Android unit, lint and emulator commands are in android.yml and android-ui.yml. No paid keys or live model requests in these checks.
 

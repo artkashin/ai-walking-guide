@@ -148,6 +148,12 @@ async function guestTest(browser) {
     assert(await page.evaluate(()=>gain.gain.value===0));
     await page.waitForFunction(()=>playing.size>0 && [...playing].every(n=>n.buffer.getChannelData(0)[0]>.05),null,{timeout:5000});
     assert.equal(joins,2);
+    await page.evaluate(()=>ctx.suspend());
+    await page.waitForSelector('#resume',{state:'visible'});
+    assert(await page.evaluate(()=>playing.size===0 && muted));
+    await page.click('#resume');
+    await page.waitForFunction(()=>ctx.state==='running' && playing.size>0);
+    assert.equal(joins,2);
     await page.click('#leave');
     assert(await page.evaluate(()=>!ctx && playing.size===0 && document.body.scrollWidth<=320));
     await page.close();

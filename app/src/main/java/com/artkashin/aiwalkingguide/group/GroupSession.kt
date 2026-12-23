@@ -75,6 +75,7 @@ internal class GroupSession(
     val audio = AudioBus()
     private val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(24).also { SecureRandom().nextBytes(it) })
     @Volatile private var server: ServerSocket? = null
+    private var acceptor: Thread? = null
     @Volatile private var port = 0
     val listening get() = server != null
     private val started = clock()
@@ -97,15 +98,15 @@ internal class GroupSession(
             socket.bind(InetSocketAddress(network.ip, port), 12)
             port = socket.localPort
             server = socket
-            Thread({
+            acceptor = Thread({
                 try {
                     while (server === socket) dispatch(socket, socket.accept())
                 } catch (_: Exception) {
                     // Host checks the downstream again before reopening the port.
                 } finally {
-                    synchronized(this) { if (server === socket) suspendNetwork() }
+                    synchronized(this) { if (server === socket) detach() }
                 }
-            }, "group-accept").start()
+            }, "group-accept").also { it.start() }
             return true
         } catch (e: Exception) {
             server = null
@@ -114,8 +115,21 @@ internal class GroupSession(
         }
     }
 
-    @Synchronized fun suspendNetwork() {
-        val old = server ?: return
+    fun suspendNetwork() = awaitRelease(detach())
+
+    // Closing a socket wakes accept(), but the port can stay busy until it
+    // returns. Wait outside the dispatch lock before rebinding the same port.
+    private fun awaitRelease(thread: Thread?) {
+        if (thread == null || Thread.currentThread() === thread) return
+        try {
+            thread.join(250L)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    @Synchronized private fun detach(): Thread? {
+        val old = server ?: return null
         server = null
         runCatching { old.close() }
         sockets.forEach { (socket, member) ->
@@ -123,6 +137,7 @@ internal class GroupSession(
             runCatching { socket.close() }
         }
         sockets.clear()
+        return acceptor.also { acceptor = null }
     }
 
     fun start(): GroupSession {
@@ -214,12 +229,16 @@ internal class GroupSession(
         }
     }
 
-    @Synchronized override fun close() {
-        if (closed) return
-        closed = true
-        audio.attach(0, -1)
-        suspendNetwork()
-        workers.shutdownNow()
-        watchdog.shutdownNow()
+    override fun close() {
+        val thread = synchronized(this) {
+            if (closed) return
+            closed = true
+            audio.attach(0, -1)
+            detach().also {
+                workers.shutdownNow()
+                watchdog.shutdownNow()
+            }
+        }
+        awaitRelease(thread)
     }
 }

@@ -37,7 +37,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <div id="setup">
 <button id="start" disabled>Ввести ключ и начать</button>
 <small id="summary"></small>
-<small>Платный Live · голос $0,05/мин, видео $0,07/мин.</small>
+<small>Платный Live · голос $0,05/мин, видео $0,07/мин. При обрыве до трёх повторных подключений.</small>
 <button id="wake" disabled>Включить ожидание «Окей, Лайв»</button>
 <button id="auto" disabled>Начать автоэкскурсию</button>
 <small>У интересных мест в пределах 40 м гид сам откроет платный разговор.</small>
@@ -48,7 +48,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <label>Работа при блокировке<select id="pocket"><option value="on">Вкл.</option><option value="off">Выкл.</option></select></label>
 <small>Телефон отслеживает позицию в ожидании. Координаты передаются Live только во время разговора. Автоэкскурсии нужен GPS на телефоне даже при отключённой передаче.</small>
 <small>Данные прогулки включают маршрут, карточки и четыре последних обмена репликами. Сначала гид проверяет карточки. Поиск и оценка историй расходуют лимит подписки ChatGPT. Скажите «Останови поиск», чтобы завершить исследование. Во время поиска продолжается оплата Live.</small>
-<small>При обрыве сначала сохраняем сеанс. Если это невозможно, до трёх автоматических попыток нового платного вызова.</small>
+<small>При обрыве возможны до трёх попыток нового платного вызова. Платный сеанс можно завершить из уведомления.</small>
 <small>Текст разговоров и ссылки сохраняются на телефоне. Выберите реплики в истории, чтобы дополнить место или создать новое. Там же можно очистить историю. По голосовой команде «Выбери факты» реплики по теме и текст карточки передаются в ChatGPT по подписке.</small>
 <p id="keyNote">Проверяю ключ на телефоне…</p>
 <button id="forget" hidden>Удалить ключ</button>
@@ -77,7 +77,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 </div>
 </section>
 <div id="standby" hidden>
-<small id="standbyState"></small><small id="range"></small><p>Микрофон слушает на телефоне. Звук в OpenAI не отправляется. После команды дождитесь ответа и задайте вопрос.</p>
+<small id="standbyState"></small><small id="range"></small><p id="wakeHint">Микрофон слушает на телефоне. Звук в OpenAI не отправляется. После команды дождитесь ответа и задайте вопрос.</p>
 <button id="talkNow">Говорить сейчас</button>
 <button id="disarm" style="margin-top:12px">Выключить ожидание</button>
 </div>
@@ -242,7 +242,7 @@ function nextStop(id,raw) {
 }
 by('talkNow').onclick=()=>Walk.talkNow();
 function waiting(text,ready=true) {
-  by('talkNow').disabled=!ready;
+  by('wakeHint').hidden=by('talkNow').hidden=!ready;
   by('setup').hidden=true; by('standby').hidden=false;
   statusText(text);
 }
