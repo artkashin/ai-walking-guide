@@ -127,8 +127,7 @@ class LiveWalkActivity : ComponentActivity() {
     private fun hasLocation() = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED ||
         checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
     private val locationPermission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (!stopped && it[Manifest.permission.ACCESS_FINE_LOCATION] == true) arm()
-        else page.evaluateJavascript("statusText('Разрешите точную геолокацию в настройках Android или отключите автоэкскурсию и GPS.')",null)
+        arm(requestLocation = false)
     }
     private fun freshPosition(): Position? {
         val state = guide.state.value
@@ -200,11 +199,10 @@ class LiveWalkActivity : ComponentActivity() {
     private fun now() = android.os.SystemClock.elapsedRealtime()
     private var monitor: Job? = null
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed && !stopped) askKey() else notificationHint()
-    }
-
-    private fun notificationHint() {
-        page.evaluateJavascript("statusText('Разрешите уведомления для управления фоновым сеансом или снимите флажок фонового режима.')", null)
+        if (!stopped) {
+            background = allowed && LiveAudioService.notificationsAvailable(this)
+            askKey()
+        }
     }
 
     private fun thermalLevel(): Int = if (Build.VERSION.SDK_INT >= 29)
@@ -299,16 +297,24 @@ class LiveWalkActivity : ComponentActivity() {
         }
     }
 
-    private fun arm() {
+    private fun arm(requestLocation: Boolean = true) {
         if (armed || stopped || isFinishing) return
-        if (needsLocation && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
-            locationPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION))
-            return
+        if (needsLocation) {
+            val enabled = androidx.core.location.LocationManagerCompat.isLocationEnabled(getSystemService(android.location.LocationManager::class.java))
+            val precise = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
+            if (requestLocation && enabled && !precise) {
+                locationPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION))
+                return
+            }
+            if (!enabled || !precise) {
+                if (autoTour) {
+                    page.evaluateJavascript("statusText('Для автоэкскурсии нужен точный GPS. Разрешите геолокацию в Android или нажмите «Включить ожидание» для разговора.')",null)
+                    return
+                }
+                sendGps = false
+            }
         }
-        if (needsLocation && !androidx.core.location.LocationManagerCompat.isLocationEnabled(getSystemService(android.location.LocationManager::class.java))) {
-            page.evaluateJavascript("statusText('Включите геолокацию Android или отключите автоэкскурсию и GPS.')",null)
-            return
-        }
+        page.evaluateJavascript("activeOptions($sendGps,$background)",null)
         arrivals=LiveArrivals()
         reviewRequired=guide.state.value.planEnabled
         trackingWalk=guide.state.value.active
@@ -791,7 +797,8 @@ class LiveWalkActivity : ComponentActivity() {
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else if (pocket && !LiveAudioService.notificationsAvailable(this@LiveWalkActivity)) {
-                notificationHint()
+                background = false
+                askKey()
             } else askKey()
         }
 

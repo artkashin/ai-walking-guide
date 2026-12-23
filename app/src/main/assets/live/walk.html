@@ -13,8 +13,12 @@ button,input{font:inherit;color:inherit}button{border:0;min-height:48px;border-r
 button:disabled{opacity:.55}button:not(:disabled):active{transform:scale(.98)}
 #back{background:none;padding:0 6px}#start,#camera,#stop,#retry,#cancelRetry{width:100%;margin-top:12px}
 #start,#retry{background:#104c40;color:#fff}#stop,#cancelRetry{background:#8c3022;color:#fff}
-input[type=checkbox]{width:21px;height:21px;accent-color:#104c40;flex-shrink:0}
-label.check{display:flex;gap:10px;align-items:center;margin-top:16px}
+#auto{width:100%;margin-top:16px}
+#setup small{margin:6px 0}
+#settings{margin:14px 0;border-block:1px solid #d5dfd6}
+#settings summary{font-weight:600;font-size:16px}
+#settings label{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:6px 0}
+select{font:inherit;min-height:48px;color:inherit;background:#fff;border:1px solid #77918a;border-radius:12px;padding:8px}
 #status{background:#eee9d9;padding:14px;border-radius:14px;overflow-wrap:anywhere}
 #meter{font:600 24px/1.6 monospace}video{width:100%;max-height:36vh;border-radius:16px;background:#123d35}
 summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
@@ -24,11 +28,38 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <body><main>
 <header><button id="back">‹ К гиду</button><span>GPT-Live 1.2</span></header>
 <h1>Окей, Лайв</h1>
-<p role="status" id="status">Выберите автоэкскурсию или позовите гида фразой «Окей, Лайв».</p>
+<p role="status" id="status">Включите ожидание и скажите «Окей, Лайв».</p>
 <div id="recovery" hidden>
 <small>Микрофон и камера отключены. Новый разговор оплачивается отдельно. Расход предыдущего сеанса может быть не подтверждён.</small>
 <button id="retry">Подключиться сейчас</button>
 <button id="cancelRetry">Завершить Live</button>
+</div>
+<div id="setup">
+<button id="start" disabled>Ввести ключ</button>
+<small id="summary"></small>
+<small>Платный Live по команде · голос $0,05/мин, видео $0,07/мин.</small>
+<button id="auto" disabled>Начать автоэкскурсию</button>
+<small>У интересных мест в пределах 40 м гид сам откроет платный разговор.</small>
+<details id="settings"><summary>Настройки Live</summary>
+<label>Передавать координаты Live<select id="gps"><option value="on">Вкл.</option><option value="off">Выкл.</option></select></label>
+<label>Данные прогулки<select id="places"><option value="on">Вкл.</option><option value="off">Выкл.</option></select></label>
+<label>Поиск через ChatGPT<select id="web"><option value="on">Вкл.</option><option value="off">Выкл.</option></select></label>
+<label>Работа при блокировке<select id="pocket"><option value="on">Вкл.</option><option value="off">Выкл.</option></select></label>
+<small>Телефон отслеживает позицию в ожидании. Координаты передаются Live только во время разговора. Автоэкскурсии нужен GPS на телефоне даже при отключённой передаче.</small>
+<small>Данные прогулки включают маршрут, карточки и четыре последних обмена репликами. Сначала гид проверяет карточки. Поиск и оценка историй расходуют лимит подписки ChatGPT. Скажите «Останови поиск», чтобы завершить исследование. Во время поиска продолжается оплата Live.</small>
+<small>После обрыва связи возможна одна автоматическая попытка нового платного вызова.</small>
+<small>Текст разговоров и ссылки сохраняются на телефоне. Выберите реплики в истории, чтобы дополнить место или создать новое. Там же можно очистить историю. По голосовой команде «Выбери факты» реплики по теме и текст карточки передаются в ChatGPT по подписке.</small>
+<p id="keyNote">Проверяю ключ на телефоне…</p>
+<button id="forget" hidden>Удалить ключ</button>
+<details id="help"><summary>Как получить ключ</summary>Откройте platform.openai.com/api-keys в браузере телефона. Создайте отдельный ключ с коротким сроком действия. Проверьте баланс API. Скопируйте ключ до запуска и очистите буфер обмена после вставки.</details>
+</details>
+<div id="searchOptions">
+<button id="checkWeb">Проверить веб-поиск</button>
+<small>Один запрос по подписке без запуска Live.</small>
+<small id="checkResult" role="status"></small>
+</div>
+<button id="history" style="margin-top:12px">История Live</button>
+
 </div>
 <section id="group">
 <button id="groupStart">Слушать группой</button>
@@ -44,33 +75,8 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 Во время разговора скажите «Только голос гида», «Сколько человек подключено?», «Приватный разговор», «Вернись к группе» или «Выключи трансляцию». Дождитесь подтверждения приватного режима, прежде чем говорить о личном. Возврат к группе завершит текущий разговор. Скажите «Окей, Лайв» для нового.</details>
 </div>
 </section>
-<div id="setup">
-<button id="history">История Live</button>
-<small>Текст разговоров и ссылки сохраняются на телефоне. Выберите реплики в истории, чтобы дополнить место или создать новое. Там же можно очистить историю. По голосовой команде «Выбери факты» реплики по теме и текст карточки передаются в ChatGPT по подписке.</small>
-<p id="keyNote">Проверяю ключ на телефоне…</p>
-<button id="forget" hidden>Удалить ключ</button>
-<details id="help"><summary>Как получить ключ</summary>Откройте platform.openai.com/api-keys в браузере телефона. Создайте отдельный ключ с коротким сроком действия. Проверьте баланс API. Скопируйте ключ до запуска и очистите буфер обмена после вставки.</details>
-<label class="check"><input type="checkbox" id="auto">Автоэкскурсия · рассказывать без команды</label>
-<small>Телефон использует точный GPS. При доступной подписке ChatGPT заранее оценивает карточки в пределах 120 м и расходует лимит подписки. Для выбранной истории в пределах 40 м открывается платный разговор Live с микрофоном. Без подписки гид использует местные карточки.</small>
-<label class="check"><input type="checkbox" id="places" checked>Подключить данные прогулки</label>
-<small>Live получает карточки, цели маршрута и место рядом. Live и ChatGPT по подписке учитывают тему, интересы и фрагменты четырёх последних реплик с ответами до конца прогулки. Координаты включаются отдельно.</small>
-<label class="check"><input type="checkbox" id="gps">Отслеживать прогулку по GPS</label>
-<small>Пока Live включён, телефон следит за положением даже между разговорами. Во время разговора Live получает координаты, точность, направление движения и ориентиры до 40 м. Работает и без автоэкскурсии.</small>
-<label class="check"><input type="checkbox" id="web">Искать в интернете через подписку ChatGPT</label>
-<small>Сначала гид проверяет карточки. Если ответа нет или вы просите обновить информацию, ChatGPT ищет на трёх языках и уточняет запросы. Поиск расходует лимит подписки. Во время поиска продолжается оплата Live.</small>
-<div id="searchOptions" hidden>
-<small>Скажите «Останови поиск», чтобы продолжить разговор без поиска.</small>
-<button id="checkWeb">Проверить веб-поиск</button>
-<small>Один запрос про зоопарк Оденсе через подписку, без GPS, микрофона и платного Live.</small>
-<small id="checkResult" role="status"></small>
-</div>
-<label class="check"><input type="checkbox" id="pocket" checked>Слушать и при блокировке экрана</label>
-<small id="payment">API по команде · голос $0,05/мин, видео $0,07/мин.</small>
-<small>При обрыве разговора Live попробует восстановить связь. Если понадобится новый платный сеанс, будет одна автоматическая попытка после возврата сети.</small>
-<button id="start" disabled>Ввести ключ</button>
-</div>
 <div id="standby" hidden>
-<small id="range"></small><p>Микрофон слушает на телефоне. Звук в OpenAI не отправляется. После команды дождитесь ответа и задайте вопрос.</p>
+<small id="standbyState"></small><small id="range"></small><p>Микрофон слушает на телефоне. Звук в OpenAI не отправляется. После команды дождитесь ответа и задайте вопрос.</p>
 <button id="disarm">Выключить ожидание</button>
 </div>
 <div id="call" hidden>
@@ -97,6 +103,23 @@ let groupTap=null, groupConfig=null;
 for(const action of ['Start','Invite','Test','Pause','Voice','Stop']) {
   by('group'+action).onclick=()=>Walk.group(action);
 }
+const enabled=name=>by(name).value==='on' && !by(name).disabled;
+function showOptions() {
+  const options=[enabled('gps')?'Координаты в Live':'Без передачи координат',
+    enabled('places')?'данные прогулки':'',enabled('web')?'поиск по подписке':'',enabled('pocket')?'работа в фоне':''];
+  by('summary').textContent=options.filter(Boolean).join(' · ');
+  by('searchOptions').hidden=!enabled('web');
+}
+for(const name of ['places','gps','web','pocket']) by(name).onchange=showOptions;
+showOptions();
+let gpsAvailable=true,backgroundAvailable=true;
+function activeOptions(gps,background) {
+  gpsAvailable=gps;
+  backgroundAvailable=background;
+  by('standbyState').textContent=[gps?'GPS на телефоне · в Live только при разговоре':
+    enabled('gps')?'Нет точного GPS · разговор доступен':'Передача GPS выключена',
+    background?'':'Только при открытом экране'].filter(Boolean).join(' · ');
+}
 function groupStatus(mode,text) {
   by('groupHint').textContent=text;
   by('groupStart').hidden=!!mode;
@@ -106,8 +129,10 @@ function groupStatus(mode,text) {
   by('groupVoice').textContent=mode==='mixed'?'Только голос гида':'Добавить мой голос';
   for(const name of ['places','gps']) {
     by(name).disabled=!!mode;
-    if(mode) by(name).checked=false;
+    if(mode) by(name).value='off';
   }
+  showOptions();
+  if(mode) by('standbyState').textContent='Личные данные и координаты не передаются';
 }
 function detachGroup() {
   const tap=groupTap;
@@ -194,16 +219,10 @@ function webCheckDone(text) {
   by('checkWeb').disabled=false;
   by('checkResult').textContent=text;
 }
-by('web').onchange=()=>{by('searchOptions').hidden=!by('web').checked};
 by('history').onclick=()=>Walk.history();
 by('savePlace').onclick=()=>Walk.savePlace();
 by('forget').onclick = () => { if (!current) Walk.forgetKey() };
 function tourHint(text) { by('range').textContent=text }
-by('auto').onchange=()=>{
-  by('payment').textContent='Платный API '+(by('auto').checked?'при каждом приближении к новому месту и по команде':'по команде')+'. Голос $0,05/мин, видео $0,07/мин.';
-  tourHint('');
-  validate();
-};
 function nextStop(id,raw) {
   const s=current;
   if(!s || !same(s) || s.id!==id || !s.started) return;
@@ -243,18 +262,22 @@ function disarmed(text) {
   validate(); statusText(text);
 }
 by('disarm').onclick=()=>Walk.disarm();
+function gpsLabel() {
+  if(!enabled('gps')) return 'Передача GPS выключена';
+  return gpsAvailable?'GPS · жду свежую позицию':'Нет точного GPS · разговор доступен';
+}
 function gpsUpdate(id,raw) {
   const s=current;
   if(!s || !same(s) || s.id!==id) return;
   const data=JSON.parse(raw);
-  if(!by('gps').checked && data.current_location) return;
-  if(!by('gps').checked && !by('places').checked) return;
+  if((!gpsAvailable || !enabled('gps')) && data.current_location) return;
+  if(!enabled('gps') && !enabled('places')) return;
   const p=data.current_location;
   const places=data.nearby?.length ? data.nearby : data.nearest?[{title:data.nearest,distance_m:data.distance_m}]:[];
   const near=places.map(place=>place.title+' · '+place.distance_m+' м').join(' · ');
   s.position=data;
   by('gpsStatus').textContent=[p?'GPS · ±'+p.accuracy_m+' м · '+(p.age_s||0)+' с назад':
-      by('gps').checked?'GPS · жду свежую позицию':'Передача GPS выключена',near].filter(Boolean).join(' · ');
+      gpsLabel(),near].filter(Boolean).join(' · ');
   if(!data.nearest || by('landmark').textContent!==data.nearest) by('landmark').textContent='';
   if(s.started) {
     // Split large non-Latin landmark lists to respect the Live append limit.
@@ -377,7 +400,7 @@ function returnToStandby(reason) {
   endWalk(reason);
 }
 function validate() {
-  by('start').disabled = !keyReady || !!current;
+  by('auto').disabled = by('start').disabled = !keyReady || !!current;
 }
 function send(s, type, content, delegation_id = null) {
   if(current!==s || s.dc.readyState !== 'open') return false;
@@ -591,12 +614,15 @@ async function answer(id,sdp,error,networkError=false) {
 function startDenied() {
   statusText('Остановите другой голосовой режим, ответ на вопрос или GPS-реплей.');
 }
-by('start').onclick = () => {
+by('start').onclick=()=>requestWalk(false);
+by('auto').onclick=()=>requestWalk(true);
+function requestWalk(auto) {
   validate();
   if(by('start').disabled) return;
   if(!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return statusText('Обновите Android System WebView.');
-  Walk.requestStart(by('pocket').checked,by('places').checked,by('web').checked,by('gps').checked,by('auto').checked);
-};
+  tourHint('');
+  Walk.requestStart(enabled('pocket'),enabled('places'),enabled('web'),enabled('gps'),auto);
+}
 async function beginWalk(id,arrivalTitle='') {
   if(current) return Walk.done(id,false);
   clearRecovery();
@@ -614,9 +640,9 @@ async function beginWalk(id,arrivalTitle='') {
     return disarmed('Не удалось запустить WebRTC. Проверьте Android System WebView.');
   }
   by('landmark').textContent=arrivalTitle;
-  const s = current = {pc,id,arrivalTitle,pocket:by('pocket').checked,lastSpeech:0,lastCue:0,share:by('places').checked,seen:new Set(),next:8,videoMs:0,dc};
-  by('webStatus').textContent=by('web').checked?'Веб-поиск через ChatGPT включён':'Веб-поиск выключен';
-  by('gpsStatus').textContent=by('gps').checked?'GPS · жду свежую позицию':'Передача GPS выключена';
+  const s = current = {pc,id,arrivalTitle,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
+  by('webStatus').textContent=enabled('web')?'Веб-поиск через ChatGPT включён':'Веб-поиск выключен';
+  by('gpsStatus').textContent=gpsLabel();
   by('mode').textContent = s.pocket ? 'После 30 секунд тишины или «Стоп Лайв» вернусь в ожидание. Кнопка завершения выключает и микрофон.' : 'При блокировке экрана сеанс завершится.';
   by('call').hidden = false; by('setup').hidden = true;
   by('meter').textContent='00:00'; by('cost').textContent='≈ $0,00';
