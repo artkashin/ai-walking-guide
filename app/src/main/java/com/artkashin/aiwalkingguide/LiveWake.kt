@@ -20,9 +20,12 @@ internal object WakePhrase {
     const val grammar = """["окей лайв","окей лайф","[unk]"]"""
     fun matches(result: JSONObject): Boolean {
         val words = result.optJSONArray("result") ?: return false
-        if (words.length() != 2) return false
-        val first = words.optJSONObject(0) ?: return false
-        val second = words.optJSONObject(1) ?: return false
+        // Vosk can include one leading/trailing noise token outdoors.
+        val offset = if (words.optJSONObject(0)?.optString("word") == "[unk]") 1 else 0
+        val end = words.length() - if (words.optJSONObject(words.length()-1)?.optString("word") == "[unk]") 1 else 0
+        if (end-offset != 2) return false
+        val first = words.optJSONObject(offset) ?: return false
+        val second = words.optJSONObject(offset+1) ?: return false
         return first.optString("word") == "окей" && second.optString("word") in setOf("лайв","лайф") &&
             first.optDouble("conf",0.0) >= 0.75 && second.optDouble("conf",0.0) >= 0.68 &&
             second.optDouble("end",0.0) - first.optDouble("start",0.0) in 0.32..2.0
@@ -72,6 +75,7 @@ internal class LiveWake(private val app: Context) {
             Model(modelPath().path).use { model ->
                 Recognizer(model,16000f,WakePhrase.grammar).use { recognizer ->
                     recognizer.setWords(true)
+                    recognizer.setEndpointerMode(Recognizer.EndpointerMode.SHORT)
                     ensureActive()
                     check(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
                     val min = AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
@@ -82,7 +86,7 @@ internal class LiveWake(private val app: Context) {
                         recorder.startRecording()
                         check(recorder.recordingState==AudioRecord.RECORDSTATE_RECORDING)
                         withContext(Dispatchers.Main) { ready() }
-                        val frame = ShortArray(2400)
+                        val frame = ShortArray(960)
                         while (isActive) {
                             val count = recorder.read(frame,0,frame.size)
                             check(count>0)

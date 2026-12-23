@@ -7,7 +7,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveRecoveryTest {
-    @Test fun oneReplacementAfterValidatedInternetAndNoSecondChargeOnFlapping() {
+    @Test fun backoffOnFlappingAndOnlyOnePendingCall() {
         val link = LiveRecovery()
         link.lost(7,true,1000L)
         assertEquals(WAIT_GRACE,link.decide(7,1500L,true,false))
@@ -15,7 +15,7 @@ class LiveRecoveryTest {
         assertEquals(CONNECT,link.decide(7,13000L,true,false))
         assertNull(link.decide(7,13000L,true,true))
         link.lost(8,true,16000L)
-        assertEquals(MANUAL,link.decide(8,21000L,true,false))
+        assertEquals(WAIT_GRACE,link.decide(8,21000L,true,false))
         assertNull(link.decide(7,23000L,true,true))
         assertEquals(CONNECT,link.decide(8,24000L,true,true))
         assertNull(link.decide(8,25000L,true,true))
@@ -29,13 +29,30 @@ class LiveRecoveryTest {
         assertEquals(CONNECT,link.decide(1,7000L,true,true))
         link.reset()
         link.lost(2,true,100)
-        assertEquals(MANUAL,link.decide(2,90100L,true,false))
+        assertEquals(MANUAL,link.decide(2,180100L,true,false))
         link.reset()
         assertFalse(link.waiting)
         assertNull(link.decide(2,92000L,true,true))
         link.lost(3,true,93000L)
         assertEquals(CONNECT,link.decide(3,93100L,true,true))
         assertNull(link.decide(3,97000L,true,false))
+    }
+
+    @Test fun handshakeRetriesAreBoundedAndOnlyStableCallsRenewTheBudget() {
+        val link = LiveRecovery()
+        for (i in 0..2) {
+            val t = 20_000L*i
+            link.lost(i+1,true,t)
+            val due = t+(3_000L shl i)
+            assertEquals(WAIT_GRACE,link.decide(i+1,due-1,true,false))
+            assertEquals(CONNECT,link.decide(i+1,due,true,false))
+            assertFalse(link.replacement)
+        }
+        link.lost(4,true,61_000L,60_000L)
+        assertTrue(link.replacement)
+        assertEquals(MANUAL,link.decide(4,90_000L,true,false))
+        link.lost(5,true,160_000L,99_000L)
+        assertEquals(CONNECT,link.decide(5,163_000L,true,false))
     }
 
     @Test fun recoveryAcknowledgesWithoutRestartingTheLastStory() {
