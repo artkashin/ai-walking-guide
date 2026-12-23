@@ -46,6 +46,7 @@ internal class GroupHost(
     private var epoch = 0
     private var call = 0
     private var mode = ""
+    private var repairs = 0
     private var joinedAt = 0L
     private var previous = ""
     @Volatile private var session: GroupSession? = null
@@ -96,6 +97,7 @@ internal class GroupHost(
             else -> "Только гид"
         }
         val state = when {
+            !server.listening -> " · жду прежнюю точку доступа и IP для возврата по той же ссылке"
             checkSound?.isActive == true -> " · проверка звука"
             call == 0 || mode == "private" -> " · ожидание"
             SystemClock.elapsedRealtime() - maxOf(server.audio.lastFrame,joinedAt) > 4000 -> " · нет звука от Live, откройте экран"
@@ -218,11 +220,24 @@ internal class GroupHost(
                 watching = scope.launch {
                     while (session === server) {
                         delay(1000)
-                        val available = withContext(Dispatchers.IO) { network in snapshot().choices }
-                        if (session !== server) break
-                        if (!available || server.closed || hot()) {
-                            stop(if (hot()) "Нагрев телефона. Трансляция остановлена." else "Сеть изменилась или ссылка истекла. Создайте новый QR-код.")
+                        if (server.closed || hot()) {
+                            stop(if (hot()) "Нагрев телефона. Трансляция остановлена." else "Время действия ссылки истекло.")
                             break
+                        }
+                        withContext(Dispatchers.IO) {
+                            val available = runCatching { network in snapshot().choices }.getOrDefault(false)
+                            if (!available) server.suspendNetwork()
+                            else if (!server.listening) runCatching { server.restore() }
+                            Unit
+                        }
+                        if (session !== server) break
+                        if (call != 0 && mode != "private" && checkSound?.isActive != true) {
+                            val last = server.audio.lastFrame
+                            if (last > joinedAt) repairs = 0
+                            if (SystemClock.elapsedRealtime() - maxOf(last, joinedAt) > 4500 && repairs < 3) {
+                                repairs++
+                                attach(call)
+                            }
                         }
                         if (audioManager.mode == AudioManager.MODE_IN_CALL && mode != "private") pause(true)
                         refresh()
@@ -293,6 +308,7 @@ internal class GroupHost(
     }
 
     fun attach(id: Int) {
+        if (call != id) repairs = 0
         call = id
         val server = session ?: return
         checkSound?.cancel()
@@ -305,13 +321,13 @@ internal class GroupHost(
 
     fun frame(id: Int, generation: Int, encoded: String) {
         val server = session ?: return
-        if (id <= 0 || server.closed || server.audio.generation != generation || encoded.length != 4268) return
+        if (id <= 0 || server.closed || server.audio.generation != generation || encoded.length !in 72..3204) return
         val pcm = try { Base64.getDecoder().decode(encoded) } catch (_: IllegalArgumentException) { return }
         server.audio.publish(id,generation,pcm,SystemClock.elapsedRealtime())
     }
 
     fun failure(generation: Int) {
-        if (enabled && generation == epoch) stop("WebView не передаёт звук. Обновите Android System WebView.")
+        if (enabled && generation == epoch) status("Восстанавливаю передачу звука группе…")
     }
 
     private fun pause(value: Boolean) {

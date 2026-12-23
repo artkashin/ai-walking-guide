@@ -57,7 +57,14 @@ class GroupHostTest {
                 }
                 until { group.enabled }
                 live.set(false)
-                until { !group.enabled }
+                val field = GroupHost::class.java.getDeclaredField("session").apply { isAccessible = true }
+                val session = field.get(group) as GroupSession
+                val url = session.url
+                until { group.enabled && !session.listening }
+                live.set(true)
+                until { group.enabled && session.listening }
+                assertSame(session,field.get(group))
+                assertEquals(url,session.url)
             } finally { scenario.onActivity { group.stop() } }
         }
     }

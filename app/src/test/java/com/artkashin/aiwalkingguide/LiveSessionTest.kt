@@ -86,7 +86,19 @@ class LiveSessionTest {
         assertTrue(WakePhrase.matches(sample("лайф",0.79)))
         assertFalse(WakePhrase.matches(sample("лайв",0.51)))
         assertFalse(WakePhrase.matches(sample("гид",1.0)))
+        val alternatives = org.json.JSONArray(WakePhrase.grammar)
+        for (i in 0 until alternatives.length()) {
+            val word = alternatives.getString(i).substringAfter(' ')
+            assertEquals(word=="лайф",WakePhrase.matches(sample(word,1.0)))
+        }
         assertFalse(WakePhrase.matches(JSONObject()))
+        val words = sample("лайв",0.9).getJSONArray("result")
+        val noise = JSONObject().put("word","[unk]")
+        fun heard(vararg tokens: Any) = WakePhrase.matches(JSONObject().put("result",org.json.JSONArray(tokens.toList())))
+        assertTrue(heard(noise,words[0],words[1],noise))
+        assertFalse(heard(words[0],noise,words[1]))
+        assertFalse(heard(noise,words[1]))
+        assertFalse(heard(words[0],words[1],words[1]))
     }
 
     @Test fun routeAndCatalogueWithoutCoordinates() {

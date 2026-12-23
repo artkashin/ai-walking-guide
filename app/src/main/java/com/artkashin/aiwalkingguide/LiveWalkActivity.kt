@@ -75,6 +75,9 @@ class LiveWalkActivity : ComponentActivity() {
     private var prompt: AlertDialog? = null
     private var pendingKey: CharArray? = null
     private val recovery = LiveRecovery()
+    private var immediate = false
+    private var interrupted = false
+    private val network by lazy { LiveNetwork(this) { checkLink() } }
     internal val recovering get() = recovery.waiting
     private var recoveryHint = ""
     private var sequence = 0
@@ -226,6 +229,7 @@ class LiveWalkActivity : ComponentActivity() {
         arrivalCard=null
         links=emptySet()
         placeCommandHandled=false
+        interrupted=false
         readyAt=0L
         arrivals.resetFixes()
         sentGpsAt=0L
@@ -250,6 +254,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun clearAttempt() {
         recovery.reset()
+        network.stop()
         group.stop()
         armed = false
         selection.reset()
@@ -308,7 +313,7 @@ class LiveWalkActivity : ComponentActivity() {
             }
             if (!enabled || !precise) {
                 if (autoTour) {
-                    page.evaluateJavascript("statusText('Для автоэкскурсии нужен точный GPS. Разрешите геолокацию в Android или нажмите «Включить ожидание» для разговора.')",null)
+                    page.evaluateJavascript("statusText('Для автоэкскурсии нужен точный GPS. Разрешите геолокацию в Android или нажмите «Начать разговор».')",null)
                     return
                 }
                 sendGps = false
@@ -319,7 +324,7 @@ class LiveWalkActivity : ComponentActivity() {
         reviewRequired=guide.state.value.planEnabled
         trackingWalk=guide.state.value.active
         armed = true
-        page.evaluateJavascript("waiting('Загружаю локальное распознавание…')", null)
+        page.evaluateJavascript("waiting('Запускаю голосовой режим…',false)", null)
         if (!background) audioReady() else try {
             LiveAudioService.start(this)
         } catch (_: Exception) {
@@ -340,6 +345,7 @@ class LiveWalkActivity : ComponentActivity() {
                     page.evaluateJavascript("waiting("+JSONObject.quote(text)+")", null)
                 }
                 ensureActive()
+                wakeJob = null
                 openTurn(null)
             } catch (e: CancellationException) {
                 throw e
@@ -359,7 +365,7 @@ class LiveWalkActivity : ComponentActivity() {
             return
         }
         // Keep the walk and the foreground service. Release everything owned by this connection.
-        recovery.lost(id,transport && readyAt != 0L && !group.privatePause,now())
+        recovery.lost(id,transport && !group.privatePause,now(),readyAt)
         recoveryHint = ""
         selection.interrupt()
         endTurn()
@@ -370,12 +376,7 @@ class LiveWalkActivity : ComponentActivity() {
     private fun retryConnection(id: Int, manual: Boolean = false) {
         if (!armed || !recovering || id != recovery.id || stopped || ending || isFinishing ||
             activeId != 0 || starting?.isActive == true) return
-        val online = runCatching {
-            val cm = getSystemService(android.net.ConnectivityManager::class.java)
-            val net = cm.getNetworkCapabilities(cm.activeNetwork)
-            net != null && net.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                (manual || net.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
-        }.getOrDefault(false)
+        val online = network.online(manual)
         val message = when (recovery.decide(id,now(),online,manual)) {
             null -> return
             LiveRecovery.Action.WAIT_NETWORK -> "Связь потеряна. Жду интернет для автоматического подключения."
@@ -401,7 +402,8 @@ class LiveWalkActivity : ComponentActivity() {
         val recognizer = wakeJob
         starting = lifecycleScope.launch {
             try {
-                if (place!=null) recognizer?.cancelAndJoin()
+                recognizer?.cancelAndJoin()
+                wakeJob=null
                 val secret = withContext(Dispatchers.IO) { LiveKeyStore.read(applicationContext) }
                 ensureActive()
                 if (!armed || stopped) return@launch
@@ -577,12 +579,13 @@ class LiveWalkActivity : ComponentActivity() {
         }
         val pad = (24 * resources.displayMetrics.density).toInt()
         val dialog = AlertDialog.Builder(this).setTitle("Ключ проекта OpenAI")
-            .setMessage("Гид сохранит ключ на этом телефоне в зашифрованном виде и включит локальное ожидание команды. Оплата Live начнётся при срабатывании выбранного режима. На разблокированном телефоне ключ можно использовать без повторного ввода.")
+            .setMessage("Ключ сохранится на телефоне в зашифрованном виде. На разблокированном телефоне его можно использовать без повторного ввода. " +
+                if (immediate) "Платный разговор начнётся сразу." else "Ожидание работает локально. Разговор Live оплачивается отдельно.")
             .setView(android.widget.FrameLayout(this).apply {
                 setPadding(pad, 0, pad, 0)
                 addView(field)
             })
-            .setNegativeButton("Отмена", null).setPositiveButton("Сохранить и слушать", null).create()
+            .setNegativeButton("Отмена", null).setPositiveButton(if (immediate) "Сохранить и начать" else "Сохранить и слушать", null).create()
         prompt = dialog
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnDismissListener {
@@ -781,13 +784,14 @@ class LiveWalkActivity : ComponentActivity() {
 
         @JavascriptInterface fun forgetKey() = runOnUiThread { confirmForget() }
 
-        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean) = runOnUiThread {
+        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean, now: Boolean) = runOnUiThread {
             if (armed || !visible || stopped || activeId != 0 || keyBusy || prompt != null) return@runOnUiThread
             if (thermalLevel() >= 3) {
                 page.evaluateJavascript("statusText('Сильный нагрев. Дайте телефону остыть перед запуском.')", null)
                 return@runOnUiThread
             }
             cancelProbe()
+            immediate = now && !auto
             autoTour = auto
             sendGps = location && !group.enabled
             share = places && !group.enabled
@@ -800,6 +804,17 @@ class LiveWalkActivity : ComponentActivity() {
                 background = false
                 askKey()
             } else askKey()
+        }
+
+        @JavascriptInterface fun talkNow() = runOnUiThread {
+            if (visible && armed && !recovering && monitor?.isActive == true) openTurn(null)
+        }
+
+        @JavascriptInterface fun interrupted(id: Int, value: Boolean) = runOnUiThread {
+            if (id == activeId && id != 0 && !ending) {
+                this@LiveWalkActivity.interrupted = value
+                if (!value) lastSpeech = now()
+            }
         }
 
         @JavascriptInterface fun offer(id: Int, sdp: String) {
@@ -834,12 +849,23 @@ class LiveWalkActivity : ComponentActivity() {
         }
     }
 
+    private fun checkLink(level: Int = thermalLevel()) {
+        if (!armed || ending || stopped) return
+        if (recovering) retryConnection(recovery.id)
+        else if (activeId != 0) {
+            val timeout = readyAt == 0L && now()-lastSpeech >= 40000
+            page.evaluateJavascript("livePulse($level,$activeId," + network.online(true) + ",$timeout)", null)
+        }
+    }
+
     internal fun audioReady() {
         if (!armed || stopped) return stopLive("Откройте Live для запуска")
+        if (monitor?.isActive == true) return
         promoted = background
         if (autoTour) guide.liveTour(true)
         if (needsLocation) tracker.start()
-        waitForWake()
+        network.start()
+        if (immediate) openTurn(null) else waitForWake()
         monitor = lifecycleScope.launch {
             while (isActive) {
                 val level=thermalLevel()
@@ -851,11 +877,10 @@ class LiveWalkActivity : ComponentActivity() {
                     delay(1000L)
                     continue
                 }
-                if (autoTour) detectArrival()
-                if (activeId != 0 && !ending) {
-                    page.evaluateJavascript("livePulse($level)", null)
+                checkLink(level)
+                if (autoTour && !interrupted) detectArrival()
+                if (activeId != 0 && !ending && !interrupted) {
                     if (sendGps || share) gpsUpdate()
-                    if (readyAt==0L && now()-lastSpeech>=40000) return@launch stopLive("Нет подтверждения от сервера")
                     if (readyAt!=0L && now()-lastSpeech >= 30000 && lookup?.isActive != true) standby("Пауза 30 секунд")
                 }
                 delay(if (activeId == 0) 3500L else 1500L)

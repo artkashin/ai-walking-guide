@@ -17,8 +17,11 @@ const path = require('node:path');
     await page.addInitScript(()=>{
       window.losses=[]; window.calls=[]; window.finished=[]; window.manual=[];
       window.Walk={
+        requestStart(...args){window.startFlags=args},
+        talkNow(){window.direct=true},
+        interrupted(id,blocked){window.blocked=blocked},
         offer(id){calls.push(id)}, connected(){},
-        lost(id){losses.push(id)},
+        lost(id,transport){losses.push(id);window.retryable=transport},
         retry(id){manual.push(id)},
         done(id,resume){finished.push([id,resume])},
         disarm(){window.disarmed('Остановлено')}
@@ -37,13 +40,24 @@ const path = require('node:path');
       },id);
       assert(await page.isEnabled('#stop'));
     }
+    await page.click('#wake');
+    assert.deepEqual(await page.evaluate(()=>startFlags.slice(-2)),[false,false]);
+    await page.click('#start');
+    assert.deepEqual(await page.evaluate(()=>startFlags.slice(-2)),[false,true]);
+    await page.evaluate(()=>waiting('Ожидание'));
+    await page.click('#talkNow');
+    assert(await page.evaluate(()=>direct));
     await start(1);
     await page.evaluate(()=>{window.first=current; state('disconnected')});
     assert.equal(await page.evaluate(()=>current===first && !first.closing),true,'temporary loss must not end the call');
     await page.evaluate(()=>state('connected'));
     assert.match(await page.innerText('#status'),/восстановлена/);
     assert.deepEqual(await page.evaluate(()=>[calls,losses,finished]),[[1],[],[]]);
-    await page.evaluate(()=>{state('disconnected'); current.lostAt=performance.now()-10000; livePulse(0)});
+    await page.evaluate(()=>{livePulse(0,1,false);current.lostAt=performance.now()-12000;livePulse(0,1,false)});
+    assert(await page.evaluate(()=>blocked && current===first && first.mic.getTracks()[0].readyState==='live'));
+    await page.evaluate(()=>{livePulse(0,1,true);livePulse(0,999,false,true)});
+    assert(await page.evaluate(()=>!blocked && current===first && calls.length===1));
+    await page.evaluate(()=>{state('disconnected'); current.lostAt=performance.now()-26000; livePulse(0)});
     assert(await page.isVisible('#retry'));
     assert.deepEqual(await page.evaluate(()=>[losses,first.mic.getTracks()[0].readyState,first.pc.connectionState==='closed'||first.pc.signalingState==='closed']),[[1],'ended',true]);
     await start(2);
@@ -74,6 +88,10 @@ const path = require('node:path');
     await page.click('#cancelRetry');
     assert(await page.isVisible('#start'));
     assert(await page.isHidden('#retry'));
+    await page.evaluate(async()=>{await beginWalk(5);await answer(5,'','Нет сети',true)});
+    assert(await page.evaluate(()=>retryable && recoveryId===5));
+    await page.evaluate(async()=>{await beginWalk(6);livePulse(0,6,true,true)});
+    assert(await page.evaluate(()=>retryable && recoveryId===6));
     assert.deepEqual(errors,[]);
     console.log('PASS: transient disconnect, persistent loss, duplicate callbacks, retry, stop and cleanup');
   } finally { await browser.close() }

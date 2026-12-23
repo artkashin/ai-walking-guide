@@ -142,6 +142,82 @@ class GroupSessionTest {
         }
     }
 
+    @Test fun sameUrlAfterOutageAndCompressedFramesAreShared() {
+        server().use { session ->
+            val uri = URI(session.url)
+            socket(uri,uri.path+"audio").use { original ->
+                val input = DataInputStream(original.getInputStream())
+                val headers = StringBuilder()
+                while (!headers.endsWith("\r\n\r\n")) headers.append(input.readUnsignedByte().toChar())
+                input.readFully(ByteArray(9))
+                assertEquals(1,session.audio.count())
+                session.suspendNetwork()
+                assertFalse(session.listening)
+                assertEquals(0,session.audio.count())
+                assertEquals(-1,input.read())
+            }
+            assertTrue(session.restore())
+            assertEquals(uri.toString(),session.url)
+            assertTrue(session.restore())
+            socket(uri,uri.path).use { assertTrue(it.getInputStream().bufferedReader().readText().endsWith("guest")) }
+            val bus = session.audio
+            val listeners = List(10) { bus.join()!! }
+            bus.attach(1,10)
+            val silent = ByteArray(52)
+            assertFalse(bus.publish(1,10,silent,1000))
+            silent[1] = 52
+            assertTrue(bus.publish(1,10,silent,1000))
+            val block = listeners.first().frames.remove()
+            assertEquals(2,block[0].toInt())
+            assertEquals(61,block.size)
+            listeners.drop(1).forEach { assertSame(block,it.frames.remove()) }
+            session.suspendNetwork()
+            clock.addAndGet(14400001L)
+            assertFalse(session.restore())
+        }
+    }
+
+    @Test fun fullGroupCanRejoinRepeatedlyWithNoOldAudio() {
+        server().use { session ->
+            val uri = URI(session.url)
+            val block = ByteArray(52).also { it[1] = 52 }
+            repeat(8) { cycle ->
+                assertTrue(session.restore())
+                assertEquals(uri.toString(),session.url)
+                val clients = List(10) { socket(uri,uri.path+"audio") }
+                try {
+                    val readers = clients.map {
+                        val input = DataInputStream(it.getInputStream().buffered())
+                        val headers = StringBuilder()
+                        while (!headers.endsWith("\r\n\r\n")) headers.append(input.readUnsignedByte().toChar())
+                        assertTrue(headers.startsWith("HTTP/1.1 200"))
+                        input.readFully(ByteArray(9))
+                        input
+                    }
+                    assertEquals(10,session.audio.count())
+                    session.audio.attach(1,cycle)
+                    assertTrue(session.audio.publish(1,cycle,block,1000))
+                    readers.forEach { input ->
+                        var kind: Int
+                        var generation: Int
+                        do {
+                            kind = input.readUnsignedByte()
+                            generation = input.readInt()
+                            input.readInt()
+                        } while (kind == 0)
+                        assertEquals(2,kind)
+                        assertEquals(cycle,generation)
+                        assertArrayEquals(block,ByteArray(52).also { input.readFully(it) })
+                    }
+                    session.suspendNetwork()
+                    assertEquals(0,session.audio.count())
+                } finally {
+                    clients.forEach { it.close() }
+                }
+            }
+        }
+    }
+
     @Test fun streamFollowsTwoConversationsOverOneConnection() {
         server().use { session ->
             val uri = URI(session.url)

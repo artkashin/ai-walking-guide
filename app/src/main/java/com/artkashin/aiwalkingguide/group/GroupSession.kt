@@ -9,7 +9,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Single producer. Each consumer owns up to three 100 ms frames. No history for late joins. */
+/** Single producer. Each consumer owns up to three frames. No history for late joins. */
 internal class AudioBus {
     class Listener {
         val frames = ArrayBlockingQueue<ByteArray>(3)
@@ -34,9 +34,16 @@ internal class AudioBus {
     @Synchronized fun count() = listeners.size
 
     @Synchronized fun publish(id: Int, epoch: Int, pcm: ByteArray, now: Long): Boolean {
-        if (call == 0 || call != id || generation != epoch || pcm.size != 3200) return false
+        if (call == 0 || call != id || generation != epoch) return false
+        // Kind 1 is the local PCM test tone. Kind 2 is a self-contained
+        // variable-length 24 kHz frame shared unchanged by all sockets.
+        val kind = when {
+            pcm.size == 3200 -> 1
+            pcm.size in 52..2402 && ByteBuffer.wrap(pcm).short.toInt() == pcm.size -> 2
+            else -> return false
+        }
         lastFrame = now
-        val packet = packet(1, now, pcm)
+        val packet = packet(kind, now, pcm)
         listeners.forEach {
             if (!it.frames.offer(packet)) {
                 it.frames.clear()
@@ -67,9 +74,12 @@ internal class GroupSession(
 ) : Closeable {
     val audio = AudioBus()
     private val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(24).also { SecureRandom().nextBytes(it) })
-    private val server = ServerSocket()
+    @Volatile private var server: ServerSocket? = null
+    private var acceptor: Thread? = null
+    @Volatile private var port = 0
+    val listening get() = server != null
     private val started = clock()
-    private val address get() = "${network.ip.hostAddress}:${server.localPort}"
+    private val address get() = "${network.ip.hostAddress}:$port"
     val url get() = "http://$address/$token/"
     private val workers = Executors.newFixedThreadPool(14)
     private val watchdog = Executors.newSingleThreadScheduledExecutor()
@@ -77,18 +87,69 @@ internal class GroupSession(
     @Volatile var closed = false
         private set
 
-    private val acceptor = Thread({
+    // A group owns its address, token and expiry. A socket is disposable.
+    // Bind only to the same verified downstream. Never listen on a wildcard.
+    @Synchronized fun restore(): Boolean {
+        if (expired()) return false
+        if (listening) return true
+        val socket = ServerSocket()
         try {
-            while (!closed) dispatch(server.accept())
-        } catch (_: Exception) {
-            if (!closed) close()
+            socket.reuseAddress = true
+            socket.bind(InetSocketAddress(network.ip, port), 12)
+            port = socket.localPort
+            server = socket
+            acceptor = Thread({
+                try {
+                    while (server === socket) dispatch(socket, socket.accept())
+                } catch (_: Exception) {
+                    // Host checks the downstream again before reopening the port.
+                } finally {
+                    synchronized(this) { if (server === socket) detach() }
+                }
+            }, "group-accept").also { it.start() }
+            return true
+        } catch (e: Exception) {
+            server = null
+            socket.close()
+            throw e
         }
-    }, "group-accept")
+    }
+
+    fun suspendNetwork() = awaitRelease(detach())
+
+    // Closing a socket wakes accept(), but the port can stay busy until it
+    // returns. Wait outside the dispatch lock before rebinding the same port.
+    private fun awaitRelease(thread: Thread?) {
+        if (thread == null || Thread.currentThread() === thread) return
+        try {
+            thread.join(250L)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    @Synchronized private fun detach(): Thread? {
+        val old = server ?: return null
+        server = null
+        runCatching { old.close() }
+        sockets.forEach { (socket, member) ->
+            member?.let {
+                audio.leave(it)
+                // Wake idle writers immediately. Otherwise a ten-person
+                // reconnect can exhaust the pool until the next heartbeat.
+                it.frames.clear()
+                it.frames.offer(ByteArray(0))
+            }
+            runCatching { socket.close() }
+        }
+        sockets.clear()
+        return acceptor.also { acceptor = null }
+    }
 
     fun start(): GroupSession {
         require(network.ip.isSiteLocalAddress || network.ip.isLoopbackAddress)
         try {
-            server.bind(InetSocketAddress(network.ip, 0), 12)
+            check(restore())
             watchdog.scheduleAtFixedRate({
                 if (expired()) close()
                 else synchronized(this) {
@@ -98,7 +159,6 @@ internal class GroupSession(
                     }
                 }
             }, 1, 1, TimeUnit.SECONDS)
-            acceptor.start()
             return this
         } catch (e: Exception) {
             close()
@@ -108,8 +168,8 @@ internal class GroupSession(
 
     private fun expired() = closed || clock() - started >= lifetime
 
-    @Synchronized private fun dispatch(client: Socket) {
-        if (expired() || !network.contains(client.inetAddress) || sockets.size >= 14) {
+    @Synchronized private fun dispatch(source: ServerSocket, client: Socket) {
+        if (server !== source || expired() || !network.contains(client.inetAddress) || sockets.size >= 14) {
             client.close()
             return
         }
@@ -127,7 +187,7 @@ internal class GroupSession(
 
     private fun serve(client: Socket) {
         client.tcpNoDelay = true
-        client.sendBufferSize = 8192
+        client.sendBufferSize = 2048
         client.soTimeout = 2000
         val input = client.getInputStream().buffered()
         val deadline = clock() + 2000
@@ -161,14 +221,15 @@ internal class GroupSession(
             return
         }
         val member = synchronized(this) {
-            if (closed) null else audio.join()?.also { sockets[client] = it }
+            if (closed || client !in sockets) null else audio.join()?.also { sockets[client] = it }
         } ?: return reply("503 Busy")
         reply("200 OK", "application/octet-stream")
         out.write(audio.packet(0, clock()))
         while (!expired()) {
             val packet = member.frames.poll(1, TimeUnit.SECONDS) ?: audio.packet(0, clock())
+            if (packet.isEmpty() || client.isClosed) return
             val header = ByteBuffer.wrap(packet)
-            if (header.getInt(1) != audio.generation || clock().toInt() - header.getInt(5) > 400) continue
+            if (header.getInt(1) != audio.generation || clock().toInt() - header.getInt(5) > 200) continue
             member.writingSince = clock()
             out.write(packet)
             member.writingSince = 0
@@ -176,25 +237,15 @@ internal class GroupSession(
     }
 
     override fun close() {
-        shutdown()
-        // The kernel may keep the listening port open until accept() returns.
-        // Never join under the dispatch lock, or from the acceptor itself.
-        if (Thread.currentThread() !== acceptor && acceptor.isAlive) {
-            try {
-                acceptor.join(250L)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+        val thread = synchronized(this) {
+            if (closed) return
+            closed = true
+            audio.attach(0, -1)
+            detach().also {
+                workers.shutdownNow()
+                watchdog.shutdownNow()
             }
         }
-    }
-
-    @Synchronized private fun shutdown() {
-        if (closed) return
-        closed = true
-        audio.attach(0, -1)
-        runCatching { server.close() }
-        sockets.keys.forEach { runCatching { it.close() } }
-        workers.shutdownNow()
-        watchdog.shutdownNow()
+        awaitRelease(thread)
     }
 }

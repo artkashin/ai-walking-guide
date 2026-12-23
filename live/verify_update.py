@@ -73,7 +73,7 @@ for permission in ("CAMERA", "RECORD_AUDIO"):
 print("PASS: main 115 and first Live phone build updated in place without USB pairing or media permission at launch.")
 adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
 adb("shell", "pm", "grant", APP, "android.permission.RECORD_AUDIO")
-find("Ввести ключ", tap=True)
+find("Включить ожидание", tap=True)
 field = find("android.widget.EditText", tap=True)
 assert field.get("password") == "true"
 adb("shell", "input", "text", "1234567890123456")
@@ -91,7 +91,7 @@ for attempt in range(3):
     if 'class="android.widget.EditText"' not in xml:
         break
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
-find("Ввести ключ", tap=True)
+find("Включить ожидание", tap=True)
 field = find("android.widget.EditText", tap=True)
 assert "•" not in field.get("text","") and "1234567890123456" not in field.get("text","")
 print("PASS: cancelled native password field cleared.")
