@@ -6,6 +6,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WalkMemoryTest {
+    @Test fun explicitStatementsChangeTheWalkButInteriorQuestionsDoNot() {
+        val memory = WalkMemory()
+        fun after(text:String, field:String="setting"):String {
+            memory.observe(text)
+            return memory.snapshot("Дом Андерсена").getString(field)
+        }
+        assertEquals("outside",after("А что там внутри?"))
+        assertEquals("outside",after("Если мы зашли внутрь, что увидим?"))
+        assertEquals("inside",after("Мы зашли внутрь"))
+        assertEquals("quick",after("Мы торопимся","pace"))
+        assertEquals("у нас есть минут пятнадцать",after("У нас есть минут пятнадцать","time_request"))
+        assertEquals("inside",after("Расскажите ещё"))
+        assertEquals("outside",after("Мы вышли, продолжаем прогулку"))
+        assertEquals("normal",after("Мы больше не торопимся","pace"))
+    }
+
     @Test fun afterStandbyOnlySpokenExcerptsAndPreferencesSurvive() {
         val walk = WalkMemory()
         fun add(q:String, a:String, control:Boolean=false) =

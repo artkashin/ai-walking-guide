@@ -140,6 +140,7 @@ class LiveSessionTest {
             val obj = JSONObject(body)
             val session = obj.getJSONObject("session")
             assertEquals("gpt-live-1.2",session.getString("model"))
+            assertTrue(session.getString("instructions").contains(LiveStoryStyle.narration))
             assertFalse(session.getBoolean("store"))
             assertEquals("client",session.getJSONObject("delegation").getString("type"))
             assertEquals("webrtc",obj.getJSONObject("transport").getString("type"))
