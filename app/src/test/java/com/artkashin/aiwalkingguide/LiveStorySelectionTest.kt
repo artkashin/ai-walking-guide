@@ -4,12 +4,37 @@ import com.artkashin.aiwalkingguide.tour.Poi
 import com.artkashin.aiwalkingguide.tour.Position
 import kotlinx.coroutines.*
 import okio.Buffer
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-class LiveEditorTest {
+class LiveStorySelectionTest {
+    @Test fun noAutomaticResearchForPrivateCardsOrWhenDisabled() = runBlocking {
+        suspend fun review(personal:Boolean, enabled:Boolean) {
+            var requests = 0
+            val client = LiveSession.client().newBuilder().addInterceptor { chain ->
+                requests++
+                val body = Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()
+                check(!JSONObject(body).has("tools"))
+                val rating = result(2,"on_request").put("needs_research",true)
+                val part = JSONObject().put("type","output_text").put("text",rating.toString())
+                val message = JSONObject().put("content",JSONArray().put(part))
+                val event = JSONObject().put("type","response.completed")
+                    .put("response",JSONObject().put("output",JSONArray().put(message)))
+                okhttp3.Response.Builder().protocol(okhttp3.Protocol.HTTP_1_1).request(chain.request())
+                    .message("test").code(200).body(("data: $event\n\n").toResponseBody()).build()
+            }.build()
+            val place = if (personal) house.copy(source="guide-pack:one") else house
+            val decision = LiveEditor.assess(place,null,enabled,"",client,"fake","chosen") {}
+            assertFalse(decision.automatic)
+            assertEquals(1,requests)
+        }
+        review(true,true)
+        review(false,false)
+    }
+
     private val point = Position(55.39,10.39,6f,10000L)
     private val house = Poi("house","Дом Андерсена",point,"Местная история","https://example.org/")
     private val settings = LiveSelection.Profile(1L,"test",emptyList(),false,false)

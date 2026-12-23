@@ -42,6 +42,7 @@ class LiveWalkActivity : ComponentActivity() {
             hot = { thermalLevel() >= 3 },
             prepareGroup = {
                 selection.reset()
+                lookup?.cancel()
                 memory = WalkMemory()
                 share = false
                 if (sendGps && !autoTour) runCatching { tracker.stop() }
@@ -68,6 +69,7 @@ class LiveWalkActivity : ComponentActivity() {
         .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
     private var memory = WalkMemory()
     private val rememberWalk get() = share && !group.enabled
+    private val lastSubject get() = if (rememberWalk) memory.subject else ""
     private var subject = ""
     private var prompt: AlertDialog? = null
     private var pendingKey: CharArray? = null
@@ -88,6 +90,7 @@ class LiveWalkActivity : ComponentActivity() {
     internal val needsLocation get() = sendGps || autoTour
     private var arrivals = LiveArrivals()
     private val selection = LiveSelection()
+    private var reviewRequired = false
     private var arrivalCard: String? = null
     private var arrival: Poi? = null
     private var trackingWalk = false
@@ -294,6 +297,7 @@ class LiveWalkActivity : ComponentActivity() {
             return
         }
         arrivals=LiveArrivals()
+        reviewRequired=guide.state.value.planEnabled
         trackingWalk=guide.state.value.active
         armed = true
         page.evaluateJavascript("waiting('Загружаю локальное распознавание…')", null)
@@ -330,6 +334,7 @@ class LiveWalkActivity : ComponentActivity() {
     private fun openTurn(place: Poi?) {
         if (!armed || stopped || activeId!=0 || ending || starting?.isActive==true) return
         if (thermalLevel()>=3) return stopLive("Сильный нагрев. Сеанс остановлен.")
+        val selectedProfile = if (place != null) profile() else null
         selection.interrupt()
         val recognizer = wakeJob
         starting = lifecycleScope.launch {
@@ -338,14 +343,16 @@ class LiveWalkActivity : ComponentActivity() {
                 val secret = withContext(Dispatchers.IO) { LiveKeyStore.read(applicationContext) }
                 ensureActive()
                 if (!armed || stopped) return@launch
-                if (place!=null && freshPosition()?.let { it.accuracy<=20 && it.distance(place.position)<=40 }!=true) {
+                if (place != null && (group.privatePause || selectedProfile != profile() ||
+                    reviewRequired && (LiveWeb.planProblem(guide.state.value) != null || selection[place]?.automatic != true) ||
+                    freshPosition()?.let { it.accuracy<=20 && it.distance(place.position)<=40 }!=true)) {
                     waitForWake()
                     return@launch
                 }
                 lastTurn = null
                 if (place != null) stageArrival(place)
                 arrival=place
-                subject=place?.title ?: if (rememberWalk) memory.subject else ""
+                subject=place?.title ?: lastSubject
                 activeId=++sequence
                 pendingKey=secret.toCharArray()
                 if (sendGps && !autoTour) tracker.start()
@@ -419,17 +426,21 @@ class LiveWalkActivity : ComponentActivity() {
             }
         }
         val personal = if (share) state.cards.mapNotNull { it.walkPlace() } else emptyList()
-        val places = personal + guide.liveCatalogue().map { it.first } + (if (!share) emptyList() else if (state.active) cached+state.pois else cached)
+        val catalogue = guide.liveCatalogue().map { it.first } +
+            (if (!share) emptyList() else if (state.active) cached+state.pois else cached)
+        val places = if (share) personal + catalogue.filter { state.cards.linkedCard(it)?.walkPlace() == null } else catalogue
         val goals=if (share) state.goals.map { state.cards.linkedCard(it)?.walkPlace() ?: it } else emptyList()
         val excluded = state.excluded + state.listened
         val review = LiveWeb.planProblem(state) == null
+        if (review) reviewRequired = true
         if (!review) selection.reset()
         else if (usable && point != null) prepareStories(point,goals + places,excluded)
         else selection.interrupt()
         if (activeId==0) {
             val hint=if (!usable) "Жду точную позицию GPS" else {
                 val nearest=(goals+places).minOfOrNull { it.position.distance(point!!) }
-                if (selection.unavailable(now())) "Не удалось оценить истории. Можно спросить гида голосом."
+                if (reviewRequired && !review) LiveWeb.planProblem(state).orEmpty()
+                else if (selection.unavailable(now())) "Не удалось оценить истории. Можно спросить гида голосом."
                 else if (selection.preparing) "Выбираю историю через ChatGPT · без звонка Live"
                 else if (nearest==null || nearest>2000) "Нет карточек рядом. Для поиска запустите «Что рядом?»." else
                     "GPS · ±"+point!!.accuracy.toInt()+" м · ищу в радиусе 40 м"
@@ -442,7 +453,7 @@ class LiveWalkActivity : ComponentActivity() {
         val next=arrivals.accept(point,now(),goals,places,excluded) { place ->
             when {
                 discussed(place) -> 0
-                review -> selection[place]?.score ?: 0
+                reviewRequired -> selection[place]?.score ?: 0
                 place.extract.length >= 100 -> 3
                 else -> 0
             }
@@ -736,8 +747,8 @@ class LiveWalkActivity : ComponentActivity() {
         val s=guide.state.value
         val p=freshPosition()
         val snapshot=s.copy(position=p,active=p!=null,gpsUncertain=p==null)
-        return LiveGuide.context(snapshot,guide.liveCatalogue(),known + (if (share) s.cards.mapNotNull { it.walkPlace() } else emptyList()),query,share,now(),if (query.isBlank()) "" else subject).apply {
-            if (rememberWalk) put("walk",memory.snapshot(subject))
+        return LiveGuide.context(snapshot,guide.liveCatalogue(),known + (if (share) s.cards.mapNotNull { it.walkPlace() } else emptyList()),query,share,now(),if (query.isBlank()) "" else subject.ifBlank { lastSubject }).apply {
+            if (rememberWalk) put("walk",memory.snapshot(subject.ifBlank { lastSubject }))
             if (sendGps) put("current_location",LiveGuide.position(true,p,prior ?: s.previousFix,now()) ?: JSONObject.NULL)
         }
     }
@@ -748,11 +759,11 @@ class LiveWalkActivity : ComponentActivity() {
         val a = spokenAnswer.trim()
         val named = pendingArrival?.let { LiveTopic(it.title,it.id) }
             ?: LiveDiscussion.match(q, guide.liveCatalogue(), if (share) guide.state.value.cards else emptyList())
-        val target = LiveDiscussion.topic(q, named, topic)
+        val target = LiveDiscussion.topic(q, named, topic ?: lastSubject.takeIf { it.isNotBlank() }?.let { LiveTopic(it) })
         val control = placeCommandHandled || LiveDiscussion.command(q)
         val turn = DiscussionTurn(answerId, turnTime, target, q, a, search.result?.optString("text").orEmpty(), links, control)
         if (rememberWalk && (q.isNotBlank() || pendingArrival != null))
-            memory.remember(turn, pendingArrival?.title ?: subject.ifBlank { named?.title.orEmpty() })
+            memory.remember(turn, named?.title ?: subject)
         if (!control && (q.isNotBlank() || pendingArrival != null)) {
             recentTurns.addFirst(turn)
             if (recentTurns.size > 24) recentTurns.removeLast()
@@ -868,6 +879,7 @@ class LiveWalkActivity : ComponentActivity() {
         if (user) {
             if (com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(question) in
                 setOf("стоп лайв","стоп лайф","лайв стоп","лайф стоп","стоп live","выключи лайв","выключи лайф")) {
+                placeCommandHandled = true
                 standby("Перехожу в ожидание")
             } else scheduleLookup()
         }
@@ -959,7 +971,8 @@ class LiveWalkActivity : ComponentActivity() {
             val turn = search
             val matched = item?.optBoolean("matched") == true
             val named = if (matched) item?.optString("title").orEmpty() else ""
-            val nextSubject = LiveWeb.subject(text, named, subject)
+            val previous = subject.ifBlank { lastSubject }
+            val nextSubject = LiveWeb.subject(text, named, previous)
             val local = when {
                 where -> nearby
                 matched || text.contains("куда дальше",true) -> item
@@ -968,7 +981,7 @@ class LiveWalkActivity : ComponentActivity() {
             }
             if (where) subject = nearby?.optString("title").orEmpty()
             else if (text.isNotBlank()) subject = nextSubject.ifBlank {
-                LiveKnowledge.followUp(text,subject).ifBlank { local?.optString("title").orEmpty() }
+                LiveKnowledge.followUp(text,previous).ifBlank { local?.optString("title").orEmpty() }
             }
             val route = turn.route(text,token,local,internet)
             val packet = JSONObject().put("token",token)
