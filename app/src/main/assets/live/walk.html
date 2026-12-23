@@ -35,6 +35,8 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <button id="groupVoice">Добавить мой голос</button>
 <button id="groupStop">Остановить трансляцию</button>
 <small>Только для своей точки доступа с паролем. Звук по HTTP без шифрования. Гид может повторять ваши слова. Личные карточки и отправка GPS отключены до нового запуска Live.</small>
+<details><summary>Как управлять голосом</summary>
+Во время разговора скажите «Только голос гида», «Сколько человек подключено?», «Приватный разговор», «Вернись к группе» или «Выключи трансляцию». Дождитесь подтверждения приватного режима, прежде чем говорить о личном. Возврат к группе завершит текущий разговор. Скажите «Окей, Лайв» для нового.</details>
 </div>
 </section>
 <div id="setup">
@@ -93,7 +95,7 @@ function groupStatus(mode,text) {
   by('groupStart').hidden=!!mode;
   by('groupControls').hidden=!mode;
   by('groupPause').textContent=mode==='private'?'Вернуться к группе':'Приватный разговор';
-  by('groupVoice').hidden=mode==='private';
+  by('groupVoice').hidden=by('groupTest').hidden=mode==='private';
   by('groupVoice').textContent=mode==='mixed'?'Только голос гида':'Добавить мой голос';
   for(const name of ['places','gps']) {
     by(name).disabled=!!mode;

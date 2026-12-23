@@ -5,6 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.SystemClock
 import android.widget.*
 import androidx.activity.ComponentActivity
@@ -32,6 +35,13 @@ internal class GroupHost(
     private val interfaces: (() -> List<Hotspot>)? = null
 ) {
     private val scope get() = host.lifecycleScope
+    private val audioManager by lazy { host.getSystemService(AudioManager::class.java) }
+    private val routes = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(devices: Array<out AudioDeviceInfo>) {
+            // Do not keep broadcasting a different microphone after a headset disconnects.
+            if (enabled && mode != "private" && devices.any { it.isSource || it.isSink }) pause(true)
+        }
+    }
     private var dialog: AlertDialog? = null
     private var watching: Job? = null
     private var checkSound: Job? = null
@@ -158,6 +168,7 @@ internal class GroupHost(
                 call = 0
                 session = server
                 pending = null
+                audioManager.registerAudioDeviceCallback(routes,android.os.Handler(host.mainLooper))
                 change("guide")
                 invite()
                 watching = scope.launch {
@@ -169,6 +180,7 @@ internal class GroupHost(
                             stop(if (hot()) "Нагрев телефона. Трансляция остановлена." else "Сеть изменилась или ссылка истекла. Создайте новый QR-код.")
                             break
                         }
+                        if (audioManager.mode == AudioManager.MODE_IN_CALL && mode != "private") pause(true)
                         refresh()
                     }
                 }
@@ -255,7 +267,10 @@ internal class GroupHost(
     }
 
     private fun pause(value: Boolean) {
-        if (value) change("private")
+        if (value) {
+            dialog?.dismiss()
+            change("private")
+        }
         else if (mode == "private") {
             // Never reopen the tap on a conversation that may contain private answers.
             if (call != 0) {
@@ -300,6 +315,7 @@ internal class GroupHost(
         watching?.cancel()
         checkSound?.cancel()
         server.close()
+        runCatching { audioManager.unregisterAudioDeviceCallback(routes) }
         mode = ""
         notice = ""
         evaluate("groupMode(0,${++epoch},'')")
