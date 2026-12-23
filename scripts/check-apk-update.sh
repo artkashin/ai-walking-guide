@@ -6,13 +6,12 @@ serial=$(adb -e get-serialno)
 [[ "$serial" =~ ^emulator-[0-9]+$ ]]
 export ANDROID_SERIAL="$serial"
 echo "Verifying update on $serial"
-set -x
 pkg=com.artkashin.aiwalkingguide
-tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-tools=$(dirname "$tools")
+tools="$ANDROID_HOME/build-tools/35.0.0"
 cert='567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116'
 for apk in previous.apk next.apk; do
-  "$tools/apksigner" verify --print-certs "$apk" | grep -Fx "Signer #1 certificate SHA-256 digest: $cert"
+  "$tools/apksigner" verify --verbose --print-certs "$apk" | tee signer.txt
+  grep -Fx "Signer #1 certificate SHA-256 digest: $cert" signer.txt
   "$tools/aapt" dump badging "$apk" > "$apk.txt"
   grep -F "package: name='$pkg'" "$apk.txt"
   sha256sum "$apk"

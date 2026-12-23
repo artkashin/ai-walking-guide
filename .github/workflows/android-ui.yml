@@ -26,6 +26,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+        if: inputs.previous_run && inputs.next_run
+        with:
+          packages: 'build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
       - name: Fetch signed packages for upgrade verification
         if: inputs.previous_run || inputs.next_run
         env:
