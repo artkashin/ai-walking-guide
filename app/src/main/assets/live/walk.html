@@ -35,6 +35,12 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <button id="cancelRetry">Завершить Live</button>
 </div>
 <div id="setup">
+<label>Когда отвечать<select id="address">
+<option value="live">«Гид» · Live</option>
+<option value="local">«Гид» · телефон</option>
+<option value="free">Без обращения</option>
+</select></label>
+<small id="addressHint"></small>
 <button id="start" disabled>Ввести ключ и начать</button>
 <small id="summary"></small>
 <small>Платный Live · голос $0,05/мин, видео $0,07/мин. При обрыве до трёх повторных подключений.</small>
@@ -83,7 +89,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 </div>
 <div id="call" hidden>
 <div class="line"><span id="meter">00:00</span><strong id="cost">≈ $0,00</strong></div>
-<strong id="landmark"></strong><small id="gpsStatus"></small><small id="webStatus"></small><small id="source">Микрофон · без видео</small>
+<small id="addressState" role="status"></small><strong id="landmark"></strong><small id="gpsStatus"></small><small id="webStatus"></small><small id="source">Микрофон · без видео</small>
 <video id="preview" hidden autoplay muted playsinline></video><audio id="audio" autoplay></audio>
 <button id="camera" disabled>Включить камеру · +$0,02/мин</button>
 <button id="stopSearch" hidden>Остановить поиск</button>
@@ -106,6 +112,16 @@ for(const action of ['Start','Invite','Test','Pause','Voice','Stop']) {
   by('group'+action).onclick=()=>Walk.group(action);
 }
 const enabled=name=>by(name).value==='on' && !by(name).disabled;
+const addressHints={
+  live:'Начните с «Гид, …». Live слышит всё. Приложение проверяет обращение в тексте. Возможны ошибочные ответы.',
+  local:'Скажите одной фразой «Гид, что это за дом?». Телефон проверяет начало, затем передаёт реплику до паузы около секунды, максимум 20 секунд. Возможны ошибки распознавания.',
+  free:'Live слышит разговор и может ответить на любую реплику.'
+};
+function addressHint() {
+  by('addressHint').textContent=addressHints[by('address').value];
+}
+by('address').onchange=addressHint;
+addressHint();
 function showOptions() {
   const options=[enabled('gps')?'Координаты в Live':'Без передачи координат',
     enabled('places')?'данные прогулки':'',enabled('web')?'поиск по подписке':'',enabled('pocket')?'работа в фоне':''];
@@ -206,7 +222,9 @@ async function refreshGroup() {
   }
 }
 let keyReady = false;
-function keyState(saved) {
+function keyState(saved,mode) {
+  if(Object.prototype.hasOwnProperty.call(addressHints,mode)) by('address').value=mode;
+  addressHint();
   keyReady = true;
   by('keyNote').textContent = saved ? 'Ключ сохранён на телефоне.' : 'Ключ проекта OpenAI сохранится на этом телефоне в зашифрованном виде.';
   by('start').textContent = saved ? 'Начать разговор' : 'Ввести ключ и начать';
@@ -242,7 +260,11 @@ function nextStop(id,raw) {
 }
 by('talkNow').onclick=()=>Walk.talkNow();
 function waiting(text,ready=true) {
+  clearRecovery();
   by('wakeHint').hidden=by('talkNow').hidden=!ready;
+  by('wakeHint').textContent=by('address').value==='free'?
+    'Ожидание работает на телефоне. Скажите «Окей, Лайв» и дождитесь ответа.':
+    'Для запуска скажите «Окей, Лайв». После ответа начните вопрос с «Гид, …».';
   by('setup').hidden=true; by('standby').hidden=false;
   statusText(text);
 }
@@ -465,6 +487,7 @@ const stability = {
     if(state==='disconnected' || ice==='disconnected' || s.online===false) {
       if(s.lostAt==null) {
         s.lostAt=performance.now();
+        inputState(s,false);
         Walk.interrupted?.(s.id,true);
         by('camera').disabled=true;
         dropVideo(s);
@@ -474,6 +497,7 @@ const stability = {
     } else if(s.lostAt!=null && (state==='connected' || ice==='connected' || ice==='completed')) {
       clearTimeout(s.grace);
       s.lostAt=null;
+      if(s.started) inputState(s,true);
       Walk.interrupted?.(s.id,false);
       const audio=by('audio');
       if(audio.srcObject && audio.paused) audio.play().catch(()=>{});
@@ -525,6 +549,7 @@ function finish(s, message, lost=false, transport=true) {
   by('stopSearch').hidden=true;
   clearTimeout(s.watch); clearTimeout(s.final); clearInterval(s.timer);
   disableCamera(s);
+  disposeInput(s);
   s.mic?.getTracks().forEach(stopTrack);
   s.dc.close(); s.pc.close();
   by('audio').srcObject = null;
@@ -552,6 +577,7 @@ function endWalk(reason='Разговор завершён') {
   clearInterval(s.timer); clearTimeout(s.watch);
   disableCamera(s);
   detachGroup();
+  s.capture?.getTracks().forEach(t=>{ t.enabled=false });
   s.mic?.getTracks().forEach(t=>{ t.enabled=false });
   by('camera').disabled = by('stop').disabled = true;
   s.reason = reason;
@@ -576,6 +602,104 @@ function tick(s) {
     by('cost').textContent = estimate(s,seconds);
   }
 }
+function disposeInput(s) {
+  s.capture?.getTracks().forEach(stopTrack);
+  const local=s.local;
+  if(!local) return;
+  s.local=null;
+  local.node?.disconnect();
+  local.source.disconnect();
+  local.ctx.close().catch(()=>{});
+}
+function inputState(s,active) {
+  s.addressTurn=null;
+  s.pendingTool=null;
+  if(s.local) {
+    s.local.post?.({active});
+    if(active) s.local.ctx.resume().catch(()=>{});
+  }
+  by('addressState').textContent=!active?'':s.address==='local'?'Телефон · жду «Гид, …»':
+    s.address==='live'?'Live слышит всё · начните с «Гид, …»':'Разговор без обращения';
+}
+function addressResult(id,ticket,ok) {
+  const s=current;
+  if(s?.id===id && same(s) && s.lostAt==null) s.local?.post?.({ticket,ok});
+}
+async function localInput(s,mic) {
+  const ctx=new AudioContext({sampleRate:16000});
+  if(ctx.sampleRate!==16000) {await ctx.close();throw Error('sample rate')}
+  const source=ctx.createMediaStreamSource(mic),dest=ctx.createMediaStreamDestination();
+  const local=s.local={ctx,source};
+  const valid=()=>same(s) && s.local===local;
+  function report(data) {
+    if(!valid() || !s.started || s.lostAt!=null) return;
+    if(data.pcm) {
+      const bytes=new Uint8Array(data.pcm);
+      const encoded=bytes.toBase64?bytes.toBase64():btoa(String.fromCharCode(...bytes));
+      Walk.addressSample(s.id,data.ticket,encoded);
+    } else by('addressState').textContent=data.state==='open'?
+      '«Гид» распознан · передаю реплику':'Телефон · жду «Гид, …»';
+  }
+  try {
+    await ctx.audioWorklet.addModule('/address.js');
+    if(!valid()) return;
+    const node=local.node=new AudioWorkletNode(ctx,'address-gate',{
+      channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]
+    });
+    node.port.onmessage=e=>report(e.data);
+    node.onprocessorerror=()=>{if(valid()) endWalk('Ошибка проверки обращения. Микрофон отключён.')};
+    local.post=data=>node.port.postMessage(data);
+  } catch {
+    // Same closed-by-default gate for System WebViews without packaged worklets.
+    if(!window.AddressGate) await new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.onload=resolve;script.onerror=reject;script.src='/address.js';
+      document.head.appendChild(script);
+    });
+    if(!valid()) return;
+    const gate=new window.AddressGate(report);
+    const node=local.node=ctx.createScriptProcessor(1024,1,1);
+    node.onaudioprocess=e=>gate.render(e.inputBuffer.getChannelData(0),e.outputBuffer.getChannelData(0));
+    local.post=data=>gate.message(data);
+  }
+  source.connect(local.node);
+  local.node.connect(dest);
+  await ctx.resume();
+  if(!valid()) dest.stream.getTracks().forEach(stopTrack);
+  return dest.stream;
+}
+
+// Live transcript intervals may be fragmented or delayed. Wait for a complete
+// first word, including its boundary. Never route a rejected turn to tools.
+function addressed(s,e) {
+  if(s.address==='free') return e.delta;
+  const now=performance.now();
+  let t=s.addressTurn;
+  const gap=t && Number.isFinite(t.end) && Number.isFinite(e.start_ms)?e.start_ms-t.end:now-(t?.at||now);
+  if(!t || gap>=1200 || t.finished) {
+    t=s.addressTurn={prefix:'',ok:null,sent:false};
+  }
+  t.end=e.end_ms;t.at=now;
+  let delta=e.delta;
+  if(t.ok===null) {
+    t.prefix+=delta;
+    const text=t.prefix.replace(/^[\s«"“—–-]+/u,'');
+    if(/^(?:г|ги|гид)?$/iu.test(text)) return '';
+    const match=/^гид(?=[\s,.:;!?—–-])/iu.test(text);
+    t.ok=match || s.address==='local';
+    delta=match?text.slice(3):text;
+    t.prefix='';
+    if(!t.ok) s.pendingTool=null;
+  }
+  if(!t.ok) return '';
+  if(!t.sent) delta=delta.replace(/^[\s,.:;!?—–-]+/u,'');
+  if(delta) t.sent=true;
+  return delta;
+}
+function delegateTurn(s,token) {
+  send(s,'session.thinking.append','Приложение получило запрос и готовит ответ.',token);
+  Walk.delegate(s.id,token);
+}
 function onEvent(s, e) {
   if(s!==current) return;
   if(e.type==='session.closed') {
@@ -593,9 +717,12 @@ function onEvent(s, e) {
   }
   else if(e.type==='session.input_transcript.delta' || e.type==='session.output_transcript.delta') {
     if(typeof e.delta!=='string' || !e.delta) return;
+    const user=e.type==='session.input_transcript.delta';
+    const delta=user?addressed(s,e):e.delta;
+    if(!delta) return;
+    if(!user && s.addressTurn) s.addressTurn.finished=true;
     s.promptAt=0;
     s.heard=true;
-    const user=e.type==='session.input_transcript.delta';
     const target=by(user?'question':'reply');
     if(user!==s.lastUser) {
       target.textContent=user?'Вы · ':'Гид · ';
@@ -603,13 +730,19 @@ function onEvent(s, e) {
     }
     s.lastUser=user;
     by('results').hidden=false;
-    target.textContent=(target.textContent+e.delta).slice(-2000);
+    target.textContent=(target.textContent+delta).slice(-2000);
     by('savePlace').hidden=user || !by('question').textContent;
-    Walk.transcript(s.id,user,e.delta);
+    Walk.transcript(s.id,user,delta);
+    if(user && s.pendingTool) {
+      const pending=s.pendingTool;
+      s.pendingTool=null;
+      if(performance.now()-pending.at<2200) delegateTurn(s,pending.token);
+    }
   } else if(e.type==='session.started') {
     clearTimeout(s.watch);
     s.started = true;
     Walk.connected(s.id);
+    inputState(s,s.lostAt==null);
     if(s.arrivalTitle && !s.heard) s.promptAt=performance.now()+6000;
     const cameraOK = s.video?.currentDirection==='sendonly';
     s.cameraOK = cameraOK;
@@ -618,8 +751,9 @@ function onEvent(s, e) {
   } else if(e.type==='error') endWalk('Ошибка Live API');
   else if(e.type==='session.delegation.created' && e.delegation?.target==='client') {
     if(e.delegation.id) {
-      send(s,'session.thinking.append','Приложение получило запрос и готовит ответ.',e.delegation.id);
-      Walk.delegate(s.id,e.delegation.id);
+      if(s.address==='free' || (s.addressTurn?.ok && s.addressTurn.sent && !s.addressTurn.finished))
+        delegateTurn(s,e.delegation.id);
+      else if(s.addressTurn?.ok!==false) s.pendingTool={token:e.delegation.id,at:performance.now()};
     }
   }
 }
@@ -641,9 +775,9 @@ function requestWalk(auto,immediate=false) {
   if(by('start').disabled) return;
   if(!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return statusText('Обновите Android System WebView.');
   tourHint('');
-  Walk.requestStart(enabled('pocket'),enabled('places'),enabled('web'),enabled('gps'),auto,immediate);
+  Walk.requestStart(enabled('pocket'),enabled('places'),enabled('web'),enabled('gps'),auto,immediate,by('address').value);
 }
-async function beginWalk(id,arrivalTitle='') {
+async function beginWalk(id,arrivalTitle='',address=by('address').value) {
   if(current) return Walk.done(id,false);
   clearRecovery();
   by('standby').hidden=true;
@@ -659,12 +793,15 @@ async function beginWalk(id,arrivalTitle='') {
     pc?.close(); Walk.done(id,false);
     return disarmed('Не удалось запустить WebRTC. Проверьте Android System WebView.');
   }
+  by('addressState').textContent='';
   by('landmark').textContent=arrivalTitle;
-  const s = current = {pc,id,arrivalTitle,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
+  const s = current = {pc,id,address,arrivalTitle,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
   by('webStatus').textContent=enabled('web')?'Веб-поиск через ChatGPT включён':'Веб-поиск выключен';
   by('gpsStatus').textContent=gpsLabel();
-  by('mode').textContent = s.pocket ? 'После 30 секунд тишины или «Стоп Лайв» вернусь в ожидание. Кнопка завершения выключает и микрофон.' : 'При блокировке экрана сеанс завершится.';
+  const stopPhrase=address==='free'?'Стоп Лайв':'Гид, стоп Лайв';
+  by('mode').textContent = s.pocket ? 'После 30 секунд тишины или «'+stopPhrase+'» вернусь в ожидание. Кнопка завершения выключает и микрофон.' : 'При блокировке экрана сеанс завершится.';
   by('call').hidden = false; by('setup').hidden = true;
+  by('source').textContent=address==='local'?'Микрофон с проверкой на телефоне':'Микрофон · без видео';
   by('meter').textContent='00:00'; by('cost').textContent='≈ $0,00';
   statusText('Ожидаю разрешение на микрофон…');
   pc.ontrack = ev => {
@@ -683,9 +820,11 @@ async function beginWalk(id,arrivalTitle='') {
   try {
     const mic = await navigator.mediaDevices.getUserMedia({audio:true});
     if(!same(s)) return mic.getTracks().forEach(stopTrack);
-    s.mic = mic;
+    s.capture=mic;
+    s.mic = address==='local' ? await localInput(s,mic) : mic;
+    if(!same(s)) return;
+    for(const t of s.mic.getAudioTracks()) pc.addTrack(t,s.mic);
     for(const t of mic.getAudioTracks()) {
-      pc.addTrack(t,mic);
       t.onended=()=>{if(same(s)) endWalk('Микрофон отключён')};
     }
     const codecs = window.RTCRtpSender?.getCapabilities?.('video')?.codecs;

@@ -19,6 +19,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import android.app.AlertDialog
 import android.text.InputFilter
@@ -76,6 +77,9 @@ class LiveWalkActivity : ComponentActivity() {
     private var pendingKey: CharArray? = null
     private val recovery = LiveRecovery()
     private var immediate = false
+    private var address = LiveAddress.LIVE
+    private var addressJob: Job? = null
+    private var addressInput: Channel<AddressSample>? = null
     private var interrupted = false
     private val network by lazy { LiveNetwork(this) { checkLink() } }
     internal val recovering get() = recovery.waiting
@@ -211,7 +215,15 @@ class LiveWalkActivity : ComponentActivity() {
     private fun thermalLevel(): Int = if (Build.VERSION.SDK_INT >= 29)
         getSystemService(PowerManager::class.java).currentThermalStatus else 0
 
+    private fun closeAddress() {
+        addressInput?.cancel()
+        addressInput = null
+        addressJob?.cancel()
+        addressJob = null
+    }
+
     private fun endTurn() {
+        closeAddress()
         group.attach(0)
         archiveTurn()
         voicePlace = LivePlaceVoice()
@@ -293,7 +305,8 @@ class LiveWalkActivity : ComponentActivity() {
             saved = withContext(Dispatchers.IO) { LiveKeyStore.present(applicationContext) }
             keyBusy = false
             if (stopped || isFinishing || isDestroyed) return@launch
-            page.evaluateJavascript("keyState($saved)", null)
+            val mode = LiveAddress.from(getPreferences(MODE_PRIVATE).getString("address",null)).mode
+            page.evaluateJavascript("keyState($saved,'$mode')", null)
             if (value != null && !armed) {
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                     mic.launch(Manifest.permission.RECORD_AUDIO)
@@ -394,6 +407,30 @@ class LiveWalkActivity : ComponentActivity() {
         }
     }
 
+    private suspend fun prepareAddress() {
+        val input = Channel<AddressSample>(1)
+        val ready = CompletableDeferred<Unit>()
+        addressInput = input
+        addressJob = lifecycleScope.launch {
+            try {
+                wake.classify(input,ready) { ticket,accepted ->
+                    if (input === addressInput && activeId != 0 && !ending && !stopped) {
+                        page.evaluateJavascript("addressResult($activeId,$ticket,$accepted)",null)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e !is Exception && e !is LinkageError) throw e
+                if (input === addressInput) stopLive("Локальная проверка «Гид» недоступна. Передача остановлена.")
+            } finally {
+                ready.cancel()
+            }
+        }
+        if (withTimeoutOrNull(20_000L) { ready.await() } == null)
+            error("Local recognizer timeout")
+    }
+
     private fun openTurn(place: Poi?) {
         if (!armed || stopped || activeId!=0 || ending || starting?.isActive==true) return
         if (thermalLevel()>=3) return stopLive("Сильный нагрев. Сеанс остановлен.")
@@ -404,12 +441,17 @@ class LiveWalkActivity : ComponentActivity() {
             try {
                 recognizer?.cancelAndJoin()
                 wakeJob=null
+                if (address == LiveAddress.LOCAL) {
+                    page.evaluateJavascript("waiting('Готовлю проверку слова «Гид» на телефоне…',false)",null)
+                    prepareAddress()
+                }
                 val secret = withContext(Dispatchers.IO) { LiveKeyStore.read(applicationContext) }
                 ensureActive()
                 if (!armed || stopped) return@launch
                 if (place != null && (group.privatePause || selectedProfile != profile() ||
                     reviewRequired && (LiveWeb.planProblem(guide.state.value) != null || selection[place]?.automatic != true) ||
                     freshPosition()?.let { it.accuracy<=20 && it.distance(place.position)<=40 }!=true)) {
+                    closeAddress()
                     waitForWake()
                     return@launch
                 }
@@ -423,11 +465,12 @@ class LiveWalkActivity : ComponentActivity() {
                 LiveAudioService.paid(true)
                 lastSpeech=now()
                 val title=JSONObject.quote(place?.title?.take(120).orEmpty())
-                page.evaluateJavascript("beginWalk($activeId,$title)",null)
+                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"')",null)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                stopLive("Не удалось открыть разговор. Проверьте ключ и разрешения.")
+                stopLive(if (address == LiveAddress.LOCAL) "Не удалось запустить Live с проверкой на телефоне. Микрофон отключён."
+                    else "Не удалось открыть разговор. Проверьте ключ и разрешения.")
             }
         }
     }
@@ -643,9 +686,11 @@ class LiveWalkActivity : ComponentActivity() {
                     return WebResourceResponse("text/html", "UTF-8", 200, "OK",
                         mapOf("Cache-Control" to "no-store"), assets.open("live/walk.html"))
                 }
-                if (!request.isForMainFrame && request.method == "GET" && request.url.toString() == "$origin/group-processor.js") {
+                if (!request.isForMainFrame && request.method == "GET" && request.url.toString() in
+                    setOf("$origin/group-processor.js","$origin/address.js")) {
+                    val file = if (request.url.lastPathSegment == "address.js") "address.js" else "group-processor.js"
                     return WebResourceResponse("application/javascript", "UTF-8", 200, "OK",
-                        mapOf("Cache-Control" to "no-store"), assets.open("live/group-processor.js"))
+                        mapOf("Cache-Control" to "no-store"), assets.open("live/$file"))
                 }
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(),
                     java.io.ByteArrayInputStream(byteArrayOf()))
@@ -784,13 +829,15 @@ class LiveWalkActivity : ComponentActivity() {
 
         @JavascriptInterface fun forgetKey() = runOnUiThread { confirmForget() }
 
-        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean, now: Boolean) = runOnUiThread {
+        @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean, now: Boolean, mode: String) = runOnUiThread {
             if (armed || !visible || stopped || activeId != 0 || keyBusy || prompt != null) return@runOnUiThread
             if (thermalLevel() >= 3) {
                 page.evaluateJavascript("statusText('Сильный нагрев. Дайте телефону остыть перед запуском.')", null)
                 return@runOnUiThread
             }
             cancelProbe()
+            address = LiveAddress.from(mode)
+            getPreferences(MODE_PRIVATE).edit().putString("address",address.mode).apply()
             immediate = now && !auto
             autoTour = auto
             sendGps = location && !group.enabled
@@ -804,6 +851,13 @@ class LiveWalkActivity : ComponentActivity() {
                 background = false
                 askKey()
             } else askKey()
+        }
+
+        @JavascriptInterface fun addressSample(id: Int, ticket: Int, encoded: String) = runOnUiThread {
+            if (address != LiveAddress.LOCAL || activeId != id || id == 0 || ending || stopped) return@runOnUiThread
+            if (interrupted || encoded.length != 43692 ||
+                addressInput?.trySend(AddressSample(ticket,encoded))?.isSuccess != true)
+                page.evaluateJavascript("addressResult($id,$ticket,false)",null)
         }
 
         @JavascriptInterface fun talkNow() = runOnUiThread {
@@ -1244,7 +1298,7 @@ class LiveWalkActivity : ComponentActivity() {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled, recovery.replacement)
+            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled, recovery.replacement, address)
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return
