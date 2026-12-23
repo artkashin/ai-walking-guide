@@ -17,7 +17,13 @@ android {
         manifestPlaceholders["returnScheme"] = "aiwalkingguide"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
+        // Signed APKs and bundles built from the same commit use the same Android upgrade code.
+        // Count seconds since 2020 UTC so the code stays below Play's 2,100,000,000 limit.
+        versionCode = providers.gradleProperty("guideCommitTime").orNull?.let {
+            val code = it.toLong() - 1_577_836_800L
+            require(code in 8L..2_100_000_000L)
+            code.toInt()
+        } ?: 7
         versionName = "0.5.0" + providers.gradleProperty("phoneBuild").orNull?.let { number ->
             require(number.matches(Regex("[0-9]+")))
             "-build-$number"

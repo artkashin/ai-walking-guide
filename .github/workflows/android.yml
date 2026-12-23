@@ -35,10 +35,12 @@ jobs:
         run: echo "ORG_GRADLE_PROJECT_groupTest=true" >> "$GITHUB_ENV"
       - name: Build and verify phone variant
         run: |
-          ./gradlew --no-daemon -PphoneBuild="$GITHUB_RUN_NUMBER" testDebugUnitTest lintDebug assembleDebug assembleRelease
+          ./gradlew --no-daemon -PguideCommitTime="$(git log -1 --format=%ct)" -PphoneBuild="$GITHUB_RUN_NUMBER" testDebugUnitTest lintDebug assembleDebug assembleRelease
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > badging.txt
           grep -F "package: name='com.artkashin.aiwalkingguide'" badging.txt
+          code=$(($(git log -1 --format=%ct) - 1577836800))
+          grep -F "versionCode='$code'" badging.txt
           if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
           unzip -p "$apk" assets/live-ru.zip | cmp - app/src/main/assets/live-ru.zip
           unzip -p "$apk" assets/live/walk.html | cmp - app/src/main/assets/live/walk.html
