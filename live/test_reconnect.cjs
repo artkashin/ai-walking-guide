@@ -41,9 +41,9 @@ const path = require('node:path');
       assert(await page.isEnabled('#stop'));
     }
     await page.click('#wake');
-    assert.deepEqual(await page.evaluate(()=>startFlags.slice(-2)),[false,false]);
+    assert.deepEqual(await page.evaluate(()=>startFlags.slice(-3,-1)),[false,false]);
     await page.click('#start');
-    assert.deepEqual(await page.evaluate(()=>startFlags.slice(-2)),[false,true]);
+    assert.deepEqual(await page.evaluate(()=>startFlags.slice(-3,-1)),[false,true]);
     await page.evaluate(()=>waiting('Ожидание'));
     await page.click('#talkNow');
     assert(await page.evaluate(()=>direct));

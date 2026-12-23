@@ -8,6 +8,8 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import com.artkashin.aiwalkingguide.voice.OfflineVoiceModel
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.vosk.LibVosk
 import org.vosk.Model
@@ -69,6 +71,32 @@ internal class LiveWake(private val app: Context) {
         check(File(dir,"am/final.mdl").isFile)
         ready.writeText("ok")
         return dir
+    }
+
+    // WebView owns the only microphone during a call. Inspect one bounded
+    // prefix per utterance on a worker thread, never the full conversation.
+    suspend fun classify(
+        input: ReceiveChannel<AddressSample>,
+        ready: CompletableDeferred<Unit>,
+        reply: (Int, Boolean) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            LibVosk.vosk_set_log_level(-1)
+            Model(modelPath().path).use { model ->
+                ready.complete(Unit)
+                for ((ticket, encoded) in input) {
+                    ensureActive()
+                    val pcm = java.util.Base64.getDecoder().decode(encoded)
+                    check(pcm.size == GuideWord.samples*2)
+                    val allowed = Recognizer(model,16000f,GuideWord.grammar).use { recognizer ->
+                        recognizer.setWords(true)
+                        val complete = recognizer.acceptWaveForm(pcm,pcm.size)
+                        GuideWord.accepts(JSONObject(if (complete) recognizer.result else recognizer.finalResult))
+                    }
+                    withContext(Dispatchers.Main) { reply(ticket,allowed) }
+                }
+            }
+        }
     }
 
     suspend fun listen(ready: () -> Unit) = withContext(Dispatchers.IO) {

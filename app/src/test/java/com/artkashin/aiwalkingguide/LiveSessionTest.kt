@@ -80,6 +80,29 @@ class LiveSessionTest {
         assertFalse(prompt.contains("55.39604") || prompt.contains("Скажи «Слушаю»"))
     }
 
+    @Test fun guideOnlyInstructionsAndAcousticBoundary() {
+        fun instructions(address: LiveAddress): String {
+            val request = LiveSession.create(LiveSession.client(),"sk-synthetic-only-for-unit-testing",
+                "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",address=address)
+            return JSONObject(Buffer().also { request.request().body!!.writeTo(it) }.readUtf8())
+                .getJSONObject("session").getString("instructions")
+        }
+        assertEquals(LiveAddress.LIVE,LiveAddress.from(null))
+        assertTrue("начале новой реплики" in instructions(LiveAddress.LIVE))
+        assertTrue("Телефон открывает" in instructions(LiveAddress.LOCAL))
+        assertFalse("сам замечай" in instructions(LiveAddress.LIVE))
+        assertTrue("сам замечай" in instructions(LiveAddress.FREE))
+        fun heard(word:String,start:Double,confidence:Double): Boolean {
+            val item = JSONObject().put("word",word).put("start",start).put("end",start+0.25).put("conf",confidence)
+            return GuideWord.accepts(JSONObject().put("result",org.json.JSONArray().put(item)))
+        }
+        assertTrue(heard("гид",0.15,0.95))
+        assertFalse(heard("гид",0.55,1.0))
+        assertFalse(heard("гид",0.15,0.42))
+        assertFalse(heard("гиды",0.15,1.0))
+        assertFalse(GuideWord.accepts(JSONObject()))
+    }
+
     @Test fun wakeGrammar() {
         fun sample(word:String,confidence:Double)=JSONObject("""{"result":[{"word":"окей","conf":1.0,"start":0.2},{"word":"$word","conf":$confidence,"end":1.0}]}""")
         assertTrue(WakePhrase.matches(sample("лайв",0.9)))

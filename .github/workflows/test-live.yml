@@ -19,3 +19,4 @@ jobs:
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_walk.cjs
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_reconnect.cjs
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_group.cjs
+      - run: CHROMIUM="$(command -v google-chrome)" node live/test_address.cjs
