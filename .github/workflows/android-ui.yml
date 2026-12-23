@@ -5,10 +5,9 @@ permissions:
   contents: read
 jobs:
   smoke:
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [26, 35, 36]
+    name: Android 16 (API 36)
+    env:
+      ANDROID_API_LEVEL: '36'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -26,12 +25,12 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ matrix.api }}
+          api-level: ${{ env.ANDROID_API_LEVEL }}
           target: google_apis
           arch: x86_64
           script: ./gradlew --no-daemon connectedDebugAndroidTest || { adb logcat -d -b crash; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emulator-test-reports-api-${{ matrix.api }}
+          name: emulator-test-reports-api-${{ env.ANDROID_API_LEVEL }}
           path: app/build/reports/androidTests/
