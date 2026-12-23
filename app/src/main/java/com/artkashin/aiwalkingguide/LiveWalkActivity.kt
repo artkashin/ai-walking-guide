@@ -41,6 +41,7 @@ class LiveWalkActivity : ComponentActivity() {
                 starting?.isActive != true && (activeId == 0 || readyAt != 0L) },
             hot = { thermalLevel() >= 3 },
             prepareGroup = {
+                memory = WalkMemory()
                 share = false
                 if (sendGps && !autoTour) runCatching { tracker.stop() }
                 sendGps = false
@@ -64,6 +65,8 @@ class LiveWalkActivity : ComponentActivity() {
     private val searchHttp = http.newBuilder()
         .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
         .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
+    private var memory = WalkMemory()
+    private val rememberWalk get() = share && !group.enabled
     private var subject = ""
     private var prompt: AlertDialog? = null
     private var pendingKey: CharArray? = null
@@ -235,6 +238,7 @@ class LiveWalkActivity : ComponentActivity() {
         wakeJob?.cancel()
         wakeJob = null
         endTurn()
+        memory = WalkMemory()
         monitor?.cancel()
         monitor = null
         promoted = false
@@ -333,7 +337,7 @@ class LiveWalkActivity : ComponentActivity() {
                 lastTurn = null
                 pendingArrival = place
                 arrival=place
-                subject=place?.title.orEmpty()
+                subject=place?.title ?: if (rememberWalk) memory.subject else ""
                 activeId=++sequence
                 pendingKey=secret.toCharArray()
                 if (sendGps && !autoTour) tracker.start()
@@ -674,6 +678,7 @@ class LiveWalkActivity : ComponentActivity() {
         val p=freshPosition()
         val snapshot=s.copy(position=p,active=p!=null,gpsUncertain=p==null)
         return LiveGuide.context(snapshot,guide.liveCatalogue(),known + (if (share) s.cards.mapNotNull { it.walkPlace() } else emptyList()),query,share,now(),if (query.isBlank()) "" else subject).apply {
+            if (rememberWalk) put("walk",memory.snapshot(subject))
             if (sendGps) put("current_location",LiveGuide.position(true,p,prior ?: s.previousFix,now()) ?: JSONObject.NULL)
         }
     }
@@ -687,6 +692,8 @@ class LiveWalkActivity : ComponentActivity() {
         val target = LiveDiscussion.topic(q, named, topic)
         val control = placeCommandHandled || LiveDiscussion.command(q)
         val turn = DiscussionTurn(answerId, turnTime, target, q, a, search.result?.optString("text").orEmpty(), links, control)
+        if (rememberWalk && (q.isNotBlank() || pendingArrival != null))
+            memory.remember(turn, pendingArrival?.title ?: subject.ifBlank { named?.title.orEmpty() })
         if (!control && (q.isNotBlank() || pendingArrival != null)) {
             recentTurns.addFirst(turn)
             if (recentTurns.size > 24) recentTurns.removeLast()
@@ -881,6 +888,7 @@ class LiveWalkActivity : ComponentActivity() {
                 return@launch
             }
             if (handlePlaceCommand(id,text,token)) return@launch
+            if (rememberWalk) memory.observe(text)
             previousLookup=text
             val known = if (share) withContext(Dispatchers.IO) { runCatching { guide.knownPlaces() }.getOrDefault(emptyList()) } else emptyList()
             val context = contextFor(text,known)
@@ -947,17 +955,18 @@ class LiveWalkActivity : ComponentActivity() {
                     checkPlan()
                     val access = guide.account.access()
                     ensureActive()
+                    val walk = if (rememberWalk) memory.snapshot(subject) else null
                     val languages = PlanSearch.languages(hint, freshPosition())
                     PlanSearch.collect(
                         languages,
                         search = { language, refinement ->
                             checkPlan()
-                            PlanSearch.execute(LiveWeb.planRequest(searchHttp,access,state.model,text,hint,language,refinement))
+                            PlanSearch.execute(LiveWeb.planRequest(searchHttp,access,state.model,text,hint,language,refinement,walk))
                         },
                         combine = { reports, previous ->
                             checkPlan()
                             PlanSearch.execute(LiveWeb.synthesisRequest(searchHttp,access,state.model,text,reports,
-                                previous,languages,hint),synthesis = true)
+                                previous,languages,hint,walk),synthesis = true)
                         },
                         publish = { update ->
                             checkPlan()

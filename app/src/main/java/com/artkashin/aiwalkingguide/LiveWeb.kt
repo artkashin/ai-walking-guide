@@ -11,7 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal object LiveWeb {
-    // Only keep the subject of this exchange. Never forward prior answers or a full transcript.
     fun subject(text: String, matched: String, previous: String): String {
         if (matched.isNotBlank()) return matched.take(120)
         val named = Regex("""(?iu)^(?:расскажи(?:те)?|рассказать|знаешь|знаете|поищи|найди)\s+(?:мне\s+)?(?:о|об|про)\s+""")
@@ -61,7 +60,7 @@ internal object LiveWeb {
 
     // SIWC requires streaming and array input, and forbids max_tool_calls and max_output_tokens.
     fun planRequest(factory: Call.Factory, access: String, model: String, question: String, hint: String,
-                    language: String = "local", refinement: String = ""): Call {
+                    language: String = "local", refinement: String = "", walk: JSONObject? = null): Call {
         require(question.isNotBlank())
         val target = when (language) {
             "da" -> "по-датски"
@@ -70,10 +69,11 @@ internal object LiveWeb {
             "local" -> "на языке места, в Оденсе по-датски"
             else -> "на языке с кодом $language"
         }
-        val content = JSONObject().put("question",question.takeLast(800)).put("place_hint",hint.take(160))
+        val content = JSONObject().put("question",WalkMemory.clean(question).takeLast(800))
+            .put("place_hint",WalkMemory.clean(hint).take(160)).put("walk",walk)
             .put("search_language",language)
         if (refinement.isNotBlank()) content.put("refinement",refinement)
-        val instructions = LiveStoryStyle.narration + "\n\n" +
+        val instructions = WalkMemory.RULE + " " + LiveStoryStyle.narration + "\n\n" +
             "Сделай один веб-поиск $target. Переведи смысл вопроса на этот язык, сохрани название и адрес. " +
             "Если есть refinement, проверь именно эту недостающую деталь исходного вопроса по дополнительным источникам. " +
             "Предпочитай первоисточники на этом языке. Подготовь рассказ по-русски до $REPORT_WORDS слов. Приложи ссылки в аннотациях к утверждениям. " +
@@ -83,11 +83,13 @@ internal object LiveWeb {
     }
 
     fun synthesisRequest(factory: Call.Factory, access: String, model: String, question: String,
-                         results: List<JSONObject>, previous: String, languages: List<String>, hint: String): Call {
+                         results: List<JSONObject>, previous: String, languages: List<String>, hint: String,
+                         walk: JSONObject? = null): Call {
         require(results.size in 1..3)
-        val content = JSONObject().put("question",question.takeLast(800)).put("place_hint",hint.take(160))
+        val content = JSONObject().put("question",WalkMemory.clean(question).takeLast(800))
+            .put("place_hint",WalkMemory.clean(hint).take(160)).put("walk",walk)
             .put("reports",JSONArray(results)).put("previous_summary",previous).put("languages",JSONArray(languages))
-        val instructions = LiveStoryStyle.narration + "\n\n" +
+        val instructions = WalkMemory.RULE + " " + LiveStoryStyle.narration + "\n\n" +
             "Оцени полноту и надёжность ответа на исходный вопрос по отчётам и предыдущей сводке. " +
             "Если previous_summary пуста, гиду передан первый отчёт, иначе учти предыдущую сводку. Верни только JSON со строками summary, addition, next_query и next_language. " +
             "summary — цельный рассказ для озвучивания на русском до $SUMMARY_WORDS слов. Сохрани важные факты из предыдущей сводки. " +
