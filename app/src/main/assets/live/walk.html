@@ -54,11 +54,16 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <small>Телефон использует точный GPS. При доступной подписке ChatGPT заранее оценивает карточки в пределах 120 м и расходует лимит подписки. Для выбранной истории в пределах 40 м открывается платный разговор Live с микрофоном. Без подписки гид использует местные карточки.</small>
 <label class="check"><input type="checkbox" id="places" checked>Подключить данные прогулки</label>
 <small>Live получает карточки, цели маршрута и место рядом. Live и ChatGPT по подписке учитывают тему, интересы и фрагменты четырёх последних реплик с ответами до конца прогулки. Координаты включаются отдельно.</small>
-<label class="check"><input type="checkbox" id="gps">Передавать GPT-Live координаты GPS</label>
-<small>Только во время разговора. Точность и направление движения, если известны.</small>
+<label class="check"><input type="checkbox" id="gps">Отслеживать прогулку по GPS</label>
+<small>Пока Live включён, телефон следит за положением даже между разговорами. Во время разговора Live получает координаты, точность, направление движения и ориентиры до 40 м. Работает и без автоэкскурсии.</small>
 <label class="check"><input type="checkbox" id="web">Искать в интернете через подписку ChatGPT</label>
 <small>Сначала гид проверяет карточки. Если ответа нет или вы просите обновить информацию, ChatGPT ищет на трёх языках и уточняет запросы. Поиск расходует лимит подписки. Во время поиска продолжается оплата Live.</small>
-<small id="searchOptions" hidden>Чтобы остановить поиск и продолжить разговор, скажите «Останови поиск».</small>
+<div id="searchOptions" hidden>
+<small>Скажите «Останови поиск», чтобы продолжить разговор без поиска.</small>
+<button id="checkWeb">Проверить веб-поиск</button>
+<small>Один запрос про зоопарк Оденсе через подписку, без GPS, микрофона и платного Live.</small>
+<small id="checkResult" role="status"></small>
+</div>
 <label class="check"><input type="checkbox" id="pocket" checked>Слушать и при блокировке экрана</label>
 <small id="payment">API по команде · голос $0,05/мин, видео $0,07/мин.</small>
 <small>При обрыве разговора Live попробует восстановить связь. Если понадобится новый платный сеанс, будет одна автоматическая попытка после возврата сети.</small>
@@ -70,7 +75,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 </div>
 <div id="call" hidden>
 <div class="line"><span id="meter">00:00</span><strong id="cost">≈ $0,00</strong></div>
-<strong id="landmark"></strong><small id="gpsStatus"></small><small id="source">Микрофон · без видео</small>
+<strong id="landmark"></strong><small id="gpsStatus"></small><small id="webStatus"></small><small id="source">Микрофон · без видео</small>
 <video id="preview" hidden autoplay muted playsinline></video><audio id="audio" autoplay></audio>
 <button id="camera" disabled>Включить камеру · +$0,02/мин</button>
 <button id="stopSearch" hidden>Остановить поиск</button>
@@ -180,6 +185,15 @@ function keyState(saved) {
   by('help').hidden = saved;
   validate();
 }
+by('checkWeb').onclick=()=>{
+  by('checkWeb').disabled=true;
+  by('checkResult').textContent='Проверяю поиск через ChatGPT…';
+  Walk.checkWeb();
+};
+function webCheckDone(text) {
+  by('checkWeb').disabled=false;
+  by('checkResult').textContent=text;
+}
 by('web').onchange=()=>{by('searchOptions').hidden=!by('web').checked};
 by('history').onclick=()=>Walk.history();
 by('savePlace').onclick=()=>Walk.savePlace();
@@ -236,15 +250,23 @@ function gpsUpdate(id,raw) {
   if(!by('gps').checked && data.current_location) return;
   if(!by('gps').checked && !by('places').checked) return;
   const p=data.current_location;
-  const near=data.nearest?'Рядом · '+data.nearest+' · '+data.distance_m+' м':'';
+  const places=data.nearby?.length ? data.nearby : data.nearest?[{title:data.nearest,distance_m:data.distance_m}]:[];
+  const near=places.map(place=>place.title+' · '+place.distance_m+' м').join(' · ');
+  s.position=data;
   by('gpsStatus').textContent=[p?'GPS · ±'+p.accuracy_m+' м · '+(p.age_s||0)+' с назад':
       by('gps').checked?'GPS · жду свежую позицию':'Передача GPS выключена',near].filter(Boolean).join(' · ');
   if(!data.nearest || by('landmark').textContent!==data.nearest) by('landmark').textContent='';
-  if(s.started) send(s,'session.thinking.append','Актуальная позиция заменяет предыдущую. Данные: '+raw);
+  if(s.started) {
+    // Split large non-Latin landmark lists to respect the Live append limit.
+    appendSearch(s,null,'Текущая позиция и ориентиры заменяют предыдущие. '+raw,false);
+    s.gpsEvent='guide_'+seq;
+  }
 }
 by('stopSearch').onclick=()=>{if(current) Walk.stopSearch(current.id)};
 function clearSearch(id) {
   if(current?.id!==id) return;
+  current.webEvent=null;
+  by('webStatus').textContent='';
   by('stopSearch').hidden=true;
   by('lookup').textContent='';
   by('links').replaceChildren();
@@ -252,11 +274,16 @@ function clearSearch(id) {
 function searchStopped(id) {
   if(current?.id!==id || !same(current)) return;
   by('stopSearch').hidden=true;
+  current.webEvent=null;
+  by('webStatus').textContent='Поиск остановлен';
   by('lookup').textContent='Поиск остановлен. Можно продолжить разговор.';
   send(current,'session.thinking.append','Пользователь остановил исследование. Не продолжай поиск по этому вопросу.');
 }
-function searching(id) {
-  if(current?.id!==id) return;
+function searching(id,token) {
+  if(current?.id!==id || !same(current)) return;
+  current.webEvent=null;
+  by('webStatus').textContent='ChatGPT · поиск выполняется';
+  send(current,'session.thinking.append','Поиск ещё идёт. Дождись ответа или сообщения об ошибке.',token||null);
   by('results').hidden=false;
   by('stopSearch').hidden=false;
   by('lookup').textContent='ChatGPT · ищу на трёх языках…';
@@ -265,13 +292,17 @@ function searching(id) {
 function guideResult(id,raw) {
   const s=current;
   if(!s || !same(s) || s.id!==id) return;
-  const {token,place,web,notice,checkCard}=JSON.parse(raw);
+  const {token,place,web,notice,checkCard,model,webProblem}=JSON.parse(raw);
+  if(webProblem) {
+    s.webEvent=null;
+    by('webStatus').textContent=[model||'ChatGPT',notice].join(' · ');
+  }
   by('results').hidden=false;
   const phase=web?.phase;
   const progress=web?.continuing ?? (phase==='first' || phase==='evidence');
   by('stopSearch').hidden=!progress;
   const languages=(web?.languages||[]).map(code=>code==='local'?'местный':code.toUpperCase()).join(' · ');
-  const result=[web?.text, !web && place && (place.title+(Number.isFinite(place.distance_m)?' · в '+place.distance_m+' м от вас':'')+' · '+place.facts), notice].filter(Boolean).join(' ');
+  const result=[web?.text, !web && place && (place.title+(Number.isFinite(place.distance_m)?' · в '+place.distance_m+' м от вас':'')+(place.facts?' · '+place.facts:'')), notice].filter(Boolean).join(' ');
   if(phase) {
     const note=web.note?' · '+web.note:progress?' · проверяю источники…':'';
     by('lookup').textContent='ChatGPT · '+languages+note+'\n'+result;
@@ -298,6 +329,11 @@ function guideResult(id,raw) {
   const speak=phase ? phase==='first' : Boolean(token || web || notice);
   if(phase==='first' && sources) appendSearch(s,token,'Источники: '+sources,false);
   appendSearch(s,token,phase==='first'?result:data,speak,phase==='first'?'Готовый рассказ':'');
+  if(web && speak) {
+    s.webEvent='guide_'+seq;
+    s.webLabel=(model||'ChatGPT')+' · источников '+(web.urls||[]).length;
+    by('webStatus').textContent=s.webLabel+' · жду подтверждения Live';
+  }
   if(phase==='addition' && web.addition)
     appendSearch(s,token,web.addition,true,'Продолжение');
   return s.started && s.dc.readyState==='open';
@@ -505,6 +541,14 @@ function onEvent(s, e) {
     const total = Number.isFinite(n) ? ' · '+n+' с · '+estimate(s,n) : ' · расход не подтверждён';
     finish(s,(s.reason||'Сеанс закрыт')+total,!s.closing,false);
   } else if(s.closing) return;
+  else if(e.type==='session.commentary.appended' && e.client_event_id && e.client_event_id===s.webEvent) {
+    s.webEvent=null;
+    by('webStatus').textContent=s.webLabel+' · Live получил ответ';
+  }
+  else if(e.type==='session.thinking.appended' && e.client_event_id && e.client_event_id===s.gpsEvent) {
+    s.gpsEvent=null;
+    if(s.position?.current_location || s.position?.nearest) by('gpsStatus').textContent+=' · Live получил';
+  }
   else if(e.type==='session.input_transcript.delta' || e.type==='session.output_transcript.delta') {
     if(typeof e.delta!=='string' || !e.delta) return;
     s.promptAt=0;
@@ -531,7 +575,10 @@ function onEvent(s, e) {
     statusText(cameraOK?'Гид слушает. Можно перебивать.':'Гид слушает. Видео недоступно на этом устройстве.');
   } else if(e.type==='error') endWalk('Ошибка Live API');
   else if(e.type==='session.delegation.created' && e.delegation?.target==='client') {
-    if(e.delegation.id) Walk.delegate(s.id,e.delegation.id);
+    if(e.delegation.id) {
+      send(s,'session.thinking.append','Приложение получило запрос и готовит ответ.',e.delegation.id);
+      Walk.delegate(s.id,e.delegation.id);
+    }
   }
 }
 async function answer(id,sdp,error,networkError=false) {
@@ -568,6 +615,7 @@ async function beginWalk(id,arrivalTitle='') {
   }
   by('landmark').textContent=arrivalTitle;
   const s = current = {pc,id,arrivalTitle,pocket:by('pocket').checked,lastSpeech:0,lastCue:0,share:by('places').checked,seen:new Set(),next:8,videoMs:0,dc};
+  by('webStatus').textContent=by('web').checked?'Веб-поиск через ChatGPT включён':'Веб-поиск выключен';
   by('gpsStatus').textContent=by('gps').checked?'GPS · жду свежую позицию':'Передача GPS выключена';
   by('mode').textContent = s.pocket ? 'После 30 секунд тишины или «Стоп Лайв» вернусь в ожидание. Кнопка завершения выключает и микрофон.' : 'При блокировке экрана сеанс завершится.';
   by('call').hidden = false; by('setup').hidden = true;

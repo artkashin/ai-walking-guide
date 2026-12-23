@@ -34,7 +34,10 @@ internal object PlanSearch {
                 override fun onResponse(call: Call, response: Response) {
                     continuation.resumeWith(runCatching {
                         response.use {
-                            if (!it.isSuccessful) throw LiveWeb.failed(it.code)
+                            if (!it.isSuccessful) {
+                                val detail = runCatching { JSONObject(it.peekBody(16384L).string()).optJSONObject("error") }.getOrNull()
+                                throw LiveWeb.failed(it.code,detail)
+                            }
                             LiveWeb.streamed(requireNotNull(it.body).source(), synthesis, editorial)
                         }
                     })
@@ -49,7 +52,7 @@ internal object PlanSearch {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(LiveWeb.problem(e))
         }
     }
 
@@ -100,7 +103,7 @@ internal object PlanSearch {
             var failure: LiveWeb.Failure? = null
             coroutineScope {
                 languages.forEach { language ->
-                    launch { responses.send(language to bounded(25_000L) { search(language,"") }) }
+                    launch { responses.send(language to bounded(45_000L) { search(language,"") }) }
                 }
                 repeat(languages.size) {
                     val (language,outcome) = responses.receive()
@@ -133,7 +136,7 @@ internal object PlanSearch {
                 emit(best,if (extra.isBlank()) "done" else "addition",extra,more)
                 if (!more) return
                 currentCoroutineContext().ensureActive()
-                val next = bounded(25_000L) { search(language,query) }.getOrElse {
+                val next = bounded(45_000L) { search(language,query) }.getOrElse {
                     return partial((it as? LiveWeb.Failure)?.reason ?: "Не удалось проверить дополнительный источник.")
                 }
                 if (!accept(next,language,query)) return emit(best,"done")

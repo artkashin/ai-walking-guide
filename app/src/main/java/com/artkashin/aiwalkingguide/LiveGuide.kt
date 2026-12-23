@@ -92,6 +92,17 @@ internal object LiveGuide {
         return JSONObject().put("route",JSONArray(route)).put("places",JSONArray(ranked.take(4).map { it.third }))
     }
 
+    /** Positional hints are independent of story ranking. Only names and distances leave this method. */
+    fun landmarks(context: JSONObject): JSONArray {
+        val places = context.getJSONArray("places")
+        val sorted = (0 until places.length()).map { places.getJSONObject(it) }
+            .filter { it.optInt("distance_m",Int.MAX_VALUE) in 0..40 }
+            .sortedBy { it.getInt("distance_m") }.distinctBy { it.getString("title") }
+        return JSONArray(sorted.take(4).map { place ->
+            JSONObject().put("title",place.getString("title").take(84)).put("distance_m",place.getInt("distance_m"))
+        })
+    }
+
     fun nearby(context: JSONObject): JSONObject? {
         val rows = context.getJSONArray("places")
         return (0 until rows.length()).map { rows.getJSONObject(it) }
@@ -104,11 +115,22 @@ internal object LiveGuide {
     fun parse(body: JSONObject): JSONObject {
         val output = body.getJSONArray("output")
         val links = linkedSetOf<String>()
+        val sources = linkedSetOf<String>()
+        fun addLink(target: MutableSet<String>, url: String) {
+            if (url.length !in 10..2048 || !url.startsWith("https://")) return
+            val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return
+            if (uri.host != null && uri.userInfo == null) target.add(url)
+        }
         val text = StringBuilder()
         var searched=false
         for(i in 0 until output.length()) {
             val item = output.getJSONObject(i)
-            if (item.optString("type")=="web_search_call" && item.optString("status")=="completed") searched=true
+            if (item.optString("type")=="web_search_call" && item.optString("status")=="completed") {
+                searched=true
+                item.optJSONObject("action")?.optJSONArray("sources")?.let { rows ->
+                    for (n in 0 until rows.length()) addLink(sources,rows.optJSONObject(n)?.optString("url").orEmpty())
+                }
+            }
             val content = item.optJSONArray("content") ?: continue
             for (j in 0 until content.length()) {
                 val part=content.getJSONObject(j)
@@ -117,11 +139,14 @@ internal object LiveGuide {
                 val annotations=part.optJSONArray("annotations") ?: continue
                 for (k in 0 until annotations.length()) {
                     val a=annotations.getJSONObject(k)
-                    if(a.optString("type")=="url_citation" && a.optString("url").startsWith("https://")) links.add(a.getString("url"))
+                    if(a.optString("type")=="url_citation") addLink(links,a.optString("url"))
                 }
             }
         }
-        check(searched && text.isNotBlank() && links.isNotEmpty())
+        if (!searched) throw LiveWeb.Failure("Модель ответила без подтверждённого веб-поиска.")
+        if (text.isBlank()) throw LiveWeb.Failure("Веб-поиск завершён, но ChatGPT не вернул текст.")
+        if (links.isEmpty()) links.addAll(sources)
+        if (links.isEmpty()) throw LiveWeb.Failure("Веб-поиск завершён без проверяемых HTTPS-источников.")
         return JSONObject().put("text",LiveWeb.limitWords(text.toString(), LiveWeb.REPORT_WORDS)).put("urls",JSONArray(links.take(5)))
     }
 }

@@ -6,7 +6,7 @@ import org.json.JSONObject
 /** No model or network call here. A delegation carries an opaque ID, never a search instruction. */
 internal object LiveKnowledge {
     private val offline = Regex("""(?:^| )(?:без интернета|без веб поиска|не (?:ищи|проверяй|обновляй|гугли|заходи в интернет|лезь в интернет|нужно искать|надо искать|надо обновлять|нужно обновлять|хочу искать)|не (?:надо|нужно) (?:лезть в интернет|в интернет)|только (?:по|из|в) (?:моей |личной |нашей |локальной )?(?:баз[еы]|карточк[еи]|заметок)|по моим заметкам)(?: |$)""")
-    private val refresh = Regex("""(?:^| )(?:обнови(?:те)?|перепроверь(?:те)?|проверь(?:те)?|загугли|погугли|поищи(?:те)?|(?:найди|посмотри|уточни|ищи) (?:в интернете|в сети|онлайн|на сайте)|обновить (?:данные|сведения|информацию)|актуализируй|что изменилось|refresh|search the web)(?: |$)""")
+    private val refresh = Regex("""(?:^| )(?:обнови(?:те)?|перепроверь(?:те)?|проверь(?:те)?|(?:сделай|запусти|выполни) (?:веб поиск|поиск в (?:интернете|сети))|загугли|погугли|поищи(?:те)?|(?:найди|посмотри|уточни|ищи) (?:в интернете|в сети|онлайн|на сайте)|обновить (?:данные|сведения|информацию)|актуализируй|что изменилось|refresh|search the web)(?: |$)""")
     private val localRequest = Regex("""(?:^| )(?:из|по|в) (?:моей |нашей |личной |локальной )?(?:баз[еы]|карточк[еи]|заметках|заметок)(?: |$)""")
     private val shortQuestion = Regex("""^(?:а )?(?:что было дальше|что дальше|продолжай|кто (?:там )?работает|какие (?:компании|фирмы|организации)|часы работы|до скольки|сколько стоит(?: вход| билет)?|когда открыто|какой адрес|расскажи подробнее|что еще|когда (?:открыли|построили)|подробнее)(?: |$)""")
     private val general = Regex("""^(?:расскажи(?:те)?(?: мне)? (?:о|об|про)|что ты знаешь (?:о|об|про)) """)
@@ -89,9 +89,10 @@ internal class QuestionSearch {
         if (stopped || LiveKnowledge.stopSearch(text)) return LookupRoute.NONE
         val hasFacts = !place?.optString("facts").isNullOrBlank()
         val fallback = if (hasFacts) LookupRoute.LOCAL else LookupRoute.NONE
-        if (text.isBlank() || LiveGuide.asksWhere(text) || LiveKnowledge.localOnly(text) ||
+        if (text.isBlank() || LiveKnowledge.localOnly(text) ||
             text.contains("куда дальше",true) || LiveDiscussion.command(text)) return fallback
         val external = if (enabled) LookupRoute.WEB else LookupRoute.DISABLED
+        if (LiveGuide.asksWhere(text) && (place == null || !LiveKnowledge.refreshRequested(text))) return fallback
         if (LiveKnowledge.refreshRequested(text)) return external
         if (!hasFacts) return if (token.isNotEmpty() || LiveKnowledge.asksForFacts(text)) external else fallback
         val title = place?.optString("title").orEmpty()

@@ -6,6 +6,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LivePriorityTest {
+    @Test fun earlyDelegationSurvivesFirstTranscriptAndDebounce() {
+        val type = LiveWalkActivity::class.java
+        fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+        val receive = type.getDeclaredMethod("receive",Boolean::class.javaPrimitiveType,String::class.java)
+            .apply { isAccessible = true }
+        ActivityScenario.launch(type).use { scenario ->
+            scenario.onActivity { activity ->
+                val job = Job()
+                field("lookup").set(activity,job)
+                field("delegation").set(activity,"early-id")
+                receive.invoke(activity,true,"Поищи в ")
+                receive.invoke(activity,true,"интернете")
+                assertTrue(job.isCancelled)
+                assertEquals("early-id",field("delegation").get(activity))
+                (field("lookup").get(activity) as Job).cancel()
+            }
+        }
+    }
+
     @Test fun transportLossReleasesTheCallButKeepsTheWalkUntilStop() {
         val type = LiveWalkActivity::class.java
         fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }

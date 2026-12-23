@@ -30,6 +30,7 @@ const path = require('node:path');
         disarm(){window.disarmed('выключено')},
         stopSearch(id){window.cancelled=id;window.searchStopped(id)},
         transcript(id,user,delta){window.received=[id,user,delta]},
+        checkWeb(){webCheckDone('test-model · 2 с · Поиск работает · odensezoo.dk')},
         delegate(id,token){window.guideResult(id,JSON.stringify({token,place:{title:'Музей',facts:'из базы гида',source:'https://example.org'}}))},
         async offer(id, sdp) {
           if(arguments.length!==2 || !sdp.startsWith('v=0')) throw Error('Unexpected bridge arguments');
@@ -67,6 +68,9 @@ const path = require('node:path');
     await page.check('#web');
     assert.equal(await page.locator('#plan,#api').count(),0);
     assert(await page.isVisible('#searchOptions'));
+    await page.click('#checkWeb');
+    assert.match(await page.innerText('#checkResult'),/odensezoo.dk/);
+    assert.equal(await page.evaluate(()=>window.offers),0);
     await page.uncheck('#web');
     await page.click('#start');
     assert(await page.isVisible('#standby'));
@@ -94,6 +98,13 @@ const path = require('node:path');
       gpsUpdate(current.id,JSON.stringify({current_location:{latitude:55.403289,accuracy_m:7},nearest:'Coworking Plus',distance_m:4}));
     });
     assert.match(await page.innerText('#gpsStatus'),/Coworking Plus/);
+    await page.evaluate(()=>{
+      gpsUpdate(current.id,JSON.stringify({current_location:{accuracy_m:7},nearest:'Музей',nearby:[
+        {title:'Музей',distance_m:6},{title:'Дом Андерсена',distance_m:30}]}));
+      onEvent(current,{type:'session.thinking.appended',client_event_id:current.gpsEvent});
+    });
+    assert.match(await page.innerText('#gpsStatus'),/Дом Андерсена · 30 м.*Live получил/);
+    await page.waitForFunction(()=>events.some(e=>e.content?.includes('Дом Андерсена')));
     assert.equal(await page.innerText('#landmark'),'');
     await page.evaluate(()=>gpsUpdate(current.id,JSON.stringify({current_location:null,nearest:null})));
     assert.match(await page.innerText('#gpsStatus'),/жду свежую позицию/);
@@ -133,6 +144,13 @@ const path = require('node:path');
       onEvent(current,{type:'session.output_transcript.delta',delta:'Рассказ'});
     });
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='web-id' && e.content.includes('coworkingplus.dk')));
+    await page.evaluate(()=>onEvent(current,{type:'session.commentary.appended',client_event_id:current.webEvent}));
+    assert.match(await page.innerText('#webStatus'),/Live получил ответ/);
+    await page.evaluate(()=>{
+      searching(current.id,'error-id');
+      guideResult(current.id,JSON.stringify({token:'error-id',webProblem:true,notice:'HTTP 403'}));
+    });
+    assert.match(await page.innerText('#webStatus'),/HTTP 403/);
     await page.evaluate(()=>guideResult(current.id,JSON.stringify({token:'long-search',
       web:{phase:'first',languages:['da'],text:'Старинная фабрика. '.repeat(99)+'Утренний Завтрак',urls:['https://example.org/'+'x'.repeat(800)]}})));
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='long-search' && e.type==='session.commentary.append'));
