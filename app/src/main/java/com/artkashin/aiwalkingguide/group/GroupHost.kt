@@ -26,8 +26,10 @@ internal class GroupHost(
     private val evaluate: (String) -> Unit,
     private val allowed: () -> Boolean,
     private val hot: () -> Boolean,
+    private val prepareGroup: () -> Unit,
     private val endPrivateCall: () -> Unit,
-    private val notifyChange: () -> Unit
+    private val notifyChange: () -> Unit,
+    private val interfaces: (() -> List<Hotspot>)? = null
 ) {
     private val scope get() = host.lifecycleScope
     private var dialog: AlertDialog? = null
@@ -45,7 +47,7 @@ internal class GroupHost(
         private set
 
     @Suppress("DEPRECATION")
-    private fun candidates(): List<Hotspot> = runCatching {
+    private fun candidates(): List<Hotspot> = interfaces?.invoke() ?: runCatching {
         val cm = host.getSystemService(ConnectivityManager::class.java)
         val upstream = cm.allNetworks.mapNotNull { cm.getLinkProperties(it)?.interfaceName }.toSet()
         NetworkInterface.getNetworkInterfaces().toList().flatMap { iface ->
@@ -119,21 +121,21 @@ internal class GroupHost(
                 return@launch
             }
             val list = RadioGroup(host)
-            options.forEachIndexed { index, item ->
+            options.forEach { item ->
                 list.addView(RadioButton(host).apply {
-                    id = 100 + index
+                    id = android.view.View.generateViewId()
                     text = "${item.name} · ${item.ip.hostAddress}"
                 })
             }
-            list.check(100)
+            list.check(list.getChildAt(0).id)
             val manual = EditText(host).apply { hint = "IP точки доступа, если нужно"; isSingleLine = true }
             list.addView(manual)
             dialog = AlertDialog.Builder(host).setTitle("Слушать группой")
-                .setMessage("Выберите свою точку доступа с паролем. Только для доверенной группы. HTTP без шифрования, ссылка действует до 4 часов. Гости услышат гида, который может повторять ваши слова. Личные карточки и отправка GPS отключатся.")
+                .setMessage("Выберите свою точку доступа с паролем. Только для доверенной группы. HTTP без шифрования, ссылка действует до 4 часов. Гости услышат гида, который может повторять ваши слова. Текущий личный разговор завершится. Личные карточки и отправка GPS отключатся.")
                 .setView(list).setNegativeButton("Отмена",null)
                 .setPositiveButton("Включить") { _,_ ->
                     val ip = manual.text.toString().trim()
-                    val chosen = if (ip.isEmpty()) options.getOrNull(list.checkedRadioButtonId-100)
+                    val chosen = if (ip.isEmpty()) options.getOrNull(options.indices.firstOrNull { list.getChildAt(it).id == list.checkedRadioButtonId } ?: -1)
                         else options.singleOrNull { it.ip.hostAddress == ip }
                     if (chosen == null) status("IP не принадлежит доступной точке. Проверьте адрес.")
                     else if (ticket == attempt && allowed()) start(chosen,ticket)
@@ -152,6 +154,8 @@ internal class GroupHost(
                 }
                 if (!allowed() || hot() || ticket != attempt) return@launch
                 val server = checkNotNull(pending)
+                prepareGroup()
+                call = 0
                 session = server
                 pending = null
                 change("guide")
@@ -263,8 +267,16 @@ internal class GroupHost(
     }
 
     fun command(text: String): String? {
-        if (text == "включи трансляцию") return if (enabled) "Группа уже подключена."
-            else "Завершите личный Live и нажмите «Слушать группой», чтобы выбрать защищённую точку доступа."
+        if (text == "включи трансляцию") {
+            if (enabled) {
+                if (mode != "private") return "Группа уже подключена."
+                pause(false)
+                return "Группа услышит следующий разговор."
+            }
+            if (!allowed()) return "Откройте Live на экране и выберите «Слушать группой»."
+            choose()
+            return "Проверьте точку доступа и подтвердите включение на экране."
+        }
         val server = session ?: return null
         return when (text) {
             "выключи трансляцию", "останови трансляцию" -> { stop(); "Трансляция завершена." }

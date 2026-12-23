@@ -37,8 +37,17 @@ class LiveWalkActivity : ComponentActivity() {
     private val group by lazy {
         com.artkashin.aiwalkingguide.group.GroupHost(this,
             evaluate = { if (!isDestroyed) page.evaluateJavascript(it,null) },
-            allowed = { visible && !armed && !stopped && !isFinishing && !keyBusy && prompt == null && activeId == 0 },
+            allowed = { visible && !stopped && !ending && !isFinishing && !keyBusy && prompt == null &&
+                starting?.isActive != true && (activeId == 0 || readyAt != 0L) },
             hot = { thermalLevel() >= 3 },
+            prepareGroup = {
+                share = false
+                if (sendGps && !autoTour) runCatching { tracker.stop() }
+                sendGps = false
+                cacheJob?.cancel()
+                cached = emptyList()
+                if (activeId != 0) standby("Личный разговор завершён. Группа услышит следующий.")
+            },
             endPrivateCall = { standby("Личный разговор закрыт. Снова скажите «Окей, Лайв».") },
             notifyChange = { LiveAudioService.paid(activeId != 0) })
     }
@@ -966,7 +975,7 @@ class LiveWalkActivity : ComponentActivity() {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrival?.let(LiveArrivals::card), internet, usePlan)
+            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrival?.let(LiveArrivals::card), internet, usePlan, group.enabled)
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return

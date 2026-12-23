@@ -1,0 +1,136 @@
+package com.artkashin.aiwalkingguide
+
+import com.artkashin.aiwalkingguide.group.*
+import com.artkashin.aiwalkingguide.tour.Poi
+import com.artkashin.aiwalkingguide.tour.Position
+import java.io.DataInputStream
+import java.net.*
+import java.util.concurrent.atomic.AtomicLong
+import org.junit.Assert.*
+import org.junit.Test
+
+class GroupSessionTest {
+    private val loop = Hotspot("loop",InetAddress.getByName("127.0.0.1") as Inet4Address,24)
+    private val clock = AtomicLong(1000)
+    private fun server() = GroupSession(loop,"guest".toByteArray(),clock::get).start()
+    private val pcm = ByteArray(3200) { 7 }
+
+    @Test fun boundedQueuesDoNotDelayFastListeners() {
+        val bus = AudioBus()
+        val users = List(10) { bus.join()!! }
+        assertNull(bus.join())
+        bus.attach(1,1)
+        assertFalse(bus.publish(1,1,ByteArray(20),1000))
+        repeat(1000) { i ->
+            assertTrue(bus.publish(1,1,pcm,1000L+i))
+            val first = users.first().frames.remove()
+            users.drop(1).dropLast(1).forEach { assertSame(first,it.frames.remove()) }
+        }
+        assertTrue(users.last().frames.size in 1..3)
+        bus.leave(users.first())
+        assertTrue(bus.join()!!.frames.isEmpty())
+        bus.attach(0,2)
+        assertTrue(users.last().frames.isEmpty())
+        assertFalse(bus.publish(1,1,pcm,2000))
+        assertFalse(bus.publish(0,2,pcm,2000))
+        bus.attach(1,3)
+        assertFalse(bus.publish(1,1,pcm,2000))
+        assertTrue(bus.publish(1,3,pcm,2000))
+    }
+
+    @Test fun twoHourWalkWithSameListenersAndNoWakeAudio() {
+        val arrivals = LiveArrivals()
+        val bus = AudioBus()
+        val listeners = List(2) { bus.join()!! }
+        val here = Position(55.39604,10.39274,6f,10000L)
+        val early = Poi("one","Музей",here,"Факт о музее","https://example.org",emptySet())
+        val late = early.copy(id="two",title="Парк",position=here.copy(lat=55.40604))
+        val heard = mutableListOf<String>()
+        var call = 0
+        var epoch = 0
+        var ends = 0L
+        for (now in 0L..7200000L step 3000L) {
+            if (call != 0 && now >= ends) {
+                call = 0
+                bus.attach(0,++epoch)
+                arrivals.resetFixes()
+            }
+            val location = when (now) {
+                in 9000L..18000L, in 3600000L..3610000L -> here
+                in 7100000L..7120000L -> late.position
+                else -> here.copy(lat=55.4000)
+            }
+            val next = arrivals.accept(location.copy(fixElapsedRealtimeMs=now),now,emptyList(),listOf(early,late),emptySet())
+            if (next != null) {
+                heard.add(next.id)
+                call = heard.size
+                bus.attach(call,++epoch)
+                ends = now+30000
+                assertTrue(bus.publish(call,epoch,pcm,now))
+                listeners.forEach { assertEquals(3209,it.frames.remove().size) }
+            } else if (call == 0) {
+                assertFalse(bus.publish(heard.size,epoch-1,pcm,now))
+                listeners.forEach { assertTrue(it.frames.isEmpty()) }
+            }
+        }
+        assertEquals(listOf("one","two"),heard)
+        assertEquals(2,bus.count())
+        assertEquals(0,call)
+    }
+
+    private fun socket(uri: URI, path: String, extra: String = "", method: String = "GET"): Socket =
+        Socket(loop.ip,uri.port).apply {
+            soTimeout = 3000
+            getOutputStream().write(("$method $path HTTP/1.1\r\nHost: ${uri.authority}\r\n$extra\r\n").toByteArray())
+        }
+
+    @Test fun readOnlyRoutesExpiryAndRevocation() {
+        assertFalse(loop.contains(InetAddress.getByName("127.0.1.1")))
+        val uri = server().use { session ->
+            val uri = URI(session.url)
+            fun get(path: String, extra: String = "", method: String = "GET") =
+                socket(uri,path,extra,method).use { it.getInputStream().bufferedReader().readText() }
+            assertTrue(get(uri.path).endsWith("\r\n\r\nguest"))
+            for (bad in listOf("/","/abc/audio",uri.path+"../walk.html",uri.path+"audio?cmd=stop"))
+                assertTrue(get(bad).startsWith("HTTP/1.1 404"))
+            assertTrue(get(uri.path,"Origin: https://example.org\r\n").startsWith("HTTP/1.1 404"))
+            assertTrue(get(uri.path,"Host: evil.test\r\n").startsWith("HTTP/1.1 404"))
+            assertTrue(get(uri.path,"","POST").startsWith("HTTP/1.1 404"))
+            clock.addAndGet(14400001L)
+            assertFalse(session.audio.publish(1,1,pcm,clock.get()))
+            assertTrue(runCatching { get(uri.path) }.getOrNull().isNullOrEmpty())
+            uri
+        }
+        assertTrue(runCatching { Socket(loop.ip,uri.port).close() }.isFailure)
+        server().use { assertNotEquals(uri.path,URI(it.url).path) }
+    }
+
+    @Test fun streamFollowsTwoConversationsOverOneConnection() {
+        server().use { session ->
+            val uri = URI(session.url)
+            socket(uri,uri.path+"audio").use { client ->
+                val input = DataInputStream(client.getInputStream())
+                val headers = StringBuilder()
+                while (!headers.endsWith("\r\n\r\n")) headers.append(input.readUnsignedByte().toChar())
+                assertTrue(headers.startsWith("HTTP/1.1 200"))
+                fun packet(type: Int, generation: Int) {
+                    assertEquals(type,input.readUnsignedByte())
+                    assertEquals(generation,input.readInt())
+                    input.readInt()
+                    if (type == 1) assertArrayEquals(pcm,ByteArray(3200).also { input.readFully(it) })
+                }
+                packet(0,0)
+                session.audio.attach(2,1)
+                session.audio.publish(2,1,pcm,1000)
+                packet(1,1)
+                session.audio.attach(0,2)
+                packet(0,2)
+                session.audio.attach(3,3)
+                session.audio.publish(3,3,pcm,1000)
+                packet(1,3)
+                session.close()
+                assertEquals(-1,input.read())
+            }
+        }
+    }
+}

@@ -27,7 +27,7 @@ internal object LiveSession {
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
     fun create(factory: Call.Factory, key: String, sdp: String, context: String = "", arrival: String? = null,
-               webEnabled: Boolean = false, usePlan: Boolean = true): Call {
+               webEnabled: Boolean = false, usePlan: Boolean = true, group: Boolean = false): Call {
         if (!valid(key)) throw LiveFailure("Проверьте ключ проекта OpenAI.")
         if (sdp.length > 65536 || !sdp.startsWith("v=0") || !sdp.contains("m=audio "))
             throw LiveFailure("Не удалось подготовить звук WebRTC.")
@@ -44,7 +44,8 @@ internal object LiveSession {
             usePlan -> "Веб-поиск через подписку ChatGPT. Приложение передаёт распознанный вопрос и подсказку о месте. Платного переключения нет. Поиск идёт параллельно на местном, английском и русском языках. Начни с первого результата. Остальные используй как контекст. Озвучь дополнение только при новых фактах или исправлении и не повторяй начало."
             else -> "Выбран платный веб-поиск OpenAI API. Приложение передаёт распознанный вопрос и подсказку о месте."
         }
-        val session = JSONObject().put("model", "gpt-live-1.2").put("instructions", "$PROMPT $SOURCES $search При вопросе об источнике различай локальную карточку и полученные веб-ссылки.")
+        val audience = if (group) " Включён групповой режим. Не повторяй личные сведения и точные координаты. На команды управления трансляцией и вопрос о числе слушателей дождись подтверждения приложения. Не запускай поиск и не придумывай состояние эфира." else ""
+        val session = JSONObject().put("model", "gpt-live-1.2").put("instructions", "$PROMPT $SOURCES $search При вопросе об источнике различай локальную карточку и полученные веб-ссылки.$audience")
             .put("store", false).put("delegation", JSONObject().put("type", "client"))
             .put("input", JSONArray().put(message))
         val transport = JSONObject().put("type", "webrtc").put("sdp", sdp)
