@@ -2,10 +2,12 @@
 // a Live frame. At most three copies can wait for the UI thread.
 let active=null, pending=0;
 onmessage=({data})=>{
-  if(data==='ack') pending=Math.max(0,pending-1);
+  if(data?.readable) pipe(data);
+  else if(data==='ack') pending=Math.max(0,pending-1);
   else active=data;
 };
-onrtctransform=({transformer})=>{
+self.onrtctransform=({transformer})=>pipe(transformer);
+function pipe(transformer) {
   transformer.readable.pipeThrough(new TransformStream({
     transform(frame,controller) {
       try {

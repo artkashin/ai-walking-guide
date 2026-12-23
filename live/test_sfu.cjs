@@ -14,6 +14,7 @@ const http=require('node:http');
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const page=await browser.newPage({viewport:{width:360,height:720}});
     page.on('pageerror',e=>console.error(e.message));
+    if(process.env.LEGACY) await page.addInitScript(()=>Object.defineProperty(window,'RTCRtpScriptTransform',{value:undefined}));
     await page.goto('http://127.0.0.1:'+server.address().port+'/');
     await page.selectOption('#groupTransport','sfu');
     const config={iceServers:[]};
@@ -28,7 +29,8 @@ const http=require('node:http');
         return dest.stream;
       };
       const mic=tone(440),voice=tone(770);
-      const pc=new RTCPeerConnection(cfg),other=new RTCPeerConnection(cfg);
+      groupMode(0,0,'guide',true);
+      const pc=livePeer(cfg),other=new RTCPeerConnection(cfg);
       const counts={},errors=[];
       window.Walk={
         groupOpus(id,epoch,kind,t,data) {
@@ -38,7 +40,6 @@ const http=require('node:http');
         },groupFailure(epoch){errors.push(epoch)}
       };
       current={pc,id:7,mic,started:true};
-      groupMode(0,0,'guide',true);
       prepareOpus(current,pc.addTrack(mic.getAudioTracks()[0],mic));
       other.addTrack(voice.getAudioTracks()[0],voice);
       pc.ontrack=({track})=>by('audio').srcObject=new MediaStream([track]);

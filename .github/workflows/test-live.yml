@@ -21,3 +21,4 @@ jobs:
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_group.cjs
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_address.cjs
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_sfu.cjs
+      - run: LEGACY=1 CHROMIUM="$(command -v google-chrome)" node live/test_sfu.cjs

@@ -144,7 +144,14 @@ function activeOptions(gps,background) {
     enabled('gps')?'Нет точного GPS · разговор доступен':'Передача GPS выключена',
     background?'':'Только при открытом экране'].filter(Boolean).join(' · ');
 }
-const supportsSFU=typeof RTCRtpScriptTransform==='function' && typeof Worker==='function';
+const scriptTransform=typeof RTCRtpScriptTransform==='function';
+const legacyTransform=!scriptTransform && typeof window.RTCRtpReceiver?.prototype.createEncodedStreams==='function' &&
+  typeof window.RTCRtpSender?.prototype.createEncodedStreams==='function';
+const supportsSFU=(scriptTransform || legacyTransform) && typeof Worker==='function';
+function livePeer(options={}) {
+  return new RTCPeerConnection(sfuEnabled && supportsSFU && legacyTransform ?
+    {...options,encodedInsertableStreams:true}:options);
+}
 by('groupTransport').onchange=()=>{
   by('groupSupport').textContent=by('groupTransport').value==='sfu'?
     (supportsSFU?'WebView поддерживает пересылку. Кодек проверим при соединении Live.':
@@ -181,14 +188,17 @@ function detachGroup() {
 // not copy frames until a matching active call and group epoch arrive.
 let sfuEnabled=false;
 function prepareOpus(s,sender) {
-  if(!sfuEnabled || !supportsSFU) return;
+  if(!(s.legacy || sfuEnabled) || !supportsSFU) return;
   const transceiver=s.pc.getTransceivers().find(t=>t.sender===sender);
   if(!transceiver) return;
   s.relays=[];
   for(const endpoint of [transceiver.receiver,sender]) {
     const worker=new Worker('/sfu-worker.js');
     worker.onerror=()=>{s.relayFailed=true};
-    endpoint.transform=new RTCRtpScriptTransform(worker);
+    if(legacyTransform) {
+      const {readable,writable}=endpoint.createEncodedStreams();
+      worker.postMessage({readable,writable},[readable,writable]);
+    } else endpoint.transform=new RTCRtpScriptTransform(worker);
     s.relays.push(worker);
   }
 }
@@ -851,7 +861,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value) {
   by('links').replaceChildren();
   let pc, dc;
   try {
-    pc = new RTCPeerConnection();
+    pc = livePeer();
     dc = pc.createDataChannel('oai-events');
   } catch {
     pc?.close(); Walk.done(id,false);
@@ -859,7 +869,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value) {
   }
   by('addressState').textContent='';
   by('landmark').textContent=arrivalTitle;
-  const s = current = {pc,id,address,arrivalTitle,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
+  const s = current = {pc,id,address,arrivalTitle,legacy:sfuEnabled && supportsSFU && legacyTransform,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
   by('webStatus').textContent=enabled('web')?'Веб-поиск через ChatGPT включён':'Веб-поиск выключен';
   by('gpsStatus').textContent=gpsLabel();
   const stopPhrase=address==='free'?'Стоп Лайв':'Гид, стоп Лайв';
@@ -897,6 +907,12 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value) {
     const codecs = window.RTCRtpSender?.getCapabilities?.('video')?.codecs;
     if (!codecs || codecs.some(c=>c.mimeType.toLowerCase()==='video/h264'))
       s.video = pc.addTransceiver('video',{direction:'sendonly'});
+    // Legacy insertable streams require every sender to be drained. Keep
+    // video on the Live connection only, with no copy or relay worker.
+    if(s.video && s.legacy) {
+      const {readable,writable}=s.video.sender.createEncodedStreams();
+      readable.pipeTo(writable).catch(()=>{});
+    }
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     if(!same(s)) return;

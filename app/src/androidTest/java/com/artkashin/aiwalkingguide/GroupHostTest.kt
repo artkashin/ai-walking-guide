@@ -77,28 +77,43 @@ class GroupHostTest {
                 lateinit var web: android.webkit.WebView
                 val result = java.util.concurrent.LinkedBlockingQueue<String>()
                 scenario.onActivity {
-                    web = android.webkit.WebView(it)
-                    web.settings.javaScriptEnabled = true
-                    web.evaluateJavascript("""
-                        window.offer='';
-                        window.pc=new RTCPeerConnection({iceServers:[]});
-                        for(let i=0;i<2;i++) pc.addTransceiver('audio',{direction:'recvonly'});
-                        pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>window.offer=pc.localDescription.sdp);
-                    """.trimIndent(),null)
+                    web = LiveWalkActivity::class.java.getDeclaredField("page").apply {
+                        isAccessible = true
+                    }.get(it) as android.webkit.WebView
                 }
                 try {
                     fun read(script: String): String {
                         scenario.onActivity { web.evaluateJavascript(script) { result.offer(it) } }
                         return result.poll(5,java.util.concurrent.TimeUnit.SECONDS) ?: error("WebView timeout")
                     }
-                    val deadline = SystemClock.elapsedRealtime()+8000
+                    val deadline = SystemClock.elapsedRealtime()+15000
+                    while (read("typeof prepareOpus==='function'") != "true") {
+                        assertTrue("Live page timeout",SystemClock.elapsedRealtime()<deadline)
+                        Thread.sleep(100)
+                    }
+                    val transform = read("[scriptTransform,legacyTransform]")
+                    android.util.Log.i("GuideSfu","Android WebView transform [script,legacy] $transform")
+                    assertEquals("true",read("supportsSFU"))
+                    read("""
+                        window.offer='';
+                        window.pc=new RTCPeerConnection({iceServers:[]});
+                        for(let i=0;i<2;i++) pc.addTransceiver('audio',{direction:'recvonly'});
+                        pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>window.offer=pc.localDescription.sdp);
+                    """.trimIndent())
+                    assertEquals("2",read("""
+                        groupMode(0,0,'guide',true);
+                        window.probe={pc:livePeer()};
+                        window.audioCtx=new AudioContext();
+                        window.synthetic=audioCtx.createMediaStreamDestination().stream;
+                        prepareOpus(probe,probe.pc.addTrack(synthetic.getAudioTracks()[0],synthetic));
+                        probe.relays.length
+                    """.trimIndent()))
                     var offer = ""
                     while (offer.length < 50 && SystemClock.elapsedRealtime() < deadline) {
                         Thread.sleep(100)
                         offer = org.json.JSONArray("["+read("window.offer")+"]").optString(0)
                     }
-                    val transform = read("typeof RTCRtpScriptTransform")
-                    android.util.Log.i("GuideSfu","Android WebView transform $transform")
+                    assertEquals("false",read("Boolean(probe.relayFailed)"))
                     assertTrue(offer.contains("opus/48000/2",true))
                     val answer = relay.answer("127.0.0.1",offer)
                     assertTrue(answer.contains("127.0.0.1"))
@@ -117,7 +132,11 @@ class GroupHostTest {
                     server.suspendNetwork()
                     assertEquals(0,server.count())
                     assertTrue(server.restore())
-                } finally { scenario.onActivity { web.destroy() } }
+                } finally {
+                    scenario.onActivity {
+                        web.evaluateJavascript("window.pc?.close();window.probe?.pc.close();window.probe?.relays?.forEach(w=>w.terminate());window.audioCtx?.close()",null)
+                    }
+                }
             }
         }
     }
