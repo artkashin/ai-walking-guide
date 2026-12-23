@@ -17,7 +17,10 @@ import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 internal object WakePhrase {
-    const val grammar = """["окей лайв","окей лайф","[unk]"]"""
+    // In the bundled Russian model the two spellings compete for the same
+    // acoustics and split the confidence. Use one pronunciation and give the
+    // decoder explicit alternatives for near misses. Only matches() can wake.
+    const val grammar = """["окей лайф","окей лайк","окей ладно","окей давай","окей алиса","окей гугл","[unk]"]"""
     fun matches(result: JSONObject): Boolean {
         val words = result.optJSONArray("result") ?: return false
         // Vosk can include one leading/trailing noise token outdoors.
