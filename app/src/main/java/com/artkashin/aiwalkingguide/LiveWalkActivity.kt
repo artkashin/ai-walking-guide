@@ -34,6 +34,26 @@ class LiveWalkActivity : ComponentActivity() {
     private val origin = "https://appassets.androidplatform.net"
     private val guide get() = (application as GuideApp).guide
     private lateinit var page: WebView
+    private val group by lazy {
+        com.artkashin.aiwalkingguide.group.GroupHost(this,
+            evaluate = { if (!isDestroyed) page.evaluateJavascript(it,null) },
+            allowed = { visible && !stopped && !ending && !isFinishing && !keyBusy && prompt == null &&
+                starting?.isActive != true && (activeId == 0 || readyAt != 0L) },
+            hot = { thermalLevel() >= 3 },
+            prepareGroup = {
+                share = false
+                if (sendGps && !autoTour) runCatching { tracker.stop() }
+                sendGps = false
+                cacheJob?.cancel()
+                cached = emptyList()
+                if (activeId != 0) standby("Личный разговор завершён. Группа услышит следующий.")
+            },
+            endPrivateCall = { standby("Личный разговор закрыт. Снова скажите «Окей, Лайв».") },
+            notifyChange = { LiveAudioService.paid(activeId != 0) })
+    }
+    internal val groupNotice get() = group.notice
+    internal fun stopGroup() = group.stop()
+
     private var pending: PermissionRequest? = null
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         val request = pending ?: return@registerForActivityResult
@@ -167,6 +187,7 @@ class LiveWalkActivity : ComponentActivity() {
         getSystemService(PowerManager::class.java).currentThermalStatus else 0
 
     private fun endTurn() {
+        group.attach(0)
         archiveTurn()
         voicePlace = LivePlaceVoice()
         recentTurns.clear()
@@ -203,6 +224,7 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     private fun clearAttempt() {
+        group.stop()
         armed = false
         starting?.cancel()
         starting=null
@@ -483,6 +505,10 @@ class LiveWalkActivity : ComponentActivity() {
                     return WebResourceResponse("text/html", "UTF-8", 200, "OK",
                         mapOf("Cache-Control" to "no-store"), assets.open("live/walk.html"))
                 }
+                if (!request.isForMainFrame && request.method == "GET" && request.url.toString() == "$origin/group-processor.js") {
+                    return WebResourceResponse("application/javascript", "UTF-8", 200, "OK",
+                        mapOf("Cache-Control" to "no-store"), assets.open("live/group-processor.js"))
+                }
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(),
                     java.io.ByteArrayInputStream(byteArrayOf()))
             }
@@ -514,6 +540,17 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     private inner class Bridge {
+        @JavascriptInterface fun group(action: String) = runOnUiThread {
+            if (visible && !stopped && !ending) this@LiveWalkActivity.group.action(action)
+        }
+
+        @JavascriptInterface fun groupFrame(id: Int, epoch: Int, data: String) =
+            this@LiveWalkActivity.group.frame(id,epoch,data)
+
+        @JavascriptInterface fun groupFailure(epoch: Int) = runOnUiThread {
+            this@LiveWalkActivity.group.failure(epoch)
+        }
+
         @JavascriptInterface fun back() = runOnUiThread { finish() }
 
         @JavascriptInterface fun transcript(id: Int, user: Boolean, delta: String) = runOnUiThread {
@@ -553,8 +590,8 @@ class LiveWalkActivity : ComponentActivity() {
                 return@runOnUiThread
             }
             autoTour = auto
-            sendGps = location
-            share = places
+            sendGps = location && !group.enabled
+            share = places && !group.enabled
             internet = web
             usePlan = plan
             // The account is only needed after a real web miss or an explicit refresh.
@@ -576,6 +613,7 @@ class LiveWalkActivity : ComponentActivity() {
 
         @JavascriptInterface fun connected(id: Int) = runOnUiThread {
             if (activeId==id && id!=0 && !ending) {
+                group.attach(id)
                 readyAt=now()
                 lastSpeech=readyAt
                 if (sendGps || share) gpsUpdate(true)
@@ -759,6 +797,10 @@ class LiveWalkActivity : ComponentActivity() {
             lastSpeech = now()
             page.evaluateJavascript("placeReply($id," + JSONObject.quote(message) + "," + JSONObject.quote(token) + ")",null)
         }
+        if (group.enabled) {
+            report("Остановите трансляцию перед работой с личным черновиком.")
+            return true
+        }
         if (editor.saving) {
             report("Сохранение ещё идёт.")
             return true
@@ -814,7 +856,14 @@ class LiveWalkActivity : ComponentActivity() {
             val token = delegation
             delegation = ""
             if (id!=activeId || ending || (token.isEmpty() && (text.isEmpty() || text==previousLookup))) return@launch
-            if (placeCommandHandled || handlePlaceCommand(id,text,token)) return@launch
+            if (placeCommandHandled) return@launch
+            val reply = group.command(com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(text))
+            if (reply != null) {
+                placeCommandHandled = true
+                page.evaluateJavascript("placeReply($id," + JSONObject.quote(reply) + "," + JSONObject.quote(token) + ")",null)
+                return@launch
+            }
+            if (handlePlaceCommand(id,text,token)) return@launch
             previousLookup=text
             val known = if (share) withContext(Dispatchers.IO) { runCatching { guide.knownPlaces() }.getOrDefault(emptyList()) } else emptyList()
             val context = contextFor(text,known)
@@ -926,7 +975,7 @@ class LiveWalkActivity : ComponentActivity() {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrival?.let(LiveArrivals::card), internet, usePlan)
+            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrival?.let(LiveArrivals::card), internet, usePlan, group.enabled)
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return
@@ -949,6 +998,7 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     internal fun stopLive(message: String) {
+        group.stop()
         if (activeId == 0) {
             clearAttempt()
             if (!isDestroyed) page.evaluateJavascript("window.disarmed && disarmed("+JSONObject.quote(message)+")",null)
@@ -989,6 +1039,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     override fun onStop() {
         if (!promoted || isFinishing) {
+            group.stop()
             stopped = true
             pending?.deny()
             pending = null

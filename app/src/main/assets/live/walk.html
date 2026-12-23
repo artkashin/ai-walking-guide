@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self'; worker-src 'self'; style-src 'unsafe-inline'; media-src blob:; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <title>Прогулка с GPT-Live</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#fff9ec;color:#103f35;font:16px/1.45 system-ui,sans-serif}
@@ -18,11 +18,27 @@ label.check{display:flex;gap:10px;align-items:center;margin-top:16px}
 #status{background:#eee9d9;padding:14px;border-radius:14px;overflow-wrap:anywhere}
 #meter{font:600 24px/1.6 monospace}video{width:100%;max-height:36vh;border-radius:16px;background:#123d35}
 summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
+#group{margin:12px 0}#group button{margin:3px 0}#groupHint:not(:empty){font-weight:650;padding:10px 0}
+#groupStop{color:#8c3022}#groupControls:not([hidden]){border-left:4px solid #104c40;padding-left:12px}
 </style></head>
 <body><main>
 <header><button id="back">‹ К гиду</button><span>GPT-Live 1.2</span></header>
 <h1>Окей, Лайв</h1>
 <p role="status" id="status">Выберите автоэкскурсию или позовите гида фразой «Окей, Лайв».</p>
+<section id="group">
+<button id="groupStart">Слушать группой</button>
+<small id="groupHint" role="status"></small>
+<div id="groupControls" hidden>
+<button id="groupInvite">QR и ссылка</button>
+<button id="groupTest">Проверить звук</button>
+<button id="groupPause">Приватный разговор</button>
+<button id="groupVoice">Добавить мой голос</button>
+<button id="groupStop">Остановить трансляцию</button>
+<small>Только для своей точки доступа с паролем. Звук по HTTP без шифрования. Гид может повторять ваши слова. Личные карточки и отправка GPS отключены до нового запуска Live.</small>
+<details><summary>Как управлять голосом</summary>
+Во время разговора скажите «Только голос гида», «Сколько человек подключено?», «Приватный разговор», «Вернись к группе» или «Выключи трансляцию». Дождитесь подтверждения приватного режима, прежде чем говорить о личном. Возврат к группе завершит текущий разговор. Скажите «Окей, Лайв» для нового.</details>
+</div>
+</section>
 <div id="setup">
 <button id="history">История Live</button>
 <small>Текст разговоров и ссылки сохраняются на телефоне. Выберите реплики в истории, чтобы дополнить место или создать новое. Там же можно очистить историю. По голосовой команде «Выбери факты» реплики по теме и текст карточки передаются в ChatGPT по подписке.</small>
@@ -69,6 +85,90 @@ const by = id => document.getElementById(id);
 let seq = 0, current = null, hidden = false, warm = false, cameraEpoch = 0;
 const statusText = msg => { by('status').textContent = msg };
 const same = s => current === s && !s.closing;
+// No group graph, local server or new permission on a normal solo walk.
+let groupTap=null, groupConfig=null;
+for(const action of ['Start','Invite','Test','Pause','Voice','Stop']) {
+  by('group'+action).onclick=()=>Walk.group(action);
+}
+function groupStatus(mode,text) {
+  by('groupHint').textContent=text;
+  by('groupStart').hidden=!!mode;
+  by('groupControls').hidden=!mode;
+  by('groupPause').textContent=mode==='private'?'Вернуться к группе':'Приватный разговор';
+  by('groupVoice').hidden=by('groupTest').hidden=mode==='private';
+  by('groupVoice').textContent=mode==='mixed'?'Только голос гида':'Добавить мой голос';
+  for(const name of ['places','gps']) {
+    by(name).disabled=!!mode;
+    if(mode) by(name).checked=false;
+  }
+}
+function detachGroup() {
+  const tap=groupTap;
+  groupTap=null;
+  if(!tap) return;
+  if(tap.node?.port) tap.node.port.onmessage=null;
+  if(tap.node) tap.node.disconnect();
+  tap.ctx.close().catch(()=>{});
+}
+function groupMode(id,epoch,mode) {
+  groupConfig=id ? {id,epoch,mode} : null;
+  refreshGroup();
+}
+async function refreshGroup() {
+  detachGroup();
+  const config=groupConfig,s=current;
+  if(!config || !s || !same(s) || !s.started || config.id!==s.id || !by('audio').srcObject || !s.mic) return;
+  const {epoch,mode}=config, mixed=mode==='mixed';
+  let tap;
+  try {
+    const ctx=new AudioContext();
+    tap=groupTap={ctx};
+    const valid=()=>groupTap===tap && same(s) && groupConfig===config;
+    const emit=buffer=>{
+      if(valid()) Walk.groupFrame(s.id,epoch,btoa(String.fromCharCode(...new Uint8Array(buffer))));
+    };
+    const ai=ctx.createMediaStreamSource(by('audio').srcObject);
+    const mic=mixed ? ctx.createMediaStreamSource(s.mic) : null;
+    await ctx.resume();
+    if(!valid()) return;
+    try {
+      await ctx.audioWorklet.addModule('/group-processor.js');
+      if(!valid()) return;
+      const node=tap.node=new AudioWorkletNode(ctx,'group-mixer',{
+        numberOfInputs:2,channelCount:1,channelCountMode:'explicit',outputChannelCount:[1],
+        processorOptions:{mixed}
+      });
+      node.port.onmessage=({data})=>{
+        if(ctx.currentTime-data.time<.3) emit(data.buffer);
+        node.port.postMessage(1);
+      };
+      node.onprocessorerror=()=>{if(valid()) Walk.groupFailure(epoch)};
+      ai.connect(node,0,0);
+      mic?.connect(node,0,1);
+    } catch {
+      // Some WebViews cannot fetch a packaged worklet from the intercepted HTTPS origin.
+      if(!window.GroupMixer) await new Promise((resolve,reject)=>{
+        const script=document.createElement('script');
+        script.onload=resolve;script.onerror=reject;script.src='/group-processor.js';
+        document.head.appendChild(script);
+      });
+      if(!valid()) return;
+      const mixer=new window.GroupMixer(ctx.sampleRate,mixed,emit);
+      const merge=ctx.createChannelMerger(2);
+      ai.connect(merge,0,0);
+      mic?.connect(merge,0,1);
+      const node=tap.node=ctx.createScriptProcessor(2048,2,1);
+      node.onaudioprocess=({inputBuffer:b})=>{
+        if(valid()) mixer.push(b.getChannelData(0),b.getChannelData(1),b.length);
+      };
+      merge.connect(node);
+    }
+    tap.node.connect(ctx.destination);
+    tap.sources=[ai,mic];
+  } catch {
+    if(groupConfig===config && same(s)) Walk.groupFailure(epoch);
+  }
+}
 let keyReady = false;
 function keyState(saved) {
   keyReady = true;
@@ -266,6 +366,7 @@ function estimate(s, elapsed) {
 }
 function finish(s, message) {
   if(current !== s) return;
+  detachGroup();
   current = null;
   clearTimeout(s.watch); clearTimeout(s.final); clearInterval(s.timer);
   disableCamera(s);
@@ -289,6 +390,7 @@ function endWalk(reason='Разговор завершён') {
   s.closing = true;
   clearInterval(s.timer); clearTimeout(s.watch);
   disableCamera(s);
+  detachGroup();
   s.mic?.getTracks().forEach(t=>{ t.enabled=false });
   by('camera').disabled = by('stop').disabled = true;
   s.reason = reason;
@@ -390,6 +492,7 @@ async function beginWalk(id,arrivalTitle='') {
   pc.ontrack = ev => {
     if(!same(s) || ev.track.kind!=='audio') return;
     by('audio').srcObject = new MediaStream([ev.track]);
+    if(groupConfig) refreshGroup();
     by('audio').play().catch(()=>{if(same(s)) endWalk('Не удалось включить звук')});
   };
   pc.onconnectionstatechange = () => {

@@ -30,6 +30,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Include checksum-verified offline Russian wake model
         run: bash live/prepare_voice.sh
+      - name: Isolate the Group Tour test install
+        if: github.head_ref == 'experiment/group-tour' || github.ref == 'refs/heads/experiment/group-tour'
+        run: echo "ORG_GRADLE_PROJECT_groupTest=true" >> "$GITHUB_ENV"
       - name: Build and verify phone variant
         run: |
           ./gradlew --no-daemon -PphoneBuild="$GITHUB_RUN_NUMBER" testDebugUnitTest lintDebug assembleDebug assembleRelease
@@ -63,6 +66,11 @@ jobs:
             prefix=test-only-AI-Walking-Guide
           fi
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$source" > final.txt
+          if [[ -n "$ORG_GRADLE_PROJECT_groupTest" ]]; then
+            grep -F "package: name='com.artkashin.aiwalkingguide.group'" final.txt
+            if grep -Fq 'application-debuggable' final.txt; then exit 1; fi
+            prefix=test-only-Group-Tour
+          fi
           version=$(sed -n "s/^package: .*versionName='\\([^']*\\)'.*/\\1/p" final.txt)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-build-${GITHUB_RUN_NUMBER}$ ]]
           name="$prefix-$version.apk"
@@ -76,7 +84,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7
-        if: steps.phone.outputs.stable == 'true'
+        if: steps.phone.outputs.stable == 'true' || env.ORG_GRADLE_PROJECT_groupTest == 'true'
         with:
           path: package/${{ steps.package.outputs.apk }}
           archive: false

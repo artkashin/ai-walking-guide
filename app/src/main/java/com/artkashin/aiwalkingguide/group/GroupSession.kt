@@ -1,0 +1,185 @@
+package com.artkashin.aiwalkingguide.group
+
+import java.io.Closeable
+import java.net.*
+import java.nio.ByteBuffer
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Single producer. Each consumer owns up to three 100 ms frames. No history for late joins. */
+internal class AudioBus {
+    class Listener {
+        val frames = ArrayBlockingQueue<ByteArray>(3)
+        @Volatile var writingSince = 0L
+    }
+    private val listeners = mutableSetOf<Listener>()
+    private var call = 0
+    @Volatile var generation = 0
+        private set
+    @Volatile var lastFrame = 0L
+        private set
+
+    @Synchronized fun attach(id: Int, epoch: Int) {
+        call = id
+        generation = epoch
+        lastFrame = 0L
+        listeners.forEach { it.frames.clear() }
+    }
+
+    @Synchronized fun join(): Listener? = if (listeners.size >= 10) null else Listener().also { listeners.add(it) }
+    @Synchronized fun leave(listener: Listener) { listeners.remove(listener) }
+    @Synchronized fun count() = listeners.size
+
+    @Synchronized fun publish(id: Int, epoch: Int, pcm: ByteArray, now: Long): Boolean {
+        if (call == 0 || call != id || generation != epoch || pcm.size != 3200) return false
+        lastFrame = now
+        val packet = packet(1, now, pcm)
+        listeners.forEach {
+            if (!it.frames.offer(packet)) {
+                it.frames.clear()
+                it.frames.offer(packet)
+            }
+        }
+        return true
+    }
+
+    fun packet(kind: Int, now: Long, data: ByteArray = byteArrayOf()): ByteArray =
+        ByteBuffer.allocate(9 + data.size).put(kind.toByte()).putInt(generation).putInt(now.toInt()).put(data).array()
+}
+
+internal data class Hotspot(val name: String, val ip: Inet4Address, val prefix: Int) {
+    fun contains(peer: InetAddress): Boolean {
+        if (peer !is Inet4Address || prefix !in 8..30) return false
+        val difference = ByteBuffer.wrap(peer.address).int xor ByteBuffer.wrap(ip.address).int
+        return difference ushr (32 - prefix) == 0
+    }
+}
+
+/** Read-only, close-delimited HTTP. No framework, filesystem routes, DNS, access logs or remote controls. */
+internal class GroupSession(
+    private val network: Hotspot,
+    private val page: ByteArray,
+    private val clock: () -> Long,
+    private val lifetime: Long = 4 * 3600_000L
+) : Closeable {
+    val audio = AudioBus()
+    private val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(24).also { SecureRandom().nextBytes(it) })
+    private val server = ServerSocket()
+    private val started = clock()
+    private val address get() = "${network.ip.hostAddress}:${server.localPort}"
+    val url get() = "http://$address/$token/"
+    private val workers = Executors.newFixedThreadPool(14)
+    private val watchdog = Executors.newSingleThreadScheduledExecutor()
+    private val sockets = mutableMapOf<Socket, AudioBus.Listener?>()
+    @Volatile var closed = false
+        private set
+
+    fun start(): GroupSession {
+        require(network.ip.isSiteLocalAddress || network.ip.isLoopbackAddress)
+        try {
+            server.bind(InetSocketAddress(network.ip, 0), 12)
+            watchdog.scheduleAtFixedRate({
+                if (expired()) close()
+                else synchronized(this) {
+                    sockets.forEach { (socket, member) ->
+                        val since = member?.writingSince ?: 0L
+                        if (since != 0L && clock() - since > 1500) runCatching { socket.close() }
+                    }
+                }
+            }, 1, 1, TimeUnit.SECONDS)
+            Thread({
+                try {
+                    while (!closed) dispatch(server.accept())
+                } catch (_: Exception) {
+                    close()
+                }
+            }, "group-accept").start()
+            return this
+        } catch (e: Exception) {
+            close()
+            throw e
+        }
+    }
+
+    private fun expired() = closed || clock() - started >= lifetime
+
+    @Synchronized private fun dispatch(client: Socket) {
+        if (expired() || !network.contains(client.inetAddress) || sockets.size >= 14) {
+            client.close()
+            return
+        }
+        sockets[client] = null
+        workers.execute {
+            try {
+                client.use { serve(it) }
+            } catch (_: Exception) {
+                // A failed request affects only its own socket.
+            } finally {
+                synchronized(this) { sockets.remove(client)?.let { audio.leave(it) } }
+            }
+        }
+    }
+
+    private fun serve(client: Socket) {
+        client.tcpNoDelay = true
+        client.sendBufferSize = 8192
+        client.soTimeout = 2000
+        val input = client.getInputStream().buffered()
+        val deadline = clock() + 2000
+        val request = StringBuilder()
+        while (!request.endsWith("\r\n\r\n")) {
+            if (request.length >= 4096 || clock() >= deadline) return
+            val c = input.read()
+            if (c < 0) return
+            request.append(c.toChar())
+        }
+        val lines = request.toString().dropLast(4).split("\r\n")
+        val headers = lines.drop(1).groupBy({ it.substringBefore(':').trim().lowercase() }, { it.substringAfter(':').trim() })
+        val stream = lines.first() == "GET /$token/audio HTTP/1.1"
+        val valid = (stream || lines.first() == "GET /$token/ HTTP/1.1") &&
+            headers["host"] == listOf(address) && headers["origin"]?.let { it == listOf("http://$address") } != false &&
+            headers["sec-fetch-site"]?.contains("cross-site") != true &&
+            "transfer-encoding" !in headers && "content-length" !in headers && !expired()
+        val out = client.getOutputStream()
+        fun reply(status: String, type: String = "text/plain") {
+            out.write(("HTTP/1.1 $status\r\nContent-Type: $type\r\nConnection: close\r\n" +
+                "Cache-Control: no-store, no-transform\r\nReferrer-Policy: no-referrer\r\n" +
+                "X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n" +
+                "Permissions-Policy: microphone=(), camera=(), geolocation=()\r\n" +
+                "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+                "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n").toByteArray())
+        }
+        if (!valid) return reply("404 Not Found")
+        if (!stream) {
+            reply("200 OK", "text/html; charset=utf-8")
+            out.write(page)
+            return
+        }
+        val member = synchronized(this) {
+            if (closed) null else audio.join()?.also { sockets[client] = it }
+        } ?: return reply("503 Busy")
+        reply("200 OK", "application/octet-stream")
+        out.write(audio.packet(0, clock()))
+        while (!expired()) {
+            val packet = member.frames.poll(1, TimeUnit.SECONDS) ?: audio.packet(0, clock())
+            val header = ByteBuffer.wrap(packet)
+            if (header.getInt(1) != audio.generation || clock().toInt() - header.getInt(5) > 400) continue
+            member.writingSince = clock()
+            out.write(packet)
+            member.writingSince = 0
+        }
+    }
+
+    @Synchronized override fun close() {
+        if (closed) return
+        closed = true
+        audio.attach(0, -1)
+        runCatching { server.close() }
+        sockets.keys.forEach { runCatching { it.close() } }
+        workers.shutdownNow()
+        watchdog.shutdownNow()
+    }
+}
