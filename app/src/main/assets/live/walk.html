@@ -30,6 +30,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <small id="groupHint" role="status"></small>
 <div id="groupControls" hidden>
 <button id="groupInvite">QR и ссылка</button>
+<button id="groupTest">Проверить звук</button>
 <button id="groupPause">Приватный разговор</button>
 <button id="groupVoice">Добавить мой голос</button>
 <button id="groupStop">Остановить трансляцию</button>
@@ -84,7 +85,7 @@ const statusText = msg => { by('status').textContent = msg };
 const same = s => current === s && !s.closing;
 // No group graph, local server or new permission on a normal solo walk.
 let groupTap=null, groupConfig=null;
-for(const action of ['Start','Invite','Pause','Voice','Stop']) {
+for(const action of ['Start','Invite','Test','Pause','Voice','Stop']) {
   by('group'+action).onclick=()=>Walk.group(action);
 }
 function groupStatus(mode,text) {

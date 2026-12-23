@@ -17,6 +17,7 @@ import java.lang.ref.WeakReference
 class LiveAudioService : Service() {
     companion object {
         private const val CHANNEL = "live-speech"
+        private const val STOP_GROUP = "live.stop.group"
         private const val STOP = "live.stop"
         private var running = WeakReference<LiveAudioService>(null)
         fun paid(value: Boolean) { running.get()?.updateNotice(value) }
@@ -49,8 +50,15 @@ class LiveAudioService : Service() {
     private lateinit var builder: NotificationCompat.Builder
     private fun updateNotice(paid: Boolean) {
         if (!::builder.isInitialized) return
-        val note = builder.setContentTitle(if (paid) "GPT-Live · платный сеанс" else if (owner.get()?.autoTour == true) "Автоэкскурсия · ищу места рядом" else "Ожидаю «Окей, Лайв»")
-            .setContentText(if (paid) "Микрофон · звук передаётся в OpenAI" else if (owner.get()?.autoTour == true) "GPS и микрофон · платный сеанс закрыт" else "Микрофон работает локально · Live отключён")
+        val label = owner.get()?.groupNotice.orEmpty()
+        builder.clearActions()
+        val options = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        if (label.isNotEmpty()) builder.addAction(0,"Остановить эфир",
+            PendingIntent.getService(this,49,Intent(this,LiveAudioService::class.java).setAction(STOP_GROUP),options))
+        builder.addAction(0,"Завершить Live",
+            PendingIntent.getService(this,47,Intent(this,LiveAudioService::class.java).setAction(STOP),options))
+        val note = builder.setContentTitle(if (label.isNotEmpty()) label else if (paid) "GPT-Live · платный сеанс" else if (owner.get()?.autoTour == true) "Автоэкскурсия · ищу места рядом" else "Ожидаю «Окей, Лайв»")
+            .setContentText(if (paid) "Платный сеанс · звук передаётся в OpenAI" else if (owner.get()?.autoTour == true) "GPS и микрофон · платный сеанс закрыт" else "Микрофон работает локально · Live отключён")
             .build()
         runCatching { getSystemService(NotificationManager::class.java).notify(47,note) }
     }
@@ -59,6 +67,10 @@ class LiveAudioService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val activity = owner.get()
+        if (intent?.action == STOP_GROUP && activity != null) {
+            activity.stopGroup()
+            return START_NOT_STICKY
+        }
         if (intent?.action == STOP || activity == null) {
             activity?.stopLive("Разговор завершён из уведомления")
             stopSelf()
