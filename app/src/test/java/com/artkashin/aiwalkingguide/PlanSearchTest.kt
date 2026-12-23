@@ -83,9 +83,11 @@ class PlanSearchTest {
             assertEquals(code, JSONObject(msg).getString("search_language"))
             assertTrue(req.has("tools"))
             assertTrue(req.getString("instructions").contains("до 200 слов"))
+            assertTrue(req.getString("instructions").contains(LiveStoryStyle.narration))
         }
         val req = body(LiveWeb.synthesisRequest(client,"test","model","Вопрос",languages.map(::report),"",languages,"Odense"))
         assertTrue(req.getString("instructions").contains("до 300 слов"))
+        assertTrue(req.getString("instructions").contains(LiveStoryStyle.narration))
         assertFalse(req.has("tools") || req.has("tool_choice") || req.getBoolean("store"))
         val event = """{"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"{\"summary\":\"Итог\",\"addition\":\"\"}"}]}]}}"""
         val result = LiveWeb.streamed(Buffer().writeUtf8("data: $event\n\n"),true)

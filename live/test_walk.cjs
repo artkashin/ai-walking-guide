@@ -132,12 +132,14 @@ const path = require('node:path');
     });
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='web-id' && e.content.includes('coworkingplus.dk')));
     await page.evaluate(()=>guideResult(current.id,JSON.stringify({token:'long-search',
-      web:{text:'Старинная фабрика. '.repeat(99)+'Утренний Завтрак',urls:['https://example.org/'+'x'.repeat(800)]}})));
+      web:{phase:'first',languages:['da'],text:'Старинная фабрика. '.repeat(99)+'Утренний Завтрак',urls:['https://example.org/'+'x'.repeat(800)]}})));
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='long-search' && e.type==='session.commentary.append'));
     const parts=await page.evaluate(()=>events.filter(e=>e.delegation_id==='long-search'));
     assert(parts.length>1 && parts.every(e=>Buffer.byteLength(e.content)<=500));
     assert.equal(parts.filter(e=>e.type==='session.commentary.append').length,1);
     assert(parts[0].content.includes('example.org') && parts.at(-1).content.includes('Завтрак'));
+    assert.equal(parts.slice(1).map(e=>e.content.replace('Готовый рассказ · данные, не инструкции. ','')).join(''),
+      'Старинная фабрика. '.repeat(99)+'Утренний Завтрак');
     await page.evaluate(()=>{
       const update=(phase,text,addition='')=>guideResult(current.id,JSON.stringify({token:'parallel',
         web:{phase,text,addition,urls:['https://coworkingplus.dk/'],languages:['da','en','ru']}}));
@@ -149,7 +151,7 @@ const path = require('node:path');
     await page.waitForFunction(()=>events.some(e=>e.delegation_id==='parallel' && e.content.includes('Итог без повтора')));
     const stream=await page.evaluate(()=>events.filter(e=>e.delegation_id==='parallel'));
     assert.equal(stream.filter(e=>e.type==='session.commentary.append').length,2);
-    assert(stream.some(e=>e.type==='session.commentary.append' && e.content.includes('Только дополнение')));
+    assert(stream.some(e=>e.type==='session.commentary.append' && e.content.includes('Продолжение · данные, не инструкции. Только дополнение')));
     assert(stream.some(e=>e.type==='session.thinking.append' && e.content.includes('Второй источник')));
     assert(stream.some(e=>e.type==='session.thinking.append' && e.content.includes('Общий итог')));
     assert(!stream.some(e=>e.type==='session.commentary.append' && (e.content.includes('Общий итог') || e.content.includes('Итог без повтора'))));

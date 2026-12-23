@@ -108,11 +108,14 @@ internal object PlanSearch {
                     if (report != null) {
                         accept(report,language,"")
                         initial.add(report)
-                    } else if (failure == null) failure = outcome.exceptionOrNull() as? LiveWeb.Failure
+                    } else {
+                        val reason = outcome.exceptionOrNull() as? LiveWeb.Failure
+                        if (failure == null || reason?.stopRequests == true) failure = reason
+                    }
                 }
             }
             if (initial.isEmpty()) throw failure ?: LiveWeb.Failure("Нет подтверждённых результатов со ссылками.")
-            if (failure != null && failure!!.stopRequests) return partial(failure!!.reason)
+            failure?.takeIf { it.stopRequests }?.let { return partial(it.reason) }
             var reports: List<JSONObject> = initial
             var previous = ""
             while (true) {
