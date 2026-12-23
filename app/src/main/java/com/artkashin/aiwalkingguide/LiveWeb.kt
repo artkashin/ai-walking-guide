@@ -101,6 +101,13 @@ internal object LiveWeb {
         return planCall(factory,access,model,content,instructions,false)
     }
 
+    fun editorialRequest(factory: Call.Factory, access: String, model: String, card: JSONObject,
+                         walk: JSONObject?, evidence: JSONObject? = null): Call {
+        val content = JSONObject().put("card",card).put("walk",walk).put("evidence",evidence)
+        return planCall(factory,access,model,content,LiveStoryStyle.narration + "\n" + WalkMemory.RULE +
+            "\n" + LiveEditor.instructions,false)
+    }
+
     fun factsRequest(factory: Call.Factory, access: String, model: String, draft: LivePlaceDraft, name: String): Call {
         val snippets = draft.turns.map { turn ->
             JSONObject().put("question",turn.question).put("answer",turn.answer).put("research",turn.research)
@@ -139,9 +146,9 @@ internal object LiveWeb {
         else -> "Поиск временно недоступен (HTTP $code)."
     }, stopRequests = true)
 
-    fun streamed(source: BufferedSource, synthesis: Boolean = false): JSONObject {
+    fun streamed(source: BufferedSource, synthesis: Boolean = false, editorial: Boolean = false): JSONObject {
         val response = completed(source)
-        if (!synthesis) return LiveGuide.parse(response)
+        if (!synthesis && !editorial) return LiveGuide.parse(response)
         val output = response.getJSONArray("output")
         val text = buildString {
             for (i in 0 until output.length()) {
@@ -153,6 +160,7 @@ internal object LiveWeb {
             }
         }
         val merged = JSONObject(text.trim().removePrefix("```json").removeSuffix("```").trim())
+        if (editorial) return merged
         val summary = merged.getString("summary").trim()
         val addition = merged.getString("addition").trim()
         require(addition.length <= 1200)

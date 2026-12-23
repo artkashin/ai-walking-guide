@@ -23,7 +23,7 @@ internal object PlanSearch {
     }
 
     // Cancellation must also stop reading the SSE stream, including when a user interrupts Live.
-    suspend fun execute(call: Call, synthesis: Boolean = false): JSONObject =
+    suspend fun execute(call: Call, synthesis: Boolean = false, editorial: Boolean = false): JSONObject =
         suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
@@ -35,7 +35,7 @@ internal object PlanSearch {
                     continuation.resumeWith(runCatching {
                         response.use {
                             if (!it.isSuccessful) throw LiveWeb.failed(it.code)
-                            LiveWeb.streamed(requireNotNull(it.body).source(), synthesis)
+                            LiveWeb.streamed(requireNotNull(it.body).source(), synthesis, editorial)
                         }
                     })
                 }

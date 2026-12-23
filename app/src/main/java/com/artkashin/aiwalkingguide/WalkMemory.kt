@@ -53,6 +53,10 @@ internal class WalkMemory {
         if (recent.size > 4) recent.removeFirst()
     }
 
+    fun heard(title: String) = spoken.any { it.equals(title,true) }
+
+    fun profile() = listOf(setting,pace,timeRequest) + interests
+
     fun snapshot(current: String): JSONObject = JSONObject()
         .put("setting",setting).put("pace",pace).put("time_request",timeRequest)
         .put("subject",clean(current).take(120)).put("preferences",JSONArray(interests.toList()))

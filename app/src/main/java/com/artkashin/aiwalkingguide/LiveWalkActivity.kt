@@ -41,6 +41,7 @@ class LiveWalkActivity : ComponentActivity() {
                 starting?.isActive != true && (activeId == 0 || readyAt != 0L) },
             hot = { thermalLevel() >= 3 },
             prepareGroup = {
+                selection.reset()
                 memory = WalkMemory()
                 share = false
                 if (sendGps && !autoTour) runCatching { tracker.stop() }
@@ -86,6 +87,8 @@ class LiveWalkActivity : ComponentActivity() {
         private set
     internal val needsLocation get() = sendGps || autoTour
     private var arrivals = LiveArrivals()
+    private val selection = LiveSelection()
+    private var arrivalCard: String? = null
     private var arrival: Poi? = null
     private var trackingWalk = false
     private var cacheJob: Job? = null
@@ -203,6 +206,9 @@ class LiveWalkActivity : ComponentActivity() {
             liveFixes=WalkingFixes()
         }
         arrival=null
+        arrivalCard=null
+        links=emptySet()
+        placeCommandHandled=false
         readyAt=0L
         arrivals.resetFixes()
         sentGpsAt=0L
@@ -228,6 +234,7 @@ class LiveWalkActivity : ComponentActivity() {
     private fun clearAttempt() {
         group.stop()
         armed = false
+        selection.reset()
         starting?.cancel()
         starting=null
         cacheJob?.cancel()
@@ -323,6 +330,7 @@ class LiveWalkActivity : ComponentActivity() {
     private fun openTurn(place: Poi?) {
         if (!armed || stopped || activeId!=0 || ending || starting?.isActive==true) return
         if (thermalLevel()>=3) return stopLive("Сильный нагрев. Сеанс остановлен.")
+        selection.interrupt()
         val recognizer = wakeJob
         starting = lifecycleScope.launch {
             try {
@@ -335,7 +343,7 @@ class LiveWalkActivity : ComponentActivity() {
                     return@launch
                 }
                 lastTurn = null
-                pendingArrival = place
+                if (place != null) stageArrival(place)
                 arrival=place
                 subject=place?.title ?: if (rememberWalk) memory.subject else ""
                 activeId=++sequence
@@ -354,14 +362,51 @@ class LiveWalkActivity : ComponentActivity() {
         }
     }
 
+    private fun stageArrival(place: Poi) {
+        val prepared = selection[place]
+        arrivalCard = prepared?.card(place) ?: LiveArrivals.card(place)
+        pendingArrival = place
+        links = prepared?.sources?.toSet().orEmpty() + listOfNotNull(place.source.takeIf { it.startsWith("https://") })
+    }
+
+    private fun profile() = LiveSelection.Profile(guide.account.accountVersion,guide.state.value.model,
+        if (rememberWalk) memory.profile() else emptyList(),internet,group.enabled)
+
+    private fun discussed(place: Poi) = (rememberWalk && memory.heard(place.title)) ||
+        (spokenAnswer.isNotBlank() && subject.equals(place.title,true))
+
+    private fun prepareStories(point: Position, candidates: List<Poi>, excluded: Set<String>) {
+        val nearby = candidates.distinctBy { it.id }.filter {
+            arrivals.eligible(it,excluded) && point.distance(it.position) <= 120 &&
+                !discussed(it) && (it.extract.isNotBlank() || internet)
+        }.sortedBy { point.distance(it.position) }.take(3)
+        val settings = profile()
+        selection.prepare(lifecycleScope,now(),settings,nearby) { place ->
+            fun checkCurrent() {
+                val fix = freshPosition()
+                if (!armed || ending || !autoTour || group.privatePause || profile() != settings ||
+                    LiveWeb.planProblem(guide.state.value) != null || fix == null || fix.accuracy > 20 ||
+                    fix.distance(place.position) > 120) throw CancellationException("Walk changed")
+            }
+            checkCurrent()
+            val walk = if (rememberWalk) memory.snapshot(place.title) else null
+            val access = guide.account.access()
+            val hint = LiveWeb.hint("",place.title,guide.liveCatalogue())
+            val result = LiveEditor.assess(place,walk,internet,hint,searchHttp,access,settings.model,::checkCurrent)
+            checkCurrent()
+            result
+        }
+    }
+
     private fun detectArrival() {
         val state=guide.state.value
         if (trackingWalk && !state.active || state.replay || !hasLocation()) {
             stopLive("Прогулка остановлена или геолокация недоступна.")
             return
         }
-        if (ending || voicePlace.draft != null || starting?.isActive==true || state.playing || state.questionBusy || state.voice.enabled ||
+        if (ending || group.privatePause || voicePlace.draft != null || starting?.isActive==true || state.playing || state.questionBusy || state.voice.enabled ||
             activeId!=0 && (readyAt==0L || now()-lastSpeech < 10000 || lookup?.isActive==true)) {
+            selection.interrupt()
             arrivals.resetFixes()
             return
         }
@@ -376,10 +421,17 @@ class LiveWalkActivity : ComponentActivity() {
         val personal = if (share) state.cards.mapNotNull { it.walkPlace() } else emptyList()
         val places = personal + guide.liveCatalogue().map { it.first } + (if (!share) emptyList() else if (state.active) cached+state.pois else cached)
         val goals=if (share) state.goals.map { state.cards.linkedCard(it)?.walkPlace() ?: it } else emptyList()
+        val excluded = state.excluded + state.listened
+        val review = LiveWeb.planProblem(state) == null
+        if (!review) selection.reset()
+        else if (usable && point != null) prepareStories(point,goals + places,excluded)
+        else selection.interrupt()
         if (activeId==0) {
             val hint=if (!usable) "Жду точную позицию GPS" else {
                 val nearest=(goals+places).minOfOrNull { it.position.distance(point!!) }
-                if (nearest==null || nearest>2000) "Нет карточек рядом. Для поиска запустите «Что рядом?»." else
+                if (selection.unavailable(now())) "Не удалось оценить истории. Можно спросить гида голосом."
+                else if (selection.preparing) "Выбираю историю через ChatGPT · без звонка Live"
+                else if (nearest==null || nearest>2000) "Нет карточек рядом. Для поиска запустите «Что рядом?»." else
                     "GPS · ±"+point!!.accuracy.toInt()+" м · ищу в радиусе 40 м"
             }
             if (hint!=lastHint) {
@@ -387,19 +439,27 @@ class LiveWalkActivity : ComponentActivity() {
                 page.evaluateJavascript("tourHint("+JSONObject.quote(hint)+")",null)
             }
         }
-        val next=arrivals.accept(point,now(),goals,places,state.excluded+state.listened) ?: return
+        val next=arrivals.accept(point,now(),goals,places,excluded) { place ->
+            when {
+                discussed(place) -> 0
+                review -> selection[place]?.score ?: 0
+                place.extract.length >= 100 -> 3
+                else -> 0
+            }
+        } ?: return
+        selection.interrupt()
         if (activeId==0) openTurn(next) else {
             archiveTurn()
             question = ""
             response = ""
             previousInput = false
             search = QuestionSearch()
-            links = emptySet()
-            pendingArrival = next
+            placeCommandHandled = false
+            stageArrival(next)
             arrival=next
             subject=next.title
             lastSpeech=now()
-            page.evaluateJavascript("nextStop($activeId,"+JSONObject.quote(LiveArrivals.card(next))+")",null)
+            page.evaluateJavascript("nextStop($activeId,"+JSONObject.quote(arrivalCard)+")",null)
         }
     }
 
@@ -601,7 +661,6 @@ class LiveWalkActivity : ComponentActivity() {
             sendGps = location && !group.enabled
             share = places && !group.enabled
             internet = web
-            // The account is only needed after a real web miss or an explicit refresh.
             background = pocket
             if (pocket && Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -760,6 +819,7 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     private fun cancelResearch() {
+        selection.interrupt()
         search.stop()
         lookup?.cancel()
         delegation = ""
@@ -768,6 +828,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun receive(user: Boolean, delta: String) {
         if (delta.isEmpty()) return
+        selection.interrupt()
         val newInput = user && (!previousInput || placeCommandHandled || search.attempted || now()-lastSpeech > 3500)
         lastSpeech = now()
         if (newInput) {
@@ -1002,7 +1063,7 @@ class LiveWalkActivity : ComponentActivity() {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrival?.let(LiveArrivals::card), internet, group.enabled)
+            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled)
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return
@@ -1025,6 +1086,7 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     internal fun stopLive(message: String) {
+        selection.reset()
         group.stop()
         if (activeId == 0) {
             clearAttempt()
