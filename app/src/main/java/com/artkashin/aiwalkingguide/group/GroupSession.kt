@@ -133,7 +133,13 @@ internal class GroupSession(
         server = null
         runCatching { old.close() }
         sockets.forEach { (socket, member) ->
-            member?.let { audio.leave(it) }
+            member?.let {
+                audio.leave(it)
+                // Wake idle writers immediately. Otherwise a ten-person
+                // reconnect can exhaust the pool until the next heartbeat.
+                it.frames.clear()
+                it.frames.offer(ByteArray(0))
+            }
             runCatching { socket.close() }
         }
         sockets.clear()
@@ -221,6 +227,7 @@ internal class GroupSession(
         out.write(audio.packet(0, clock()))
         while (!expired()) {
             val packet = member.frames.poll(1, TimeUnit.SECONDS) ?: audio.packet(0, clock())
+            if (packet.isEmpty() || client.isClosed) return
             val header = ByteBuffer.wrap(packet)
             if (header.getInt(1) != audio.generation || clock().toInt() - header.getInt(5) > 200) continue
             member.writingSince = clock()

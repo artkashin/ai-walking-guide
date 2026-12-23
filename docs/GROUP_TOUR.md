@@ -43,10 +43,10 @@ Run `node live/bench_quality.cjs /path/to/speech.wav` with FFmpeg. It checks eve
 
 Сеть настраивает человек. Для двух телефонов выгодно включить точку доступа на устройстве раздачи. Гид передаёт ему одну копию потока. При раздаче Wi-Fi с телефона гида каждая копия для слушателя может пройти через точку доступа ещё раз. Внешний роутер также возможен при доступности устройств друг для друга. Текущая версия сервера принимает только локальных клиентов собственной точки доступа. Поддержка общей сети потребует отдельного выбора интерфейса и проверки доступа.
 
-* Run the relay as a separate foreground service within the same app. It needs no microphone or OpenAI key. Forward the packed blocks directly to AudioBus without transcoding.
-* Add a private one-time pairing QR for the publisher. Use a separate authenticated TLS channel pinned by that QR, with one active publisher and short reconnect credentials. Keep the existing listener server read-only. Never put publishing rights in the guest URL.
-* Fence packets by publisher generation and sequence, discard queued speech on reconnect or privacy pause, and send waiting heartbeats to guests if the publisher disappears. A new publisher must not inherit microphone sharing.
-* First measure with 1, 5 and 10 guests. Account for the extra Wi-Fi hop, the upstream radio on the hotspot, LAN isolation, power on both phones and the added latency. Both roles still depend on the hotspot. A second phone can reduce contention on the guide, but cannot repair poor mobile coverage.
+* На устройстве раздачи работает отдельная фоновая служба с уведомлением. Микрофон и ключ OpenAI ей не нужны. Сжатые блоки передаются в AudioBus без перекодирования.
+* Для сопряжения гида нужен отдельный одноразовый QR-код с отпечатком сертификата TLS. Разрешён один источник звука. Краткосрочный токен позволяет ему восстановить соединение. Слушательская ссылка даёт доступ только к прослушиванию.
+* Помечаем блоки номером подключения и порядковым номером. При восстановлении и приватной паузе очищаем очередь. Если гид пропал, сервер сохраняет подключения слушателей и сообщает об ожидании. У нового гида трансляция микрофона по умолчанию выключена.
+* Измеряем задержку, нагрев и расход батареи на обоих устройствах для 1, 5 и 10 слушателей. Проверяем изоляцию клиентов на роутере. Второй телефон может разгрузить гида, но качество мобильного интернета по-прежнему зависит от покрытия.
 
 ### Historical measurements on 16 kHz PCM · 2026-12-23
 
