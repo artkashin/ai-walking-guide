@@ -1,8 +1,18 @@
 name: Android emulator smoke test
 on:
   workflow_dispatch:
+    inputs:
+      previous_run:
+        description: Previous signed Android APK run ID on main (supply both IDs to test an update)
+        type: string
+        required: false
+      next_run:
+        description: New signed Android APK run ID on main
+        type: string
+        required: false
 permissions:
   contents: read
+  actions: read
 jobs:
   smoke:
     name: Android 16 (API 36)
@@ -16,8 +26,29 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Fetch signed packages for upgrade verification
+        if: inputs.previous_run || inputs.next_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous_run }}
+          NEXT: ${{ inputs.next_run }}
+        run: |
+          set -euo pipefail
+          [[ "$PREVIOUS" =~ ^[0-9]+$ && "$NEXT" =~ ^[0-9]+$ && "$PREVIOUS" != "$NEXT" ]]
+          for slot in previous next; do
+            run="$PREVIOUS"
+            if [[ "$slot" == next ]]; then run="$NEXT"; fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.path,.event,.head_branch,.conclusion] | join(" ")' |
+              grep -Ex '\.github/workflows/android.yml (push|workflow_dispatch) main success'
+            gh run download "$run" -p 'ai-walking-guide-phone-*' -D "$slot"
+            file=$(find "$slot" -name 'AI-Walking-Guide-*.apk' -type f)
+            test -s "$file"
+            mv "$file" "$slot.apk"
+          done
       - uses: gradle/actions/setup-gradle@v4
+        if: ${{ !inputs.previous_run }}
       - run: bash live/prepare_voice.sh
+        if: ${{ !inputs.previous_run }}
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -28,9 +59,9 @@ jobs:
           api-level: ${{ env.ANDROID_API_LEVEL }}
           target: google_apis
           arch: x86_64
-          script: ./gradlew --no-daemon connectedDebugAndroidTest || { adb logcat -d -b crash; exit 1; }
+          script: ${{ inputs.previous_run && 'bash scripts/check-apk-update.sh' || './gradlew --no-daemon connectedDebugAndroidTest || { adb logcat -d -b crash; exit 1; }' }}
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !inputs.previous_run
         with:
           name: emulator-test-reports-api-${{ env.ANDROID_API_LEVEL }}
           path: app/build/reports/androidTests/
