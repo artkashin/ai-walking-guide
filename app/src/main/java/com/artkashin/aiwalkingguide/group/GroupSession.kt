@@ -77,6 +77,14 @@ internal class GroupSession(
     @Volatile var closed = false
         private set
 
+    private val acceptor = Thread({
+        try {
+            while (!closed) dispatch(server.accept())
+        } catch (_: Exception) {
+            if (!closed) close()
+        }
+    }, "group-accept")
+
     fun start(): GroupSession {
         require(network.ip.isSiteLocalAddress || network.ip.isLoopbackAddress)
         try {
@@ -90,13 +98,7 @@ internal class GroupSession(
                     }
                 }
             }, 1, 1, TimeUnit.SECONDS)
-            Thread({
-                try {
-                    while (!closed) dispatch(server.accept())
-                } catch (_: Exception) {
-                    close()
-                }
-            }, "group-accept").start()
+            acceptor.start()
             return this
         } catch (e: Exception) {
             close()
@@ -173,7 +175,20 @@ internal class GroupSession(
         }
     }
 
-    @Synchronized override fun close() {
+    override fun close() {
+        shutdown()
+        // The kernel may keep the listening port open until accept() returns.
+        // Never join under the dispatch lock, or from the acceptor itself.
+        if (Thread.currentThread() !== acceptor && acceptor.isAlive) {
+            try {
+                acceptor.join(250L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    @Synchronized private fun shutdown() {
         if (closed) return
         closed = true
         audio.attach(0, -1)

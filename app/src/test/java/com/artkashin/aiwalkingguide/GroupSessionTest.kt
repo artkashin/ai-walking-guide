@@ -105,6 +105,20 @@ class GroupSessionTest {
         server().use { assertNotEquals(uri.path,URI(it.url).path) }
     }
 
+    @Test fun closingAnIdleGroupRevokesThePortBeforeReturning() {
+        repeat(12) {
+            val session = server()
+            val uri = URI(session.url)
+            session.use {
+                socket(uri,uri.path).use { client ->
+                    assertTrue(client.getInputStream().bufferedReader().readText().endsWith("guest"))
+                }
+            }
+            session.close()
+            assertTrue(runCatching { Socket(loop.ip,uri.port).close() }.isFailure)
+        }
+    }
+
     @Test fun streamFollowsTwoConversationsOverOneConnection() {
         server().use { session ->
             val uri = URI(session.url)
