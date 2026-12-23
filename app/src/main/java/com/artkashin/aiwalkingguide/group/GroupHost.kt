@@ -4,7 +4,6 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
-import android.net.ConnectivityManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -14,8 +13,6 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
@@ -57,20 +54,33 @@ internal class GroupHost(
     var notice = ""
         private set
 
-    @Suppress("DEPRECATION")
-    private fun candidates(): List<Hotspot> = interfaces?.invoke() ?: runCatching {
-        val cm = host.getSystemService(ConnectivityManager::class.java)
-        val upstream = cm.allNetworks.mapNotNull { cm.getLinkProperties(it)?.interfaceName }.toSet()
-        NetworkInterface.getNetworkInterfaces().toList().flatMap { iface ->
-            // Android has no public, universal SoftAP name. Exclude managed networks and modem/VPN links.
-            if (iface.name in upstream || !iface.name.matches(Regex("(wlan|swlan|wifi|ap|softap|br|bridge|sap|wl)[a-zA-Z0-9_.-]*"))) emptyList()
-            else iface.interfaceAddresses.mapNotNull {
-                val ip = it.address as? Inet4Address ?: return@mapNotNull null
-                val prefix = it.networkPrefixLength.toInt()
-                if (ip.isSiteLocalAddress && prefix in 16..30) Hotspot(iface.name,ip,prefix) else null
-            }
-        }
-    }.getOrDefault(emptyList())
+    private val discovery = HotspotDiscovery(host)
+    private var selecting: Job? = null
+    private var resumeSetup = false
+    private fun snapshot() = interfaces?.let { HotspotSnapshot(it()) } ?: discovery.read()
+
+    // Returning from Quick Settings must never start a broadcast without confirmation.
+    fun hostPaused() {
+        if (selecting == null) return
+        resumeSetup = true
+        cancelSelection()
+    }
+
+    fun hostResumed() {
+        if (!resumeSetup) return
+        resumeSetup = false
+        if (!enabled && allowed()) choose()
+    }
+
+    private fun cancelSelection() {
+        attempt++
+        selecting?.cancel()
+        selecting = null
+        dialog?.dismiss()
+        dialog = null
+        discovery.close()
+        status("")
+    }
 
     private fun status(text: String) {
         if (previous == text) return
@@ -122,35 +132,64 @@ internal class GroupHost(
     }
 
     private fun choose() {
-        if (!allowed()) return status("Сначала завершите личный Live и включите точку доступа с паролем.")
+        if (selecting != null || enabled) return
+        if (!allowed()) return status("Дождитесь готовности Live и нажмите «Слушать группой» ещё раз.")
         val ticket = ++attempt
-        scope.launch {
-            val options = withContext(Dispatchers.IO) { candidates() }
-            if (ticket != attempt || !allowed()) return@launch
-            if (options.isEmpty()) {
-                status("Нет адреса точки доступа. Включите раздачу Wi-Fi с паролем и мобильные данные, отключите обычный Wi-Fi и повторите.")
-                return@launch
+        if (interfaces == null) discovery.begin()
+        val list = RadioGroup(host)
+        val state = TextView(host).apply {
+            text = "Проверяю Portable hotspot…"
+            setPadding(36,24,36,16)
+        }
+        val box = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(state)
+            addView(list)
+        }
+        var options = emptyList<Hotspot>()
+        fun selected(): Hotspot? = options.indices.firstOrNull {
+            list.getChildAt(it).id == list.checkedRadioButtonId
+        }?.let { options[it] }
+        val chooser = AlertDialog.Builder(host).setTitle("Слушать группой")
+            .setView(ScrollView(host).apply { addView(box) })
+            .setNegativeButton("Отмена") { _,_ -> cancelSelection() }
+            .setOnCancelListener { cancelSelection() }
+            .setPositiveButton("Включить") { _,_ ->
+                val network = selected()
+                if (ticket == attempt && network != null && allowed()) {
+                    selecting?.cancel()
+                    selecting = null
+                    dialog = null
+                    start(network,ticket)
+                } else cancelSelection()
+            }.show()
+        dialog = chooser
+        val confirm = chooser.getButton(AlertDialog.BUTTON_POSITIVE)
+        confirm.isEnabled = false
+        selecting = scope.launch {
+            while (isActive && ticket == attempt && chooser.isShowing) {
+                val result = withContext(Dispatchers.IO) { snapshot() }
+                if (ticket != attempt || !chooser.isShowing) break
+                if (result.choices != options) {
+                    val prior = selected()
+                    options = result.choices
+                    list.clearCheck()
+                    list.removeAllViews()
+                    options.forEach { item ->
+                        list.addView(RadioButton(host).apply {
+                            id = android.view.View.generateViewId()
+                            text = "Точка доступа · " + item.ip.hostAddress + " (" + item.name + ")"
+                        })
+                    }
+                    val index = options.indexOf(prior).takeIf { it >= 0 } ?: 0
+                    if (options.isNotEmpty()) list.check(list.getChildAt(index).id)
+                }
+                val info = if (options.isEmpty()) result.message + "\n\nЖду точку доступа. Проверяю автоматически. Обычный Wi-Fi на телефоне ведущего не требуется."
+                    else "Подключите слушателей к этой точке с паролем. После включения появится QR-код. Звук по HTTP без шифрования, ссылка действует до 4 часов. Гид может повторять ваши слова. Личный разговор завершится, передача карточек и GPS отключится."
+                if (state.text != info) state.text = info
+                confirm.isEnabled = options.isNotEmpty() && allowed()
+                delay(800L)
             }
-            val list = RadioGroup(host)
-            options.forEach { item ->
-                list.addView(RadioButton(host).apply {
-                    id = android.view.View.generateViewId()
-                    text = "${item.name} · ${item.ip.hostAddress}"
-                })
-            }
-            list.check(list.getChildAt(0).id)
-            val manual = EditText(host).apply { hint = "IP точки доступа, если нужно"; isSingleLine = true }
-            list.addView(manual)
-            dialog = AlertDialog.Builder(host).setTitle("Слушать группой")
-                .setMessage("Выберите свою точку доступа с паролем. Только для доверенной группы. HTTP без шифрования, ссылка действует до 4 часов. Гости услышат гида, который может повторять ваши слова. Текущий личный разговор завершится. Личные карточки и отправка GPS отключатся.")
-                .setView(list).setNegativeButton("Отмена",null)
-                .setPositiveButton("Включить") { _,_ ->
-                    val ip = manual.text.toString().trim()
-                    val chosen = if (ip.isEmpty()) options.getOrNull(options.indices.firstOrNull { list.getChildAt(it).id == list.checkedRadioButtonId } ?: -1)
-                        else options.singleOrNull { it.ip.hostAddress == ip }
-                    if (chosen == null) status("IP не принадлежит доступной точке. Проверьте адрес.")
-                    else if (ticket == attempt && allowed()) start(chosen,ticket)
-                }.show()
         }
     }
 
@@ -159,11 +198,15 @@ internal class GroupHost(
             var pending: GroupSession? = null
             try {
                 withContext(Dispatchers.IO) {
-                    check(network in candidates())
+                    check(network in snapshot().choices) { "Hotspot changed" }
                     val bytes = host.assets.open("group/listen.html").use { it.readBytes() }
                     pending = GroupSession(network,bytes,SystemClock::elapsedRealtime).start()
                 }
-                if (!allowed() || hot() || ticket != attempt) return@launch
+                if (ticket != attempt) return@launch
+                if (!allowed() || hot()) {
+                    stop("Запуск отложен. Проверьте состояние Live и нагрев телефона.")
+                    return@launch
+                }
                 val server = checkNotNull(pending)
                 prepareGroup()
                 call = 0
@@ -175,7 +218,7 @@ internal class GroupHost(
                 watching = scope.launch {
                     while (session === server) {
                         delay(1000)
-                        val available = withContext(Dispatchers.IO) { network in candidates() }
+                        val available = withContext(Dispatchers.IO) { network in snapshot().choices }
                         if (session !== server) break
                         if (!available || server.closed || hot()) {
                             stop(if (hot()) "Нагрев телефона. Трансляция остановлена." else "Сеть изменилась или ссылка истекла. Создайте новый QR-код.")
@@ -187,8 +230,12 @@ internal class GroupHost(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                if (ticket == attempt) stop("Не удалось открыть точку доступа. Проверьте Wi-Fi и разрешения локальной сети.")
+            } catch (e: Exception) {
+                if (ticket == attempt) stop(when (e) {
+                    is IllegalStateException -> "Адрес точки доступа изменился. Нажмите «Слушать группой» ещё раз."
+                    is java.net.BindException -> "Сервер не смог занять адрес точки доступа. Проверьте раздачу и повторите."
+                    else -> "Не удалось запустить трансляцию. Проверьте доступ к локальной сети."
+                })
             } finally { pending?.close() }
         }
     }
@@ -309,9 +356,15 @@ internal class GroupHost(
 
     fun stop(text: String = "Трансляция завершена") {
         attempt++
+        selecting?.cancel()
+        selecting = null
+        discovery.close()
         dialog?.dismiss()
         dialog = null
-        val server = session ?: return
+        val server = session ?: run {
+            if (text != "Трансляция завершена") status(text)
+            return
+        }
         session = null
         watching?.cancel()
         checkSound?.cancel()

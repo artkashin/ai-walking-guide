@@ -1274,6 +1274,7 @@ class LiveWalkActivity : ComponentActivity() {
         super.onResume()
         stopped = false
         visible = true
+        group.hostResumed()
         recoveryHint = ""
         resumeHistory()
         page.evaluateJavascript("window.setHidden && setHidden(false)", null)
@@ -1281,6 +1282,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     override fun onPause() {
         visible = false
+        group.hostPaused()
         page.evaluateJavascript("window.setHidden && setHidden(true)", null)
         super.onPause()
     }
