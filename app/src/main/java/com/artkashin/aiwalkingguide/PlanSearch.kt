@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
-/** One batch per spoken question. All updates are delivered on the caller's dispatcher. */
+/** One cancellable investigation per spoken question. All updates are delivered on the caller's dispatcher. */
 internal object PlanSearch {
     fun languages(hint: String, point: Position?): List<String> {
         val local = when {
@@ -23,7 +23,7 @@ internal object PlanSearch {
     }
 
     // Cancellation must also stop reading the SSE stream, including when a user interrupts Live.
-    suspend fun execute(call: Call, plan: Boolean, synthesis: Boolean = false): JSONObject =
+    suspend fun execute(call: Call, synthesis: Boolean = false, editorial: Boolean = false): JSONObject =
         suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
@@ -34,9 +34,8 @@ internal object PlanSearch {
                 override fun onResponse(call: Call, response: Response) {
                     continuation.resumeWith(runCatching {
                         response.use {
-                            if (!it.isSuccessful) throw LiveWeb.failed(it.code, plan)
-                            if (plan) LiveWeb.streamed(requireNotNull(it.body).source(), synthesis)
-                            else LiveGuide.parse(JSONObject(it.peekBody(524288).string()))
+                            if (!it.isSuccessful) throw LiveWeb.failed(it.code)
+                            LiveWeb.streamed(requireNotNull(it.body).source(), synthesis, editorial)
                         }
                     })
                 }
@@ -54,49 +53,95 @@ internal object PlanSearch {
         }
     }
 
+    // Keep only the rolling summary and the latest evidence in each assessment.
+    // The time budget also bounds the time a pending lookup can keep a paid Live call open.
     suspend fun collect(
         languages: List<String>,
-        search: suspend (String) -> JSONObject,
-        combine: suspend (List<JSONObject>) -> JSONObject,
-        publish: (JSONObject) -> Unit
+        search: suspend (String, String) -> JSONObject,
+        combine: suspend (List<JSONObject>, String) -> JSONObject,
+        publish: (JSONObject) -> Unit,
+        budgetMs: Long = 90_000L
     ) = coroutineScope {
         require(languages.size == 3 && languages.distinct().size == 3)
-        val responses = Channel<Pair<String, Result<JSONObject>>>(languages.size)
-        languages.forEach { language ->
-            launch {
-                responses.send(language to bounded(25_000L) { search(language) })
-            }
-        }
-        val reports = mutableListOf<JSONObject>()
         val links = linkedSetOf<String>()
-        var failure: LiveWeb.Failure? = null
-        fun emit(data: JSONObject, phase: String) {
+        val usedLanguages = linkedSetOf<String>()
+        val queries = mutableSetOf<String>()
+        val evidence = mutableSetOf<String>()
+        val spoken = mutableSetOf<String>()
+        var best = ""
+        fun normalized(text: String) = com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(text)
+        fun emit(text: String, phase: String, extra: String = "", more: Boolean = false, note: String = "") {
             ensureActive()
-            publish(data.put("phase",phase).put("urls",JSONArray(links.toList()))
-                .put("languages",JSONArray(reports.map { it.getString("language") })))
+            publish(JSONObject().put("text",text).put("phase",phase).put("addition",extra)
+                .put("continuing",more).put("note",note)
+                .put("urls",JSONArray(links.toList())).put("languages",JSONArray(usedLanguages.toList())))
         }
-        repeat(languages.size) {
-            val (language,outcome) = responses.receive()
-            val report = outcome.getOrNull()
-            if (report == null) {
-                if (failure == null) failure = outcome.exceptionOrNull() as? LiveWeb.Failure
-                return@repeat
-            }
+        fun partial(message: String) {
+            if (best.isBlank()) throw LiveWeb.Failure(message)
+            emit(best,"partial",note=message)
+        }
+        fun accept(report: JSONObject, language: String, query: String): Boolean {
+            val text = report.getString("text")
             val urls = report.getJSONArray("urls")
             for (i in 0 until urls.length()) links.add(urls.getString(i))
-            reports.add(report.put("language",language))
-            emit(JSONObject().put("text",report.getString("text")), if (reports.size == 1) "first" else "evidence")
+            usedLanguages.add(language)
+            report.put("language",language).put("query",query)
+            val fresh = evidence.add(normalized(text))
+            if (best.isEmpty()) {
+                best = text
+                spoken.add(normalized(text))
+                emit(text,"first",more=true)
+            } else if (fresh) emit(text,"evidence",more=true)
+            return fresh
         }
-        if (reports.isEmpty()) throw failure ?: LiveWeb.Failure("Нет подтверждённых результатов со ссылками.")
-        val first = reports.first().getString("text")
-        val merged = if (reports.size == 1) null else bounded(15_000L) { combine(reports) }.getOrNull()
-        if (merged == null) {
-            val fallback = JSONObject().put("text",first)
-            if (reports.size > 1) fallback.put("mergeFailed",true)
-            emit(fallback, "done")
-        } else {
-            val extra = merged.getString("addition")
-            emit(merged, if (extra.isBlank() || extra.trim() == first.trim()) "done" else "addition")
+        suspend fun investigate() {
+            val responses = Channel<Pair<String, Result<JSONObject>>>(languages.size)
+            val initial = mutableListOf<JSONObject>()
+            var failure: LiveWeb.Failure? = null
+            coroutineScope {
+                languages.forEach { language ->
+                    launch { responses.send(language to bounded(25_000L) { search(language,"") }) }
+                }
+                repeat(languages.size) {
+                    val (language,outcome) = responses.receive()
+                    val report = outcome.getOrNull()
+                    if (report != null) {
+                        accept(report,language,"")
+                        initial.add(report)
+                    } else {
+                        val reason = outcome.exceptionOrNull() as? LiveWeb.Failure
+                        if (failure == null || reason?.stopRequests == true) failure = reason
+                    }
+                }
+            }
+            if (initial.isEmpty()) throw failure ?: LiveWeb.Failure("Нет подтверждённых результатов со ссылками.")
+            failure?.takeIf { it.stopRequests }?.let { return partial(it.reason) }
+            var reports: List<JSONObject> = initial
+            var previous = ""
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val assessment = bounded(25_000L) { combine(reports,previous) }.getOrElse {
+                    return partial((it as? LiveWeb.Failure)?.reason ?: "Не удалось объединить источники.")
+                }
+                best = assessment.getString("text")
+                val extra = assessment.optString("addition").takeIf { it.isNotBlank() && spoken.add(normalized(it)) }.orEmpty()
+                val query = assessment.optString("next_query").trim()
+                val language = assessment.optString("next_language")
+                val key = normalized(query)
+                val more = query.length in 1..240 && key.isNotBlank() && language in languages &&
+                    !query.contains("://") && queries.add(key)
+                emit(best,if (extra.isBlank()) "done" else "addition",extra,more)
+                if (!more) return
+                currentCoroutineContext().ensureActive()
+                val next = bounded(25_000L) { search(language,query) }.getOrElse {
+                    return partial((it as? LiveWeb.Failure)?.reason ?: "Не удалось проверить дополнительный источник.")
+                }
+                if (!accept(next,language,query)) return emit(best,"done")
+                previous = best
+                reports = listOf(next)
+            }
         }
+        if (withTimeoutOrNull(budgetMs) { investigate() } == null)
+            partial("Время исследования истекло.")
     }
 }

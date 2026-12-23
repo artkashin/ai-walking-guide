@@ -53,6 +53,7 @@ internal class GroupHost(
     private var previous = ""
     @Volatile private var session: GroupSession? = null
     val enabled get() = session != null
+    val privatePause get() = enabled && mode == "private"
     var notice = ""
         private set
 

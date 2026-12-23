@@ -8,9 +8,12 @@ internal object LiveKnowledge {
     private val offline = Regex("""(?:^| )(?:без интернета|без веб поиска|не (?:ищи|проверяй|обновляй|гугли|заходи в интернет|лезь в интернет|нужно искать|надо искать|надо обновлять|нужно обновлять|хочу искать)|не (?:надо|нужно) (?:лезть в интернет|в интернет)|только (?:по|из|в) (?:моей |личной |нашей |локальной )?(?:баз[еы]|карточк[еи]|заметок)|по моим заметкам)(?: |$)""")
     private val refresh = Regex("""(?:^| )(?:обнови(?:те)?|перепроверь(?:те)?|проверь(?:те)?|загугли|погугли|поищи(?:те)?|(?:найди|посмотри|уточни|ищи) (?:в интернете|в сети|онлайн|на сайте)|обновить (?:данные|сведения|информацию)|актуализируй|что изменилось|refresh|search the web)(?: |$)""")
     private val localRequest = Regex("""(?:^| )(?:из|по|в) (?:моей |нашей |личной |локальной )?(?:баз[еы]|карточк[еи]|заметках|заметок)(?: |$)""")
-    private val shortQuestion = Regex("""^(?:а )?(?:кто (?:там )?работает|какие (?:компании|фирмы|организации)|часы работы|до скольки|сколько стоит(?: вход| билет)?|когда открыто|какой адрес|расскажи подробнее|что еще|когда (?:открыли|построили)|подробнее)(?: |$)""")
+    private val shortQuestion = Regex("""^(?:а )?(?:что было дальше|что дальше|продолжай|кто (?:там )?работает|какие (?:компании|фирмы|организации)|часы работы|до скольки|сколько стоит(?: вход| билет)?|когда открыто|какой адрес|расскажи подробнее|что еще|когда (?:открыли|построили)|подробнее)(?: |$)""")
     private val general = Regex("""^(?:расскажи(?:те)?(?: мне)? (?:о|об|про)|что ты знаешь (?:о|об|про)) """)
     private val question = Regex("""(?:^| )(?:расскажи(?:те)? (?:мне )?(?:о|об|про)|достопримечательност[ьяи]|(?:что|кто) (?:находится|работает) в|часы работы|сколько стоит|когда открыто|какие (?:компании|организации|фирмы))(?: |$)""")
+
+    private val cancel = Regex("""(?:пожалуйста )?(?:(?:останови|остановите|остановить|прекрати|прекратить|отмени|отменить|закончи|стоп) (?:веб )?(?:поиск|исследование)|хватит искать|перестань искать|больше не ищи)(?: пожалуйста)?""")
+    fun stopSearch(text: String) = cancel.matches(VoiceCommands.normalize(text))
 
     fun localOnly(text: String): Boolean {
         val q = VoiceCommands.normalize(text)
@@ -69,6 +72,10 @@ internal enum class LookupRoute { LOCAL, CHECK_CARD, WEB, DISABLED, NONE }
 
 /** One spoken question owns this state. Duplicate IDs and transcript fragments cannot escalate a lookup. */
 internal class QuestionSearch {
+    var stopped = false
+        private set
+    fun stop() { stopped = true }
+
     var attempted = false
         private set
     var result: JSONObject? = null
@@ -79,6 +86,7 @@ internal class QuestionSearch {
     private var offeredToken = ""
 
     fun route(text: String, token: String, place: JSONObject?, enabled: Boolean): LookupRoute {
+        if (stopped || LiveKnowledge.stopSearch(text)) return LookupRoute.NONE
         val hasFacts = !place?.optString("facts").isNullOrBlank()
         val fallback = if (hasFacts) LookupRoute.LOCAL else LookupRoute.NONE
         if (text.isBlank() || LiveGuide.asksWhere(text) || LiveKnowledge.localOnly(text) ||
@@ -105,7 +113,7 @@ internal class QuestionSearch {
     }
 
     fun claim(): Boolean {
-        if (attempted) return false
+        if (attempted || stopped) return false
         attempted = true
         return true
     }

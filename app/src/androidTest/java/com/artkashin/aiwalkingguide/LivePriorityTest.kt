@@ -6,6 +6,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LivePriorityTest {
+    @Test fun walkContextOutlivesTheCallButRespectsSharingAndDisarm() {
+        val type = LiveWalkActivity::class.java
+        fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+        val context = type.getDeclaredMethod("contextFor",String::class.java,List::class.java).apply { isAccessible=true }
+        ActivityScenario.launch(type).use { scenario ->
+            scenario.onActivity { activity ->
+                fun snapshot() = context.invoke(activity,"",emptyList<Any>()) as org.json.JSONObject
+                field("share").setBoolean(activity,true)
+                field("subject").set(activity,"Coworking Plus")
+                field("answerId").set(activity,"test-walk-memory")
+                field("spokenQuestion").set(activity,"Мы зашли внутрь")
+                field("spokenAnswer").set(activity,"История первого этажа")
+                type.getDeclaredMethod("endTurn").apply { isAccessible=true }.invoke(activity)
+                assertTrue(snapshot().getJSONObject("walk").toString().contains("История первого этажа"))
+                assertEquals("inside",snapshot().getJSONObject("walk").getString("setting"))
+                assertFalse(snapshot().has("current_location"))
+                field("share").setBoolean(activity,false)
+                assertFalse(snapshot().has("walk"))
+                type.getDeclaredMethod("clearAttempt").apply { isAccessible=true }.invoke(activity)
+                field("share").setBoolean(activity,true)
+                assertEquals(0,snapshot().getJSONObject("walk").getJSONArray("recent").length())
+                assertEquals("outside",snapshot().getJSONObject("walk").getString("setting"))
+            }
+        }
+    }
+
+    @Test fun spokenStopCancelsRefinementAndAllowsNextQuestion() {
+        val type = LiveWalkActivity::class.java
+        fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+        val receive = type.getDeclaredMethod("receive",Boolean::class.javaPrimitiveType,String::class.java)
+            .apply { isAccessible = true }
+        ActivityScenario.launch(type).use { scenario ->
+            scenario.onActivity { activity ->
+                val job = Job()
+                field("lookup").set(activity,job)
+                field("previousInput").setBoolean(activity,true)
+                (field("search").get(activity) as QuestionSearch).claim()
+                receive.invoke(activity,true,"Останови ")
+                receive.invoke(activity,true,"поиск!")
+                assertTrue(job.isCancelled)
+                assertTrue((field("search").get(activity) as QuestionSearch).stopped)
+                assertEquals("",field("delegation").get(activity))
+                receive.invoke(activity,true,"Расскажи о музее")
+                assertFalse((field("search").get(activity) as QuestionSearch).stopped)
+            }
+        }
+    }
+
     @Test fun resolvesKnownPlaceAndShortQuestionBeforeWebAndHonorsDisabledSearch() {
         val type = LiveWalkActivity::class.java
         fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }

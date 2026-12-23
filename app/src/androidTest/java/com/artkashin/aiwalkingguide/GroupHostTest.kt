@@ -47,6 +47,7 @@ class GroupHostTest {
                 until { session.audio.lastFrame != 0L }
                 scenario.onActivity {
                     group.command("приватный разговор")
+                    assertTrue(group.privatePause)
                     assertTrue(group.notice.contains("Приватно"))
                     assertEquals(0L,session.audio.lastFrame)
                     group.command("вернись к группе")

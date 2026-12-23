@@ -47,7 +47,8 @@ class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenA
     init { rememberClient(store.load()) }
 
     private val lock=Mutex()
-    @Volatile private var accountVersion=0L
+    @Volatile internal var accountVersion=0L
+        private set
     @Volatile private var listener: ServerSocket?=null
     @Volatile private var browser: Socket?=null
     @Volatile private var pending: ChatGptPkce.Attempt?=null
