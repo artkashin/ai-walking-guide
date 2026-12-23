@@ -1,0 +1,64 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Гид рядом · Сравнение звука</title>
+<style>
+body{max-width:480px;margin:auto;padding:20px;background:#fff9ec;color:#103f35;font:17px/1.5 system-ui}
+h1{font: bold 32px Georgia}button{background:#dcebdd;color:inherit;font:inherit;border:0;border-radius:20px;padding:12px;margin:4px}
+#play,button[aria-pressed=true]{color:white;background:#104c40}#play{width:98%}
+#list{display:flex;flex-wrap:wrap;margin:15px 0}#list button{min-width:20%}progress{width:100%;accent-color:#104c40}
+</style>
+<h1>Сравните звук</h1>
+<p>Одна запись по кругу. Переключайте варианты без перемотки. Запомните понравившиеся буквы и откройте названия.</p>
+<button id="play">Слушать</button><progress value="0" max="1"></progress>
+<div id="list"></div>
+<button id="show">Открыть названия</button>
+<p><small>Громкость выровнена по среднеквадратичному уровню. Все варианты уже декодированы. Это проверка звучания без влияния сети.</small></p>
+<script>
+const samples=/*SAMPLES*/[];
+for(let i=samples.length-1;i>0;i--){
+  const j=Math.floor(Math.random()*(i+1));
+  [samples[i],samples[j]]=[samples[j],samples[i]];
+}
+let ctx,active=0,start;
+const gains=[],buttons=[];
+samples.forEach((v,i)=>{
+  const b=document.createElement('button');
+  b.textContent=String.fromCharCode(65+i);
+  b.onclick=()=>{
+    active=i;
+    buttons.forEach((button,j)=>button.setAttribute('aria-pressed',j===i));
+    gains.forEach((gain,j)=>gain.gain.setTargetAtTime(i===j?1:0,ctx.currentTime,.003));
+  };
+  document.querySelector('#list').append(b);
+  buttons.push(b);
+});
+buttons[0].click();
+const play=document.querySelector('#play');
+play.onclick=async()=>{
+  if(!ctx) {
+    ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const resume=ctx.resume();
+    const nodes=samples.map(([,data],i)=>{
+      const pcm=new Int16Array(Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer);
+      const buf=ctx.createBuffer(1,pcm.length,48000);
+      buf.copyToChannel(Float32Array.from(pcm,x=>x/32768),0);
+      const node=ctx.createBufferSource(),gain=ctx.createGain();
+      gain.gain.value=i===active?1:0;
+      gains.push(gain);
+      node.buffer=buf;node.loop=true;
+      node.connect(gain);gain.connect(ctx.destination);
+      return node;
+    });
+    start=ctx.currentTime+.08;
+    nodes.forEach(n=>n.start(start));
+    setInterval(()=>document.querySelector('progress').value=Math.max(0,ctx.currentTime-start)/nodes[0].buffer.duration%1,150);
+    await resume;
+  } else if(ctx.state==='running') await ctx.suspend();
+  else await ctx.resume();
+  play.textContent=ctx.state==='running'?'Пауза':'Продолжить';
+};
+document.querySelector('#show').onclick=e=>{
+  buttons.forEach((b,i)=>b.textContent+=' · '+samples[i][0]);
+  e.target.hidden=true;
+};
+</script></html>

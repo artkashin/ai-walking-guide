@@ -18,3 +18,7 @@ __pycache__/
 *.pass
 
 /app/src/main/assets/live-ru.zip
+/app/src/main/jniLibs/*/libguide_sfu.*
+/app/src/main/assets/group/compare.html
+/app/src/main/assets/group/check.*
+/app/build-sfu.wav

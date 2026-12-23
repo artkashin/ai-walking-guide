@@ -22,7 +22,7 @@ select{font:inherit;min-height:48px;color:inherit;background:#fff;border:1px sol
 #status{background:#eee9d9;padding:14px;border-radius:14px;overflow-wrap:anywhere}
 #meter{font:600 24px/1.6 monospace}video{width:100%;max-height:36vh;border-radius:16px;background:#123d35}
 summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
-#group{margin:12px 0}#group button{margin:3px 0}#groupHint:not(:empty){font-weight:650;padding:10px 0}
+#group{margin:12px 0}#groupTransport{width:100%;margin:6px 0}#group button{margin:3px 0}#groupHint:not(:empty){font-weight:650;padding:10px 0}
 #groupStop{color:#8c3022}#groupControls:not([hidden]){border-left:4px solid #104c40;padding-left:12px}
 </style></head>
 <body><main>
@@ -69,15 +69,21 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 
 </div>
 <section id="group">
+<label>Звук для группы<select id="groupTransport">
+<option value="pcm">PCM · 24 кГц без потерь</option>
+<option value="sfu">SFU · исходный Opus Live</option></select></label>
+<small id="groupSupport"></small>
 <button id="groupStart">Слушать группой</button>
 <small id="groupHint" role="status"></small>
 <div id="groupControls" hidden>
 <button id="groupInvite">QR и ссылка</button>
 <button id="groupTest">Проверить звук</button>
+<details><summary>Диагностика группы</summary><small id="metrics">Собираю показатели…</small>
+<small>CPU и отправка включают Live. Нагрев по шкале Android от 0 до 6. Для смены режима остановите трансляцию и пригласите группу заново.</small></details>
 <button id="groupPause">Приватный разговор</button>
 <button id="groupVoice">Добавить мой голос</button>
 <button id="groupStop">Остановить трансляцию</button>
-<small>Только для своей точки доступа с паролем. Звук по HTTP без шифрования. Гид может повторять ваши слова. Личные карточки и отправка GPS отключены до нового запуска Live.</small>
+<small>Только для своей точки доступа с паролем. Страница и PCM по HTTP без шифрования. В SFU звук защищён WebRTC. Гид может повторять ваши слова. Личные карточки и отправка GPS отключены до нового запуска Live.</small>
 <details><summary>Как управлять голосом</summary>
 Во время разговора скажите «Только голос гида», «Сколько человек подключено?», «Приватный разговор», «Вернись к группе» или «Выключи трансляцию». Дождитесь подтверждения приватного режима, прежде чем говорить о личном. Возврат к группе завершит текущий разговор. Скажите «Окей, Лайв» для нового.</details>
 </div>
@@ -138,7 +144,17 @@ function activeOptions(gps,background) {
     enabled('gps')?'Нет точного GPS · разговор доступен':'Передача GPS выключена',
     background?'':'Только при открытом экране'].filter(Boolean).join(' · ');
 }
+const supportsSFU=typeof RTCRtpScriptTransform==='function' && typeof Worker==='function';
+by('groupTransport').onchange=()=>{
+  by('groupSupport').textContent=by('groupTransport').value==='sfu'?
+    (supportsSFU?'WebView поддерживает пересылку. Кодек проверим при соединении Live.':
+    'Этот WebView не поддерживает пересылку Live. Можно проверить тестовую фразу или выбрать PCM.'):'';
+};
+by('groupStart').onclick=()=>Walk.group(by('groupTransport').value==='sfu'?'StartSfu':'Start');
+function groupMetrics(text){by('metrics').textContent=text}
 function groupStatus(mode,text) {
+  by('groupTransport').disabled=!!mode;
+  if(!mode) groupMetrics('Собираю показатели…');
   by('groupHint').textContent=text;
   by('groupStart').hidden=!!mode;
   by('groupControls').hidden=!mode;
@@ -160,14 +176,50 @@ function detachGroup() {
   if(tap.node) tap.node.disconnect();
   tap.ctx.close().catch(()=>{});
 }
-function groupMode(id,epoch,mode) {
-  groupConfig=id ? {id,epoch,mode} : null;
+function forwardOpus(s,config) {
+  const {epoch,mode}=config;
+  const valid=()=>same(s) && groupConfig===config;
+  const fail=()=>{if(valid()) Walk.groupFailure(epoch)};
+  try {
+    if(!supportsSFU) return fail();
+    const receiver=s.pc.getReceivers().find(r=>r.track===by('audio').srcObject.getAudioTracks()[0]);
+    const sender=s.pc.getSenders().find(r=>r.track===s.mic.getAudioTracks()[0]);
+    s.relays??=[];
+    for(const [kind,endpoint] of [receiver,...(mode==='mixed'?[sender]:[])].entries()) {
+      const codecs=endpoint.getParameters().codecs;
+      const types=codecs.filter(c=>c.mimeType.toLowerCase()==='audio/opus' && c.clockRate===48000 &&
+        c.channels===2).map(c=>c.payloadType);
+      const ignore=codecs.filter(c=>/^audio\/(cn|telephone-event)$/i.test(c.mimeType)).map(c=>c.payloadType);
+      if(!types.length) return fail();
+      let worker=s.relays[kind];
+      if(!worker) {
+        worker=new Worker('/sfu-worker.js');
+        endpoint.transform=new RTCRtpScriptTransform(worker);
+        s.relays[kind]=worker;
+      }
+      worker.onerror=fail;
+      worker.onmessage=({data})=>{
+        if(!data.error) worker.postMessage('ack');
+        if(!valid() || data.epoch!==epoch) return;
+        if(data.error) return fail();
+        if(performance.timeOrigin+performance.now()-data.at>150) return;
+        const bytes=new Uint8Array(data.bytes);
+        Walk.groupOpus(s.id,epoch,kind,data.ts,bytes.toBase64?bytes.toBase64():btoa(String.fromCharCode(...bytes)));
+      };
+      worker.postMessage({epoch,types,ignore});
+    }
+  } catch { fail() }
+}
+function groupMode(id,epoch,mode,sfu=false) {
+  groupConfig=id ? {id,epoch,mode,sfu} : null;
   refreshGroup();
 }
 async function refreshGroup() {
   detachGroup();
   const config=groupConfig,s=current;
+  s?.relays?.forEach(w=>w.postMessage(null));
   if(!config || !s || !same(s) || !s.started || config.id!==s.id || !by('audio').srcObject || !s.mic) return;
+  if(config.sfu) return forwardOpus(s,config);
   const {epoch,mode}=config, mixed=mode==='mixed';
   let tap;
   try {
@@ -552,6 +604,7 @@ function finish(s, message, lost=false, transport=true) {
   disposeInput(s);
   s.mic?.getTracks().forEach(stopTrack);
   s.dc.close(); s.pc.close();
+  s.relays?.forEach(w=>w.terminate());
   by('audio').srcObject = null;
   by('call').hidden = true;
   by('setup').hidden=lost || !!s.rearm;

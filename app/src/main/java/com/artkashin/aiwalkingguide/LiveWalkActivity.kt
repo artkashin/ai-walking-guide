@@ -687,8 +687,8 @@ class LiveWalkActivity : ComponentActivity() {
                         mapOf("Cache-Control" to "no-store"), assets.open("live/walk.html"))
                 }
                 if (!request.isForMainFrame && request.method == "GET" && request.url.toString() in
-                    setOf("$origin/group-processor.js","$origin/address.js")) {
-                    val file = if (request.url.lastPathSegment == "address.js") "address.js" else "group-processor.js"
+                    setOf("$origin/group-processor.js","$origin/address.js","$origin/sfu-worker.js")) {
+                    val file = request.url.lastPathSegment!!
                     return WebResourceResponse("application/javascript", "UTF-8", 200, "OK",
                         mapOf("Cache-Control" to "no-store"), assets.open("live/$file"))
                 }
@@ -784,6 +784,9 @@ class LiveWalkActivity : ComponentActivity() {
         @JavascriptInterface fun group(action: String) = runOnUiThread {
             if (visible && !stopped && !ending) this@LiveWalkActivity.group.action(action)
         }
+
+        @JavascriptInterface fun groupOpus(id: Int, epoch: Int, track: Int, timestamp: Double, data: String) =
+            this@LiveWalkActivity.group.opus(id,epoch,track,timestamp.toLong(),data)
 
         @JavascriptInterface fun groupFrame(id: Int, epoch: Int, data: String) =
             this@LiveWalkActivity.group.frame(id,epoch,data)

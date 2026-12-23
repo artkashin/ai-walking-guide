@@ -50,6 +50,17 @@ jobs:
             test -s "$file"
             mv "$file" "$slot.apk"
           done
+      - uses: actions/setup-go@v6
+        if: inputs.previous_run == ''
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: sfu/go.sum
+      - name: Build local Opus relay and listening samples
+        if: inputs.previous_run == ''
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
+          bash scripts/prepare-sfu.sh
       - uses: gradle/actions/setup-gradle@v4
         if: ${{ !inputs.previous_run }}
       - run: bash live/prepare_voice.sh

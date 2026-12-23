@@ -65,14 +65,20 @@ internal data class Hotspot(val name: String, val ip: Inet4Address, val prefix: 
     }
 }
 
-/** Read-only, close-delimited HTTP. No framework, filesystem routes, DNS, access logs or remote controls. */
+/** Close-delimited HTTP with optional receive-only SDP. No framework, filesystem routes, DNS, access logs or remote controls. */
 internal class GroupSession(
     private val network: Hotspot,
     private val page: ByteArray,
     private val clock: () -> Long,
-    private val lifetime: Long = 4 * 3600_000L
+    private val lifetime: Long = 4 * 3600_000L,
+    val relay: OpusRelay? = null,
+    private val comparison: (() -> ByteArray)? = null
 ) : Closeable {
     val audio = AudioBus()
+    fun count() = relay?.count() ?: audio.count()
+    val lastFrame get() = relay?.lastFrame ?: audio.lastFrame
+    @Volatile var restores = 0
+        private set
     private val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(24).also { SecureRandom().nextBytes(it) })
     @Volatile private var server: ServerSocket? = null
     private var acceptor: Thread? = null
@@ -96,6 +102,8 @@ internal class GroupSession(
         try {
             socket.reuseAddress = true
             socket.bind(InetSocketAddress(network.ip, port), 12)
+            relay?.open()
+            if (port != 0) restores++
             port = socket.localPort
             server = socket
             acceptor = Thread({
@@ -110,6 +118,7 @@ internal class GroupSession(
             return true
         } catch (e: Exception) {
             server = null
+            relay?.close()
             socket.close()
             throw e
         }
@@ -131,6 +140,7 @@ internal class GroupSession(
     @Synchronized private fun detach(): Thread? {
         val old = server ?: return null
         server = null
+        relay?.close()
         runCatching { old.close() }
         sockets.forEach { (socket, member) ->
             member?.let {
@@ -200,11 +210,17 @@ internal class GroupSession(
         }
         val lines = request.toString().dropLast(4).split("\r\n")
         val headers = lines.drop(1).groupBy({ it.substringBefore(':').trim().lowercase() }, { it.substringAfter(':').trim() })
-        val stream = lines.first() == "GET /$token/audio HTTP/1.1"
-        val valid = (stream || lines.first() == "GET /$token/ HTTP/1.1") &&
+        val stream = relay == null && lines.first() == "GET /$token/audio HTTP/1.1"
+        val compare = comparison != null && lines.first() == "GET /$token/compare HTTP/1.1"
+        val offer = relay != null && lines.first() == "POST /$token/offer HTTP/1.1"
+        val length = headers["content-length"]?.singleOrNull()?.toIntOrNull() ?: 0
+        val bodyAllowed = if (offer) length in 1..16384 &&
+            headers["origin"] == listOf("http://$address") && headers["content-type"] == listOf("application/sdp")
+            else "content-length" !in headers
+        val valid = bodyAllowed && (stream || compare || offer || lines.first() == "GET /$token/ HTTP/1.1") &&
             headers["host"] == listOf(address) && headers["origin"]?.let { it == listOf("http://$address") } != false &&
             headers["sec-fetch-site"]?.contains("cross-site") != true &&
-            "transfer-encoding" !in headers && "content-length" !in headers && !expired()
+            "transfer-encoding" !in headers && !expired()
         val out = client.getOutputStream()
         fun reply(status: String, type: String = "text/plain") {
             out.write(("HTTP/1.1 $status\r\nContent-Type: $type\r\nConnection: close\r\n" +
@@ -215,9 +231,25 @@ internal class GroupSession(
                 "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n").toByteArray())
         }
         if (!valid) return reply("404 Not Found")
+        if (offer) {
+            val data = ByteArray(length)
+            var received = 0
+            while (received < length) {
+                val n = input.read(data,received,length-received)
+                if (n <= 0 || clock() >= deadline) return
+                received += n
+            }
+            if (data.any { it.toInt() !in 32..126 && it.toInt() !in listOf(10,13,9) }) return reply("400 Bad Request")
+            if (synchronized(this) { expired() || client !in sockets }) return
+            val answer = relay!!.answer(client.inetAddress.hostAddress!!,String(data,Charsets.US_ASCII))
+            if (answer.isEmpty()) return reply("503 Busy")
+            reply("200 OK","application/sdp")
+            out.write(answer.toByteArray())
+            return
+        }
         if (!stream) {
             reply("200 OK", "text/html; charset=utf-8")
-            out.write(page)
+            out.write(if (compare) comparison!!.invoke() else page)
             return
         }
         val member = synchronized(this) {
