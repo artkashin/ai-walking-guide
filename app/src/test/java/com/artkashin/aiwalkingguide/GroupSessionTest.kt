@@ -15,6 +15,29 @@ class GroupSessionTest {
     private fun server() = GroupSession(loop,"guest".toByteArray(),clock::get).start()
     private val pcm = ByteArray(3200) { 7 }
 
+    @Test fun wifiTetheringUsesActualDownstreamAndNeverTheInternetConnection() {
+        fun link(name: String, ip: String) = Hotspot(name,InetAddress.getByName(ip) as Inet4Address,24)
+        val hotspot = link("vendor_softap0","192.168.132.1")
+        val wifi = link("wlan0","192.168.1.40")
+        val mobile = link("rmnet_data0","10.1.2.3")
+        val vpn = link("tun0","10.0.0.5")
+        val addresses = listOf(wifi,mobile,vpn,hotspot,hotspot)
+        val managed = addresses.map { it.name }.toSet()
+        val upstream = setOf(wifi.name,mobile.name,vpn.name)
+        fun select(names: Set<String>?) = HotspotPolicy.select(names,addresses,managed,upstream)
+        assertTrue(select(null).isEmpty())
+        assertTrue(select(emptySet()).isEmpty())
+        assertEquals(listOf(hotspot),select(setOf(hotspot.name)))
+        assertTrue(select(upstream).isEmpty())
+        assertTrue(select(setOf("old")).isEmpty())
+        val phone = hotspot.copy(name="wlan0")
+        assertEquals(listOf(phone),HotspotPolicy.select(setOf("wlan0"),listOf(phone),setOf("wlan0"),setOf(mobile.name)))
+        assertTrue(HotspotPolicy.select(emptySet(),listOf(phone),emptySet(),emptySet()).isEmpty())
+        assertEquals(listOf(phone),HotspotPolicy.select(null,listOf(phone),emptySet(),emptySet()))
+        assertTrue(HotspotPolicy.select(setOf("wlan0"),listOf(phone.copy(prefix=0),link("wlan0","203.0.113.1")),
+            emptySet(),emptySet()).isEmpty())
+    }
+
     @Test fun boundedQueuesDoNotDelayFastListeners() {
         val bus = AudioBus()
         val users = List(10) { bus.join()!! }
