@@ -31,6 +31,14 @@ android {
     buildFeatures {
         compose = true
     }
+    if (providers.gradleProperty("groupTest").isPresent) {
+        buildTypes.getByName("debug") {
+            applicationIdSuffix = ".group"
+            manifestPlaceholders["guideLabel"] = "Гид · Группа"
+            manifestPlaceholders["returnScheme"] = "aiwalkingguidegroup"
+            isDebuggable = false
+        }
+    }
     // The signed personal build can accept a user-supplied key in memory.
     if (providers.gradleProperty("livePhone").isPresent) {
         buildTypes.getByName("debug") { isDebuggable = false }
@@ -43,6 +51,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

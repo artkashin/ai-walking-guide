@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Гид рядом · Слушать</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fff9ec;color:#103f35;font:17px/1.5 system-ui,sans-serif}
+main{max-width:470px;padding:8vh 24px 24px;margin:auto}h1{font: bold 40px/1.1 Georgia,serif;margin:12px 0}
+small{display:block;color:#46645a;font-size:15px}#state{min-height:3em;font-weight:600}
+button,input{font:inherit;width:100%;margin:7px 0;min-height:48px;accent-color:#104c40}
+button{color:inherit;background:#dcebdd;border:0;border-radius:22px;font-weight:600;padding:12px}
+#start{background:#104c40;color:#fff}section{margin:18px 0}
+</style></head>
+<body><main>
+<small>ГИД РЯДОМ &nbsp; / &nbsp; ГРУППА</small>
+<h1>Слушать гида</h1>
+<p id="state" role="status">Наденьте наушники и подключитесь к точке доступа ведущего.</p>
+<button id="start">Начать слушать</button>
+<section><label>Громкость<input id="volume" type="range" min="0" max="100" value="80"></label>
+<button id="mute">Без звука</button><button id="leave" hidden>Отключиться</button></section>
+<small>Только звук. Микрофон не нужен. Если в кармане звук пропадает, оставьте страницу открытой и экран включённым. При смене сети попросите новый QR-код.</small>
+</main><script>
+'use strict';
+const by=id=>document.getElementById(id);
+let ctx,gain,muted=false,session=0,controller,edge=0;
+const playing=new Set();
+function status(text){by('state').textContent=text}
+function volume(){if(gain) gain.gain.value=muted?0:Number(by('volume').value)/100}
+by('volume').oninput=volume;
+by('mute').onclick=()=>{
+  muted=!muted;
+  by('mute').textContent=muted?'Вернуть звук':'Без звука';
+  volume();
+};
+function flush(){
+  for(const node of playing) node.stop();
+  playing.clear();
+  edge=0;
+}
+function stop(text){
+  session++;
+  controller?.abort();
+  flush();
+  if(ctx) ctx.close().catch(()=>{});
+  ctx=gain=null;
+  by('start').hidden=false;
+  by('leave').hidden=true;
+  status(text);
+}
+by('leave').onclick=()=>stop('Вы отключились.');
+window.addEventListener('pagehide',by('leave').onclick);
+function play(frame){
+  if(edge>ctx.currentTime+.45) flush();
+  const buffer=ctx.createBuffer(1,1600,16000);
+  const channel=buffer.getChannelData(0);
+  for(let i=0;i<1600;i++) channel[i]=frame.getInt16(9+i*2,true)/32768;
+  const node=ctx.createBufferSource();
+  node.buffer=buffer;
+  node.connect(gain);
+  if(edge<ctx.currentTime) edge=ctx.currentTime+.12;
+  playing.add(node);
+  node.onended=()=>playing.delete(node);
+  node.start(edge);
+  edge+=buffer.duration;
+}
+async function listen(id){
+  let failures=0;
+  while(session===id) {
+    const abort=controller=new AbortController();
+    let last=performance.now();
+    const watchdog=setInterval(()=>{if(performance.now()-last>2600) abort.abort()},400);
+    try {
+      const response=await fetch('audio',{signal:abort.signal,cache:'no-store',credentials:'omit',redirect:'error'});
+      if(id!==session) return;
+      if(response.status===404) return stop('Ссылка больше не действует. Попросите новый QR-код.');
+      if(response.status===503) return stop('Группа заполнена. Повторите позже.');
+      if(!response.ok) throw Error();
+      const reader=response.body.getReader();
+      let bytes=new Uint8Array(),generation,offset;
+      while(id===session) {
+        const {done,value}=await reader.read();
+        if(id!==session) return;
+        if(done || value.length>65536) throw Error();
+        const all=new Uint8Array(bytes.length+value.length);
+        all.set(bytes); all.set(value,bytes.length); bytes=all;
+        while(bytes.length>=9) {
+          if(bytes[0]>1) throw Error();
+          const size=bytes[0]===1?3209:9;
+          if(bytes.length<size) break;
+          const frame=new DataView(bytes.buffer,bytes.byteOffset,size);
+          const now=performance.now();
+          const delta=(Math.floor(now)-frame.getInt32(5))|0;
+          if(offset===undefined || delta<offset) offset=delta;
+          if(delta-offset>600) throw Error();
+          if(generation!==frame.getInt32(1)) flush();
+          generation=frame.getInt32(1);
+          if(size===9) status('Подключено · ждём рассказ');
+          else {
+            if(ctx.state!=='running') return stop('Браузер приостановил звук. Нажмите «Начать слушать».');
+            play(frame);
+            status('В эфире');
+          }
+          last=now; failures=0;
+          bytes=bytes.subarray(size);
+        }
+      }
+    } catch {
+      if(id!==session) return;
+      flush();
+      if(++failures>8) return stop('Эфир остановлен или сеть недоступна. Проверьте Wi-Fi и ссылку.');
+      status('Связь прервалась · подключаемся снова…');
+    } finally {clearInterval(watchdog);abort.abort()}
+    await new Promise(resolve=>setTimeout(resolve,Math.min(2000,250*2**failures)));
+  }
+}
+by('start').onclick=async()=>{
+  const id=++session;
+  by('start').hidden=true;
+  by('leave').hidden=false;
+  status('Подключаемся…');
+  try {
+    ctx=new (window.AudioContext||window.webkitAudioContext)();
+    gain=ctx.createGain();
+    gain.connect(ctx.destination);
+    volume();
+    await ctx.resume();
+    if(session===id) listen(id);
+  } catch {if(session===id) stop('Не удалось включить звук. Откройте ссылку в Chrome или Safari.')}
+};
+</script></body></html>
