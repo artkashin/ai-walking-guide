@@ -21,7 +21,7 @@ function roundtrip(samples) {
   return block.byteLength;
 }
 assert.equal(roundtrip(new Int16Array(1200)),52);
-assert.equal(roundtrip(Int16Array.from({length:1200},(_,i)=>(i*i*25173+13849))),2402);
+assert.equal(roundtrip(Int16Array.from({length:1200},(_,i)=>(i*i*16384+13849))),2402);
 const mixedWidths=Int16Array.from({length:1200},(_,i)=>Math.sin(i*.27)*[0,100,9000,32767][Math.floor(i/96)%4]);
 assert(roundtrip(mixedWidths)<2402);
 for(const rate of [44100,48000]) {
