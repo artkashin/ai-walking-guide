@@ -7,6 +7,39 @@ import org.junit.Test
 import okio.Buffer
 
 class LiveWebTest {
+    @Test fun streamedSourcesCanArriveBeforeTheTerminalSnapshot() {
+        val events = listOf(
+            """{"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"sources":[{"url":"http://bad.example"},{"url":"https://example.org/zoo"}]}}}""",
+            """{"type":"response.output_text.delta","delta":"Оденсе"}""",
+            """{"type":"response.completed","response":{"status":"completed","output":[]}}"""
+        )
+        fun parse(lines:List<String>) = LiveWeb.streamed(Buffer().writeUtf8(lines.joinToString("\r\n\r\n") { "data: $it" }))
+        val result = parse(events)
+        assertEquals("Оденсе",result.getString("text"))
+        assertEquals("https://example.org/zoo",result.getJSONArray("urls").getString(0))
+        assertThrows(LiveWeb.Failure::class.java) { parse(events.dropLast(1)) }
+        val citation = """{"type":"response.output_text.annotation.added","annotation":{"type":"url_citation","url":"https://example.org/cited"}}"""
+        val completed = """{"type":"response.web_search_call.completed"}"""
+        assertEquals("https://example.org/cited",parse(listOf(completed,citation)+events.drop(1)).getJSONArray("urls").getString(0))
+        assertThrows(LiveWeb.Failure::class.java) { parse(listOf(citation)+events.drop(1)) }
+        assertThrows(LiveWeb.Failure::class.java) { parse(listOf(completed)+events.drop(1)) }
+    }
+
+    @Test fun diagnosticsNeverEchoProviderMessages() {
+        val failure=LiveWeb.failed(403,JSONObject().put("code","subscription_sharing_unsupported_capability")
+            .put("message","private-detail").put("param","private-detail"))
+        assertTrue(failure.reason.contains("403"))
+        assertTrue(failure.reason.contains("модели"))
+        assertFalse(failure.reason.contains("private-detail"))
+        assertTrue(LiveWeb.problem(java.net.SocketTimeoutException()).reason.contains("не успел"))
+        val place=JSONObject().put("title","Музей")
+        fun route(text:String)=QuestionSearch().route(text,"id",place,true)
+        assertEquals(LookupRoute.WEB,route("Поищи в интернете, что здесь было раньше"))
+        assertEquals(LookupRoute.WEB,route("Запусти веб-поиск"))
+        assertEquals(LookupRoute.NONE,route("Где я сейчас?"))
+        assertEquals(LookupRoute.NONE,route("Без интернета, что здесь?"))
+    }
+
     @Test fun oneInvestigationPerQuestion() {
         repeat(8) {
             val turn = QuestionSearch()
@@ -86,6 +119,7 @@ class LiveWebTest {
         val req = LiveWeb.planRequest(LiveSession.client(), "test", "selected-model", "Что тут?", "").request()
         val body = JSONObject(Buffer().also { req.body!!.writeTo(it) }.readUtf8())
         assertEquals("selected-model", body.getString("model"))
+        assertEquals("web_search_call.action.sources",body.getJSONArray("include").getString(0))
         assertTrue(body.getBoolean("stream"))
         assertFalse(body.getBoolean("store"))
         assertFalse(body.has("max_tool_calls") || body.has("max_output_tokens"))

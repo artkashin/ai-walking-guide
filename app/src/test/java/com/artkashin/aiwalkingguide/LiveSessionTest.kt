@@ -11,6 +11,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveSessionTest {
+    @Test fun unpromptedOdenseLandmarksUseFreshFixEvenWithoutANarration() {
+        val catalogue = com.artkashin.aiwalkingguide.tour.CitySources(
+            java.io.File("src/main/assets/places/odense.json").readText()).catalogue()
+        val home = catalogue.first { it.first.title == "Дом детства Андерсена" }.first
+        val fix = Position(home.position.lat-0.00026,home.position.lon,8f,10000L)
+        fun hints(position: Position, time: Long, allowed: Boolean = true): List<JSONObject> {
+            val state = com.artkashin.aiwalkingguide.tour.GuideState(active=true,position=position,gpsUncertain=false)
+            val rows = LiveGuide.landmarks(LiveGuide.context(state,catalogue,emptyList(),"",allowed,time))
+            return List(rows.length()) { rows.getJSONObject(it) }
+        }
+        val place = hints(fix,11000).single { it.getString("title")==home.title }
+        assertTrue(place.getInt("distance_m") in 28..31)
+        assertEquals(2,place.length())
+        assertTrue(hints(fix,24000).isEmpty())
+        assertTrue(hints(fix.copy(accuracy=33f),11000).isEmpty())
+        assertTrue(hints(fix,11000,false).isEmpty())
+        val atMuseum = hints(Position(55.39835988,10.39037571,7f,10000L),11000)
+        assertTrue(atMuseum.any { it.getString("title").contains("родился") })
+        assertTrue(atMuseum.first().getString("title").contains("Музей"))
+    }
+
     private val fake = "sk-" + "synthetic-only-for-unit-testing"
     private val sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
 

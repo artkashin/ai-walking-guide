@@ -130,21 +130,45 @@ internal object LiveWeb {
         val body = JSONObject().put("model",model).put("store",false).put("stream",true)
             .put("instructions",instructions)
             .put("input", JSONArray().put(JSONObject().put("role","user").put("content",content.toString())))
-        if (web) body.put("tools",JSONArray().put(JSONObject().put("type","web_search"))).put("tool_choice","required")
+        if (web) body.put("tools",JSONArray().put(JSONObject().put("type","web_search")))
+            .put("tool_choice","required").put("include",JSONArray().put("web_search_call.action.sources"))
         return factory.newCall(Request.Builder().url("https://api.openai.com/v1/responses")
             .header("Authorization","Bearer $access").header("Cache-Control","no-store")
             .header("Accept","text/event-stream")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build())
     }
 
-    class Failure(val reason: String, val stopRequests: Boolean = false): Exception(reason)
+    class Failure(val reason: String, val stopRequests: Boolean = false): IllegalStateException(reason)
 
-    fun failed(code: Int) = Failure(when (code) {
-        401 -> "Сеанс ChatGPT истёк. Войдите снова."
-        400,403,404 -> "ChatGPT не разрешил запрос (HTTP $code). Проверьте доступ модели к веб-поиску."
-        429 -> "ChatGPT ограничил запросы. Проверьте лимиты."
-        else -> "Поиск временно недоступен (HTTP $code)."
-    }, stopRequests = true)
+    // Do not surface response bodies, prompts, credentials, or arbitrary server messages.
+    fun failed(code: Int, detail: JSONObject? = null): Failure {
+        val reason = when (detail?.optString("code")) {
+            "subscription_sharing_usage_limit_exceeded","subscription_sharing_usage_unavailable" ->
+                "Исчерпан или недоступен лимит подписки ChatGPT."
+            "subscription_sharing_unsupported_capability" -> "Веб-поиск недоступен этой модели или аккаунту."
+            "chatpass_v2_scope_not_authorized","chatpass_v2_invalid_authorization_context" ->
+                "Повторно разрешите использование подписки в настройках гида."
+            "model_not_found" -> "Выберите другую доступную модель ChatGPT в настройках гида."
+            else -> when (code) {
+                401 -> "Сеанс ChatGPT истёк. Войдите снова."
+                400 -> "ChatGPT отклонил параметры запроса."
+                403,404 -> "ChatGPT не разрешил запрос. Проверьте доступ модели к веб-поиску."
+                429 -> "ChatGPT ограничил запросы. Проверьте лимиты."
+                0 -> "ChatGPT не завершил запрос по подписке."
+                else -> "Поиск временно недоступен."
+            }
+        }
+        val field = detail?.optString("param")?.takeIf { it in setOf("tools","tool_choice","model","include","input") }
+        return Failure(reason + (if (code>0) " HTTP $code." else "") + (field?.let { " Поле $it." } ?: ""),true)
+    }
+
+    fun problem(error: Throwable) = when (error) {
+        is Failure -> error
+        is com.artkashin.aiwalkingguide.net.ServiceFailure -> Failure(error.safeMessage,true)
+        is java.net.SocketTimeoutException, is java.io.InterruptedIOException -> Failure("ChatGPT не успел ответить. Попробуйте ещё раз.")
+        is java.io.IOException -> Failure("Нет связи с ChatGPT. Проверьте подключение к интернету.")
+        else -> Failure("Не удалось разобрать ответ ChatGPT.")
+    }
 
     fun streamed(source: BufferedSource, synthesis: Boolean = false, editorial: Boolean = false): JSONObject {
         val response = completed(source)
@@ -173,27 +197,28 @@ internal object LiveWeb {
     private fun completed(source: BufferedSource): JSONObject {
         var remaining = 2_000_000L
         val data = StringBuilder()
-        while (remaining > 0 && !source.exhausted()) {
-            val line = source.readUtf8LineStrict(minOf(remaining, 524288L))
-            remaining -= line.toByteArray().size + 1
-            if (line.startsWith("data:")) data.appendLine(line.drop(5).trimStart())
-            if (line.isNotEmpty() || data.isEmpty()) continue
-            val raw = data.toString().trim()
-            data.clear()
-            if (raw == "[DONE]") break
-            val event = JSONObject(raw)
-            when (event.optString("type")) {
-                "response.completed" -> return event.getJSONObject("response")
-                "response.failed", "response.incomplete", "error" -> {
-                    val error = event.optJSONObject("response")?.optJSONObject("error") ?: event.optJSONObject("error")
-                    throw Failure(when (error?.optString("code")) {
-                        "subscription_sharing_usage_limit_exceeded", "subscription_sharing_usage_unavailable" -> "Исчерпан или недоступен лимит подписки ChatGPT."
-                        "subscription_sharing_unsupported_capability" -> "Веб-поиск недоступен этой модели или аккаунту."
-                        else -> "ChatGPT не завершил поиск по подписке."
-                    }, stopRequests = true)
+        val stream = PlanStream()
+        while (remaining > 0) {
+            val line = source.readUtf8LineStrictOrLast(minOf(remaining,524288L))
+            remaining -= (line?.toByteArray()?.size ?: 0) + 1
+            if (line == null || line.isEmpty()) {
+                if (data.isNotEmpty()) {
+                    val raw = data.toString().trim()
+                    data.clear()
+                    if (raw == "[DONE]") break
+                    stream.accept(JSONObject(raw))?.let { return it }
                 }
-            }
+                if (line == null) break
+            } else if (line.startsWith("data:")) data.appendLine(line.drop(5).trimStart())
         }
-        throw Failure("Ответ поиска прерван.")
+        throw Failure("Ответ ChatGPT прерван до подтверждения результата.")
+    }
+
+    private fun BufferedSource.readUtf8LineStrictOrLast(limit: Long): String? {
+        // Some intermediaries strip the last blank SSE separator.
+        return try { readUtf8LineStrict(limit) } catch (e: java.io.EOFException) {
+            if (buffer.size > limit) throw Failure("Слишком большой фрагмент ответа ChatGPT.")
+            if (exhausted()) null else readUtf8Line()
+        }
     }
 }

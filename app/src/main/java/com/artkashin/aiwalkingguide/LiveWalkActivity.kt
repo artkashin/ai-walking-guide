@@ -19,6 +19,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import android.app.AlertDialog
 import android.text.InputFilter
 import android.text.InputType
@@ -65,7 +66,7 @@ class LiveWalkActivity : ComponentActivity() {
     }
     private val http = LiveSession.client()
     private val searchHttp = http.newBuilder()
-        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
         .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
     private var memory = WalkMemory()
     private val rememberWalk get() = share && !group.enabled
@@ -73,6 +74,9 @@ class LiveWalkActivity : ComponentActivity() {
     private var subject = ""
     private var prompt: AlertDialog? = null
     private var pendingKey: CharArray? = null
+    private val recovery = LiveRecovery()
+    internal val recovering get() = recovery.waiting
+    private var recoveryHint = ""
     private var sequence = 0
     private var activeId = 0
     private var request: Call? = null
@@ -109,20 +113,22 @@ class LiveWalkActivity : ComponentActivity() {
     private var lastGpsStamp: Long? = null
     private val tracker by lazy {
         com.artkashin.aiwalkingguide.tour.PhoneLocation(applicationContext, { p ->
-            if (armed && (autoTour || activeId!=0 && sendGps)) {
+            if (armed && needsLocation) {
                 val accepted = liveFixes.accept(p)
                 if (accepted != null) {
                     if (accepted.startsSegment) prior = null
                     else if (prior == null || (prior?.distance(p) ?: 0.0) > 40) prior = latest
                     latest = p
+                    if (sendGps || share) gpsUpdate()
                 }
             }
-        }, { latest=null; prior=null })
+        }, { latest=null; prior=null; if (sendGps || share) gpsUpdate() })
     }
     private fun hasLocation() = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED ||
         checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
     private val locationPermission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (!stopped && hasLocation()) arm() else page.evaluateJavascript("statusText('Разрешите геолокацию или отключите автоэкскурсию и GPS.')",null)
+        if (!stopped && it[Manifest.permission.ACCESS_FINE_LOCATION] == true) arm()
+        else page.evaluateJavascript("statusText('Разрешите точную геолокацию в настройках Android или отключите автоэкскурсию и GPS.')",null)
     }
     private fun freshPosition(): Position? {
         val state = guide.state.value
@@ -133,20 +139,30 @@ class LiveWalkActivity : ComponentActivity() {
             .maxByOrNull { it.fixElapsedRealtimeMs!! }
     }
 
+    private fun nearbyLandmarks(point: Position?): org.json.JSONArray {
+        if (point == null || group.enabled || !share && !sendGps) return org.json.JSONArray()
+        // With only GPS enabled, allow public landmarks but no saved places, notes or itinerary.
+        val s = if (share) guide.state.value else com.artkashin.aiwalkingguide.tour.GuideState()
+        val snapshot = s.copy(position=point,active=true,gpsUncertain=false)
+        val known = if (share) s.cards.mapNotNull { it.walkPlace() } + cached else emptyList()
+        return LiveGuide.landmarks(LiveGuide.context(snapshot,guide.liveCatalogue(),known,"",true,now()))
+    }
+
     private fun gpsUpdate(force: Boolean = false) {
         if (readyAt == 0L || activeId == 0 || ending) return
         val point = freshPosition()
         val stamp = point?.fixElapsedRealtimeMs
-        if (!force && sentGpsAt > 0 && stamp == lastGpsStamp) return
+        if (!force && sentGpsAt > 0 && (stamp == lastGpsStamp ||
+            stamp != null && lastGpsStamp != null && now() - sentGpsAt < 5000L)) return
         lastGpsStamp = stamp
         sentGpsAt = now()
         val data = JSONObject().put("current_location", LiveGuide.position(sendGps, point,
             prior ?: guide.state.value.previousFix, now()) ?: JSONObject.NULL)
             .put("nearest", JSONObject.NULL)
-        if (share && point != null) {
-            LiveGuide.nearby(contextFor(""))?.let { place ->
-                data.put("nearest", place.getString("title")).put("distance_m",place.getInt("distance_m"))
-            }
+        val landmarks = nearbyLandmarks(point)
+        data.put("nearby",landmarks)
+        landmarks.optJSONObject(0)?.let { place ->
+            data.put("nearest",place.getString("title")).put("distance_m",place.getInt("distance_m"))
         }
         arrival?.let {
             if (point == null || point.distance(it.position) > 40) {
@@ -202,7 +218,7 @@ class LiveWalkActivity : ComponentActivity() {
         lastTurn = null
         topic = null
         pendingArrival = null
-        if (!armed || !autoTour) {
+        if (!armed || !needsLocation) {
             if (needsLocation) runCatching { tracker.stop() }
             latest=null
             prior=null
@@ -235,6 +251,7 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     private fun clearAttempt() {
+        recovery.reset()
         group.stop()
         armed = false
         selection.reset()
@@ -284,16 +301,12 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun arm() {
         if (armed || stopped || isFinishing) return
-        if (needsLocation && !hasLocation()) {
+        if (needsLocation && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
             locationPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION))
             return
         }
         if (needsLocation && !androidx.core.location.LocationManagerCompat.isLocationEnabled(getSystemService(android.location.LocationManager::class.java))) {
             page.evaluateJavascript("statusText('Включите геолокацию Android или отключите автоэкскурсию и GPS.')",null)
-            return
-        }
-        if (autoTour && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
-            page.evaluateJavascript("statusText('Разрешите точную геолокацию Android для автоэкскурсии.')",null)
             return
         }
         arrivals=LiveArrivals()
@@ -310,6 +323,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun waitForWake() {
         if (!armed || ending || activeId != 0) return
+        recovery.reset()
         lastHint=""
         LiveAudioService.paid(false)
         page.evaluateJavascript("waiting('Готовлю микрофон…')", null)
@@ -328,6 +342,48 @@ class LiveWalkActivity : ComponentActivity() {
             } catch (_: Exception) {
                 stopLive("Не удалось запустить голосовой режим. Проверьте ключ и микрофон.")
             }
+        }
+    }
+
+    private fun lostConnection(id: Int, transport: Boolean) {
+        if (id == 0 || id != activeId) return
+        if (!armed || ending || stopped || isFinishing) {
+            clearAttempt()
+            page.evaluateJavascript("disarmed('Разговор завершён')",null)
+            return
+        }
+        // Keep the walk and the foreground service. Release everything owned by this connection.
+        recovery.lost(id,transport && readyAt != 0L && !group.privatePause,now())
+        recoveryHint = ""
+        selection.interrupt()
+        endTurn()
+        LiveAudioService.paid(false)
+        retryConnection(id)
+    }
+
+    private fun retryConnection(id: Int, manual: Boolean = false) {
+        if (!armed || !recovering || id != recovery.id || stopped || ending || isFinishing ||
+            activeId != 0 || starting?.isActive == true) return
+        val online = runCatching {
+            val cm = getSystemService(android.net.ConnectivityManager::class.java)
+            val net = cm.getNetworkCapabilities(cm.activeNetwork)
+            net != null && net.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                (manual || net.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        }.getOrDefault(false)
+        val message = when (recovery.decide(id,now(),online,manual)) {
+            null -> return
+            LiveRecovery.Action.WAIT_NETWORK -> "Связь потеряна. Жду интернет для автоматического подключения."
+            LiveRecovery.Action.WAIT_GRACE -> "Связь потеряна. Через несколько секунд подключусь снова."
+            LiveRecovery.Action.MANUAL -> if (online) "Связь потеряна. Подключитесь снова, когда будете готовы."
+                else "Нет подключения. Когда интернет вернётся, нажмите «Подключиться сейчас»."
+            LiveRecovery.Action.CONNECT -> {
+                openTurn(null)
+                return
+            }
+        }
+        if (manual || recoveryHint != message) {
+            recoveryHint = message
+            page.evaluateJavascript("recoveryStatus($id," + JSONObject.quote(message) + ")",null)
         }
     }
 
@@ -355,7 +411,6 @@ class LiveWalkActivity : ComponentActivity() {
                 subject=place?.title ?: lastSubject
                 activeId=++sequence
                 pendingKey=secret.toCharArray()
-                if (sendGps && !autoTour) tracker.start()
                 guide.liveAudio(true)
                 LiveAudioService.paid(true)
                 lastSpeech=now()
@@ -613,7 +668,65 @@ class LiveWalkActivity : ComponentActivity() {
         page.loadUrl("$origin/walk.html")
     }
 
+    private var probe: Job? = null
+
+    private suspend fun searchSettings(): com.artkashin.aiwalkingguide.tour.GuideState {
+        val state = guide.state.value
+        if (state.model.isBlank() && state.planEnabled && state.connected && !state.accountNeedsLogin && !state.replay) {
+            if (!state.modelsLoading) guide.loadModels()
+            yield()
+            withTimeoutOrNull(10000L) { guide.state.first { !it.modelsLoading } }
+        }
+        return guide.state.value.also { settings ->
+            LiveWeb.planProblem(settings)?.let { throw LiveWeb.Failure(it,true) }
+        }
+    }
+
+    private fun checkSearch() {
+        if (!visible || stopped || armed || activeId != 0 || probe?.isActive == true) return
+        probe = lifecycleScope.launch {
+            val start = now()
+            var model = ""
+            fun show(message: String) {
+                if (!visible || stopped || armed || !isActive) return
+                val elapsed = (now()-start)/1000
+                val label = listOf(model, "$elapsed с", message).filter { it.isNotBlank() }.joinToString(" · ")
+                page.evaluateJavascript("webCheckDone(" + JSONObject.quote(label) + ")",null)
+            }
+            try {
+                model = searchSettings().model
+                val identity = guide.account.preferenceIdentity()
+                fun verify() {
+                    ensureActive()
+                    if (identity != guide.account.preferenceIdentity() || guide.state.value.model != model ||
+                        LiveWeb.planProblem(guide.state.value) != null)
+                        throw LiveWeb.Failure("Настройки ChatGPT изменились. Повторите проверку.")
+                }
+                val access = guide.account.access()
+                verify()
+                val report = PlanSearch.execute(LiveWeb.planRequest(searchHttp,access,model,
+                    "Найди на официальном сайте адрес зоопарка Оденсе. Ответь кратко, до 30 слов.",
+                    "Odense ZOO, Danmark","da"))
+                verify()
+                val host = java.net.URI(report.getJSONArray("urls").getString(0)).host
+                show("Поиск работает · $host · " + report.getString("text").take(260))
+            } catch (e: Exception) {
+                ensureActive()
+                show(LiveWeb.problem(e).reason)
+            }
+        }
+    }
+
+    private fun cancelProbe() {
+        if (probe?.isActive == true) {
+            probe?.cancel()
+            page.evaluateJavascript("webCheckDone('Проверка остановлена')",null)
+        }
+    }
+
     private inner class Bridge {
+        @JavascriptInterface fun checkWeb() = runOnUiThread { checkSearch() }
+
         @JavascriptInterface fun group(action: String) = runOnUiThread {
             if (visible && !stopped && !ending) this@LiveWalkActivity.group.action(action)
         }
@@ -668,6 +781,7 @@ class LiveWalkActivity : ComponentActivity() {
                 page.evaluateJavascript("statusText('Сильный нагрев. Дайте телефону остыть перед запуском.')", null)
                 return@runOnUiThread
             }
+            cancelProbe()
             autoTour = auto
             sendGps = location && !group.enabled
             share = places && !group.enabled
@@ -697,6 +811,12 @@ class LiveWalkActivity : ComponentActivity() {
             }
         }
 
+        @JavascriptInterface fun lost(id: Int, transport: Boolean) = runOnUiThread { lostConnection(id,transport) }
+
+        @JavascriptInterface fun retry(id: Int) = runOnUiThread {
+            if (visible) retryConnection(id,manual = true)
+        }
+
         @JavascriptInterface fun done(id: Int, resume: Boolean) = runOnUiThread {
             if (id == activeId && id != 0) {
                 if (armed && !ending && resume && !stopped) {
@@ -710,10 +830,8 @@ class LiveWalkActivity : ComponentActivity() {
     internal fun audioReady() {
         if (!armed || stopped) return stopLive("Откройте Live для запуска")
         promoted = background
-        if (autoTour) {
-            guide.liveTour(true)
-            tracker.start()
-        }
+        if (autoTour) guide.liveTour(true)
+        if (needsLocation) tracker.start()
         waitForWake()
         monitor = lifecycleScope.launch {
             while (isActive) {
@@ -721,6 +839,11 @@ class LiveWalkActivity : ComponentActivity() {
                 if (level>=3) return@launch stopLive("Сильный нагрев. Сеанс остановлен. Дайте телефону остыть.")
                 if (promoted && !LiveAudioService.notificationsAvailable(this@LiveWalkActivity))
                     return@launch stopLive("Уведомления отключены. Фоновый сеанс остановлен.")
+                if (recovering) {
+                    retryConnection(recovery.id)
+                    delay(1000L)
+                    continue
+                }
                 if (autoTour) detectArrival()
                 if (activeId != 0 && !ending) {
                     page.evaluateJavascript("livePulse($level)", null)
@@ -750,6 +873,7 @@ class LiveWalkActivity : ComponentActivity() {
         return LiveGuide.context(snapshot,guide.liveCatalogue(),known + (if (share) s.cards.mapNotNull { it.walkPlace() } else emptyList()),query,share,now(),if (query.isBlank()) "" else subject.ifBlank { lastSubject }).apply {
             if (rememberWalk) put("walk",memory.snapshot(subject.ifBlank { lastSubject }))
             if (sendGps) put("current_location",LiveGuide.position(true,p,prior ?: s.previousFix,now()) ?: JSONObject.NULL)
+            if (sendGps || share) put("nearby",nearbyLandmarks(p))
         }
     }
 
@@ -838,12 +962,14 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     private fun receive(user: Boolean, delta: String) {
-        if (delta.isEmpty()) return
+        if (delta.isEmpty() || user && search.attempted && delta.none { it.isLetterOrDigit() }) return
         selection.interrupt()
         val newInput = user && (!previousInput || placeCommandHandled || search.attempted || now()-lastSpeech > 3500)
         lastSpeech = now()
         if (newInput) {
             val searchingPrevious = search.attempted
+            // A client delegation can precede the very first transcript delta.
+            if (question.isNotBlank() || searchingPrevious || placeCommandHandled) delegation = ""
             archiveTurn()
             placeCommandHandled = false
             if (sendGps || share) gpsUpdate(true)
@@ -855,7 +981,6 @@ class LiveWalkActivity : ComponentActivity() {
             if (lookup?.isActive == true) {
                 if (searchingPrevious && activeId != 0) page.evaluateJavascript("clearSearch($activeId)",null)
                 lookup?.cancel()
-                delegation = ""
             }
         }
         if (answerId.isEmpty()) {
@@ -951,23 +1076,28 @@ class LiveWalkActivity : ComponentActivity() {
             delay(if (question.isBlank()) 2200L else 1050L)
             val text = question.trim()
             val token = delegation
-            delegation = ""
             if (id!=activeId || ending || (token.isEmpty() && (text.isEmpty() || text==previousLookup))) return@launch
             if (placeCommandHandled) return@launch
             val reply = group.command(com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(text))
             if (reply != null) {
+                delegation = ""
                 placeCommandHandled = true
                 page.evaluateJavascript("placeReply($id," + JSONObject.quote(reply) + "," + JSONObject.quote(token) + ")",null)
                 return@launch
             }
-            if (handlePlaceCommand(id,text,token)) return@launch
+            if (handlePlaceCommand(id,text,token)) {
+                delegation = ""
+                return@launch
+            }
             if (rememberWalk) memory.observe(text)
-            previousLookup=text
             val known = if (share) withContext(Dispatchers.IO) { runCatching { guide.knownPlaces() }.getOrDefault(emptyList()) } else emptyList()
+            ensureActive()
+            previousLookup=text
+            delegation = ""
             val context = contextFor(text,known)
             val item = context.getJSONArray("places").optJSONObject(0)
             val where = LiveGuide.asksWhere(text)
-            val nearby = LiveGuide.nearby(context)
+            val nearby = LiveGuide.nearby(context) ?: context.optJSONArray("nearby")?.optJSONObject(0)
             val turn = search
             val matched = item?.optBoolean("matched") == true
             val named = if (matched) item?.optString("title").orEmpty() else ""
@@ -1015,10 +1145,11 @@ class LiveWalkActivity : ComponentActivity() {
                 }
             }
             if (route == LookupRoute.WEB && turn.claim()) {
-                page.evaluateJavascript("searching($id)",null)
+                page.evaluateJavascript("searching($id,"+JSONObject.quote(token)+")",null)
                 try {
                     val hint = LiveWeb.hint(text,subject,guide.liveCatalogue())
-                    val state = guide.state.value
+                    val state = searchSettings()
+                    packet.put("model",state.model)
                     val identity = guide.account.preferenceIdentity()
                     fun checkPlan() {
                         val current = guide.state.value
@@ -1029,7 +1160,13 @@ class LiveWalkActivity : ComponentActivity() {
                     checkPlan()
                     val access = guide.account.access()
                     ensureActive()
-                    val walk = if (rememberWalk) memory.snapshot(subject) else null
+                    val walk = if (rememberWalk) memory.snapshot(subject).apply {
+                        val nearbyNames = context.optJSONArray("nearby")
+                        if (nearbyNames != null && nearbyNames.length() > 0 && where)
+                            put("landmarks",(0 until nearbyNames.length()).joinToString(" · ") {
+                                WalkMemory.clean(nearbyNames.getJSONObject(it).getString("title"))
+                            })
+                    } else null
                     val languages = PlanSearch.languages(hint, freshPosition())
                     PlanSearch.collect(
                         languages,
@@ -1050,14 +1187,9 @@ class LiveWalkActivity : ComponentActivity() {
                         }
                     )
                     return@launch
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: LiveWeb.Failure) {
-                    turn.notice = e.reason
-                } catch (_: java.net.SocketTimeoutException) {
-                    turn.notice = "Сервис поиска не успел ответить."
-                } catch (_: Exception) {
-                    turn.notice = "Нет подтверждённого результата со ссылками. Не выдавай догадки за факты."
+                } catch (e: Exception) {
+                    ensureActive()
+                    turn.notice = LiveWeb.problem(e).reason
                 }
             }
             ensureActive()
@@ -1065,7 +1197,11 @@ class LiveWalkActivity : ComponentActivity() {
                 // Repeated delegation may reuse the answer, but must not initiate another narration.
                 packet.put("web", if (cached.has("phase")) JSONObject(cached.toString()).put("phase","cached") else cached)
             }
-            turn.notice?.let { packet.put("notice",it) }
+            turn.notice?.let {
+                packet.remove("place")
+                packet.remove("web")
+                packet.put("webProblem",true).put("notice",it)
+            }
             if (route == LookupRoute.DISABLED) packet.put("notice","Веб-поиск выключен. Используй только известные данные.")
             if (text.isEmpty() && token.isNotEmpty()) packet.put("notice","Не получен вопрос. Попроси повторить.")
             publish()
@@ -1076,7 +1212,7 @@ class LiveWalkActivity : ComponentActivity() {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled)
+            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled, recovery.replacement)
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return
@@ -1089,7 +1225,9 @@ class LiveWalkActivity : ComponentActivity() {
                 val answer = withContext(Dispatchers.IO) { LiveSession.exchange(call) }
                 result(id, answer, "")
             } catch (e: LiveFailure) {
-                result(id, "", e.message.orEmpty())
+                result(id, "", e.message.orEmpty(),networkError = e.retryable)
+            } catch (_: java.io.IOException) {
+                if (isActive) result(id, "", "Нет ответа OpenAI.",networkError = true)
             } catch (_: Exception) {
                 if (isActive) result(id, "", "Нет ответа OpenAI. Проверьте расход перед повтором.")
             } finally {
@@ -1121,14 +1259,15 @@ class LiveWalkActivity : ComponentActivity() {
         }
     }
 
-    private fun result(id: Int, sdp: String, error: String) {
-        if (!stopped && !ending && id == activeId) page.evaluateJavascript("answer($id, " + JSONObject.quote(sdp) + ", " + JSONObject.quote(error) + ")", null)
+    private fun result(id: Int, sdp: String, error: String, networkError: Boolean = false) {
+        if (!stopped && !ending && id == activeId) page.evaluateJavascript("answer($id, " + JSONObject.quote(sdp) + ", " + JSONObject.quote(error) + ",$networkError)", null)
     }
 
     override fun onResume() {
         super.onResume()
         stopped = false
         visible = true
+        recoveryHint = ""
         resumeHistory()
         page.evaluateJavascript("window.setHidden && setHidden(false)", null)
     }
@@ -1140,6 +1279,7 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        cancelProbe()
         if (!promoted || isFinishing) {
             group.stop()
             stopped = true

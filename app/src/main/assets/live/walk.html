@@ -11,8 +11,8 @@ header{font-weight:600;font-size:14px}h1{font: bold 32px/1.1 Georgia,serif;margi
 p{margin:10px 0 16px}small,details{display:block;color:#456359;font-size:14px}
 button,input{font:inherit;color:inherit}button{border:0;min-height:48px;border-radius:20px;font-weight:650;padding:12px 19px;background:#dcebdd}
 button:disabled{opacity:.55}button:not(:disabled):active{transform:scale(.98)}
-#back{background:none;padding:0 6px}#start,#camera,#stop{width:100%;margin-top:12px}
-#start{background:#104c40;color:#fff}#stop{background:#8c3022;color:#fff}
+#back{background:none;padding:0 6px}#start,#camera,#stop,#retry,#cancelRetry{width:100%;margin-top:12px}
+#start,#retry{background:#104c40;color:#fff}#stop,#cancelRetry{background:#8c3022;color:#fff}
 input[type=checkbox]{width:21px;height:21px;accent-color:#104c40;flex-shrink:0}
 label.check{display:flex;gap:10px;align-items:center;margin-top:16px}
 #status{background:#eee9d9;padding:14px;border-radius:14px;overflow-wrap:anywhere}
@@ -25,6 +25,11 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <header><button id="back">‹ К гиду</button><span>GPT-Live 1.2</span></header>
 <h1>Окей, Лайв</h1>
 <p role="status" id="status">Выберите автоэкскурсию или позовите гида фразой «Окей, Лайв».</p>
+<div id="recovery" hidden>
+<small>Микрофон и камера отключены. Новый разговор оплачивается отдельно. Расход предыдущего сеанса может быть не подтверждён.</small>
+<button id="retry">Подключиться сейчас</button>
+<button id="cancelRetry">Завершить Live</button>
+</div>
 <section id="group">
 <button id="groupStart">Слушать группой</button>
 <small id="groupHint" role="status"></small>
@@ -49,13 +54,19 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <small>Телефон использует точный GPS. При доступной подписке ChatGPT заранее оценивает карточки в пределах 120 м и расходует лимит подписки. Для выбранной истории в пределах 40 м открывается платный разговор Live с микрофоном. Без подписки гид использует местные карточки.</small>
 <label class="check"><input type="checkbox" id="places" checked>Подключить данные прогулки</label>
 <small>Live получает карточки, цели маршрута и место рядом. Live и ChatGPT по подписке учитывают тему, интересы и фрагменты четырёх последних реплик с ответами до конца прогулки. Координаты включаются отдельно.</small>
-<label class="check"><input type="checkbox" id="gps">Передавать GPT-Live координаты GPS</label>
-<small>Только во время разговора. Точность и направление движения, если известны.</small>
+<label class="check"><input type="checkbox" id="gps">Отслеживать прогулку по GPS</label>
+<small>Пока Live включён, телефон следит за положением даже между разговорами. Во время разговора Live получает координаты, точность, направление движения и ориентиры до 40 м. Работает и без автоэкскурсии.</small>
 <label class="check"><input type="checkbox" id="web">Искать в интернете через подписку ChatGPT</label>
 <small>Сначала гид проверяет карточки. Если ответа нет или вы просите обновить информацию, ChatGPT ищет на трёх языках и уточняет запросы. Поиск расходует лимит подписки. Во время поиска продолжается оплата Live.</small>
-<small id="searchOptions" hidden>Чтобы остановить поиск и продолжить разговор, скажите «Останови поиск».</small>
+<div id="searchOptions" hidden>
+<small>Скажите «Останови поиск», чтобы продолжить разговор без поиска.</small>
+<button id="checkWeb">Проверить веб-поиск</button>
+<small>Один запрос про зоопарк Оденсе через подписку, без GPS, микрофона и платного Live.</small>
+<small id="checkResult" role="status"></small>
+</div>
 <label class="check"><input type="checkbox" id="pocket" checked>Слушать и при блокировке экрана</label>
 <small id="payment">API по команде · голос $0,05/мин, видео $0,07/мин.</small>
+<small>При обрыве разговора Live попробует восстановить связь. Если понадобится новый платный сеанс, будет одна автоматическая попытка после возврата сети.</small>
 <button id="start" disabled>Ввести ключ</button>
 </div>
 <div id="standby" hidden>
@@ -64,7 +75,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 </div>
 <div id="call" hidden>
 <div class="line"><span id="meter">00:00</span><strong id="cost">≈ $0,00</strong></div>
-<strong id="landmark"></strong><small id="gpsStatus"></small><small id="source">Микрофон · без видео</small>
+<strong id="landmark"></strong><small id="gpsStatus"></small><small id="webStatus"></small><small id="source">Микрофон · без видео</small>
 <video id="preview" hidden autoplay muted playsinline></video><audio id="audio" autoplay></audio>
 <button id="camera" disabled>Включить камеру · +$0,02/мин</button>
 <button id="stopSearch" hidden>Остановить поиск</button>
@@ -174,6 +185,15 @@ function keyState(saved) {
   by('help').hidden = saved;
   validate();
 }
+by('checkWeb').onclick=()=>{
+  by('checkWeb').disabled=true;
+  by('checkResult').textContent='Проверяю поиск через ChatGPT…';
+  Walk.checkWeb();
+};
+function webCheckDone(text) {
+  by('checkWeb').disabled=false;
+  by('checkResult').textContent=text;
+}
 by('web').onchange=()=>{by('searchOptions').hidden=!by('web').checked};
 by('history').onclick=()=>Walk.history();
 by('savePlace').onclick=()=>Walk.savePlace();
@@ -201,7 +221,24 @@ function waiting(text) {
   by('setup').hidden=true; by('standby').hidden=false;
   statusText(text);
 }
+let recoveryId=0;
+function recoveryStatus(id,text) {
+  if(current || recoveryId!==id) return;
+  by('retry').disabled=false;
+  statusText(text);
+}
+by('retry').onclick=()=>{
+  if(current || !recoveryId) return;
+  by('retry').disabled=true;
+  Walk.retry(recoveryId);
+};
+by('cancelRetry').onclick=()=>Walk.disarm();
+function clearRecovery() {
+  recoveryId=0;
+  by('recovery').hidden=true;
+}
 function disarmed(text) {
+  clearRecovery();
   by('setup').hidden=false; by('standby').hidden=true;
   validate(); statusText(text);
 }
@@ -213,15 +250,23 @@ function gpsUpdate(id,raw) {
   if(!by('gps').checked && data.current_location) return;
   if(!by('gps').checked && !by('places').checked) return;
   const p=data.current_location;
-  const near=data.nearest?'Рядом · '+data.nearest+' · '+data.distance_m+' м':'';
+  const places=data.nearby?.length ? data.nearby : data.nearest?[{title:data.nearest,distance_m:data.distance_m}]:[];
+  const near=places.map(place=>place.title+' · '+place.distance_m+' м').join(' · ');
+  s.position=data;
   by('gpsStatus').textContent=[p?'GPS · ±'+p.accuracy_m+' м · '+(p.age_s||0)+' с назад':
       by('gps').checked?'GPS · жду свежую позицию':'Передача GPS выключена',near].filter(Boolean).join(' · ');
   if(!data.nearest || by('landmark').textContent!==data.nearest) by('landmark').textContent='';
-  if(s.started) send(s,'session.thinking.append','Актуальная позиция заменяет предыдущую. Данные: '+raw);
+  if(s.started) {
+    // Split large non-Latin landmark lists to respect the Live append limit.
+    appendSearch(s,null,'Текущая позиция и ориентиры заменяют предыдущие. '+raw,false);
+    s.gpsEvent='guide_'+seq;
+  }
 }
 by('stopSearch').onclick=()=>{if(current) Walk.stopSearch(current.id)};
 function clearSearch(id) {
   if(current?.id!==id) return;
+  current.webEvent=null;
+  by('webStatus').textContent='';
   by('stopSearch').hidden=true;
   by('lookup').textContent='';
   by('links').replaceChildren();
@@ -229,11 +274,16 @@ function clearSearch(id) {
 function searchStopped(id) {
   if(current?.id!==id || !same(current)) return;
   by('stopSearch').hidden=true;
+  current.webEvent=null;
+  by('webStatus').textContent='Поиск остановлен';
   by('lookup').textContent='Поиск остановлен. Можно продолжить разговор.';
   send(current,'session.thinking.append','Пользователь остановил исследование. Не продолжай поиск по этому вопросу.');
 }
-function searching(id) {
-  if(current?.id!==id) return;
+function searching(id,token) {
+  if(current?.id!==id || !same(current)) return;
+  current.webEvent=null;
+  by('webStatus').textContent='ChatGPT · поиск выполняется';
+  send(current,'session.thinking.append','Поиск ещё идёт. Дождись ответа или сообщения об ошибке.',token||null);
   by('results').hidden=false;
   by('stopSearch').hidden=false;
   by('lookup').textContent='ChatGPT · ищу на трёх языках…';
@@ -242,13 +292,17 @@ function searching(id) {
 function guideResult(id,raw) {
   const s=current;
   if(!s || !same(s) || s.id!==id) return;
-  const {token,place,web,notice,checkCard}=JSON.parse(raw);
+  const {token,place,web,notice,checkCard,model,webProblem}=JSON.parse(raw);
+  if(webProblem) {
+    s.webEvent=null;
+    by('webStatus').textContent=[model||'ChatGPT',notice].join(' · ');
+  }
   by('results').hidden=false;
   const phase=web?.phase;
   const progress=web?.continuing ?? (phase==='first' || phase==='evidence');
   by('stopSearch').hidden=!progress;
   const languages=(web?.languages||[]).map(code=>code==='local'?'местный':code.toUpperCase()).join(' · ');
-  const result=[web?.text, !web && place && (place.title+(Number.isFinite(place.distance_m)?' · в '+place.distance_m+' м от вас':'')+' · '+place.facts), notice].filter(Boolean).join(' ');
+  const result=[web?.text, !web && place && (place.title+(Number.isFinite(place.distance_m)?' · в '+place.distance_m+' м от вас':'')+(place.facts?' · '+place.facts:'')), notice].filter(Boolean).join(' ');
   if(phase) {
     const note=web.note?' · '+web.note:progress?' · проверяю источники…':'';
     by('lookup').textContent='ChatGPT · '+languages+note+'\n'+result;
@@ -275,6 +329,11 @@ function guideResult(id,raw) {
   const speak=phase ? phase==='first' : Boolean(token || web || notice);
   if(phase==='first' && sources) appendSearch(s,token,'Источники: '+sources,false);
   appendSearch(s,token,phase==='first'?result:data,speak,phase==='first'?'Готовый рассказ':'');
+  if(web && speak) {
+    s.webEvent='guide_'+seq;
+    s.webLabel=(model||'ChatGPT')+' · источников '+(web.urls||[]).length;
+    by('webStatus').textContent=s.webLabel+' · жду подтверждения Live';
+  }
   if(phase==='addition' && web.addition)
     appendSearch(s,token,web.addition,true,'Продолжение');
   return s.started && s.dc.readyState==='open';
@@ -321,8 +380,15 @@ function validate() {
   by('start').disabled = !keyReady || !!current;
 }
 function send(s, type, content, delegation_id = null) {
-  if(s.dc.readyState !== 'open') return;
-  s.dc.send(JSON.stringify(content == null ? {type} : {type,content,delegation_id,event_id:'guide_'+(++seq)}));
+  if(current!==s || s.dc.readyState !== 'open') return false;
+  try {
+    s.dc.send(JSON.stringify(content == null ? {type} : {type,content,delegation_id,event_id:'guide_'+(++seq)}));
+    return true;
+  } catch {
+    // The channel can close between readyState and send, even during teardown.
+    if(same(s)) transportLost(s);
+    return false;
+  }
 }
 function stopTrack(track) { if(track) track.stop() }
 function disableCamera(s) {
@@ -353,11 +419,38 @@ function setHidden(value) {
     if(!value) { tick(s); s.timer=setInterval(()=>tick(s),1000) }
   }
 }
+function transportLost(s) {
+  if(!same(s)) return;
+  s.closing=true;
+  if(s.started) send(s,'session.close');
+  finish(s,'Связь потеряна.',true);
+}
+function transportState(s) {
+  if(!same(s)) return;
+  const state=s.pc.connectionState, ice=s.pc.iceConnectionState;
+  if(['failed','closed'].includes(state) || ['failed','closed'].includes(ice)) return transportLost(s);
+  if(state==='disconnected' || ice==='disconnected') {
+    if(s.lostAt==null) {
+      s.lostAt=performance.now();
+      statusText('Связь прервалась. Восстанавливаю соединение…');
+      s.grace=setTimeout(()=>{if(s.lostAt!=null) transportLost(s)},5000);
+    }
+  } else if(s.lostAt!=null && (state==='connected' || ice==='connected' || ice==='completed')) {
+    clearTimeout(s.grace);
+    s.lostAt=null;
+    statusText(s.started?'Связь восстановлена. Гид слушает.':'Подключаюсь к GPT-Live…');
+  }
+}
 function livePulse(level) {
   warm=level>=2;
   const s=current;
   if(!s || !same(s)) return;
   if(warm) dropVideo(s);
+  if(s.lostAt!=null) {
+    // Background WebView timers can be throttled. Android also drives this pulse.
+    if(performance.now()-s.lostAt>=5000) transportLost(s);
+    return;
+  }
   if(s.started) {
     by('camera').disabled = warm || !s.cameraOK || !!s.switching;
     if(warm) statusText('Телефон нагрелся. Доступен только звук.');
@@ -374,30 +467,38 @@ function haltLive(reason) {
   const s=current;
   if(!s) return;
   s.rearm=false;
-  if(!s.closing && s.started) send(s,'session.close');
+  if(!s.closing && s.started) { s.closing=true; send(s,'session.close') }
   finish(s,reason);
 }
 function estimate(s, elapsed) {
   const ms = s.videoMs + (s.cam ? performance.now()-s.since : 0);
   return '≈ $' + ((0.05*Math.max(15,elapsed)+0.02*ms/1000)/60).toFixed(2).replace('.',',');
 }
-function finish(s, message) {
+function finish(s, message, lost=false, transport=true) {
   if(current !== s) return;
+  current = null;
+  clearTimeout(s.grace);
+  cameraEpoch++;
   detachGroup();
   by('stopSearch').hidden=true;
-  current = null;
   clearTimeout(s.watch); clearTimeout(s.final); clearInterval(s.timer);
   disableCamera(s);
   s.mic?.getTracks().forEach(stopTrack);
   s.dc.close(); s.pc.close();
   by('audio').srcObject = null;
   by('call').hidden = true;
-  by('setup').hidden = false;
-  by('setup').hidden=!!s.rearm;
+  by('setup').hidden=lost || !!s.rearm;
   by('standby').hidden=!s.rearm;
   by('stop').disabled = false;
   by('camera').disabled = true;
-  Walk.done(s.id,!!s.rearm);
+  if(lost) {
+    recoveryId=s.id;
+    by('recovery').hidden=false;
+    by('retry').disabled=false;
+    by('savePlace').hidden=true;
+    by('results').hidden=true;
+    Walk.lost(s.id,transport);
+  } else Walk.done(s.id,!!s.rearm);
   validate();
   statusText(message);
   if(s.back) Walk.back();
@@ -418,7 +519,7 @@ function endWalk(reason='Разговор завершён') {
   }
   statusText('Завершаю разговор…');
   s.final = setTimeout(()=>finish(s,reason+' · итоговый расход не подтверждён'),2500);
-  send(s,'session.close');
+  if(!send(s,'session.close')) finish(s,reason+' · закрытие не подтверждено');
 }
 window.endWalk = endWalk;
 by('stop').onclick = () => endWalk();
@@ -438,8 +539,16 @@ function onEvent(s, e) {
   if(e.type==='session.closed') {
     const n = e.usage?.seconds;
     const total = Number.isFinite(n) ? ' · '+n+' с · '+estimate(s,n) : ' · расход не подтверждён';
-    finish(s,(s.reason||'Сеанс закрыт')+total);
+    finish(s,(s.reason||'Сеанс закрыт')+total,!s.closing,false);
   } else if(s.closing) return;
+  else if(e.type==='session.commentary.appended' && e.client_event_id && e.client_event_id===s.webEvent) {
+    s.webEvent=null;
+    by('webStatus').textContent=s.webLabel+' · Live получил ответ';
+  }
+  else if(e.type==='session.thinking.appended' && e.client_event_id && e.client_event_id===s.gpsEvent) {
+    s.gpsEvent=null;
+    if(s.position?.current_location || s.position?.nearest) by('gpsStatus').textContent+=' · Live получил';
+  }
   else if(e.type==='session.input_transcript.delta' || e.type==='session.output_transcript.delta') {
     if(typeof e.delta!=='string' || !e.delta) return;
     s.promptAt=0;
@@ -466,15 +575,18 @@ function onEvent(s, e) {
     statusText(cameraOK?'Гид слушает. Можно перебивать.':'Гид слушает. Видео недоступно на этом устройстве.');
   } else if(e.type==='error') endWalk('Ошибка Live API');
   else if(e.type==='session.delegation.created' && e.delegation?.target==='client') {
-    if(e.delegation.id) Walk.delegate(s.id,e.delegation.id);
+    if(e.delegation.id) {
+      send(s,'session.thinking.append','Приложение получило запрос и готовит ответ.',e.delegation.id);
+      Walk.delegate(s.id,e.delegation.id);
+    }
   }
 }
-async function answer(id,sdp,error) {
+async function answer(id,sdp,error,networkError=false) {
   const s=current;
   if(!s || s.id!==id || s.closing) return;
-  if(error) return finish(s,error);
+  if(error) return finish(s,error,networkError,false);
   try { await s.pc.setRemoteDescription({type:'answer',sdp}) }
-  catch { if(same(s)) endWalk('Не удалось согласовать WebRTC') }
+  catch { if(same(s)) finish(s,'Не удалось согласовать WebRTC',true,false) }
 }
 function startDenied() {
   statusText('Остановите другой голосовой режим, ответ на вопрос или GPS-реплей.');
@@ -487,6 +599,7 @@ by('start').onclick = () => {
 };
 async function beginWalk(id,arrivalTitle='') {
   if(current) return Walk.done(id,false);
+  clearRecovery();
   by('standby').hidden=true;
   by('results').hidden=true;
   by('question').textContent=by('reply').textContent=by('lookup').textContent='';
@@ -502,6 +615,7 @@ async function beginWalk(id,arrivalTitle='') {
   }
   by('landmark').textContent=arrivalTitle;
   const s = current = {pc,id,arrivalTitle,pocket:by('pocket').checked,lastSpeech:0,lastCue:0,share:by('places').checked,seen:new Set(),next:8,videoMs:0,dc};
+  by('webStatus').textContent=by('web').checked?'Веб-поиск через ChatGPT включён':'Веб-поиск выключен';
   by('gpsStatus').textContent=by('gps').checked?'GPS · жду свежую позицию':'Передача GPS выключена';
   by('mode').textContent = s.pocket ? 'После 30 секунд тишины или «Стоп Лайв» вернусь в ожидание. Кнопка завершения выключает и микрофон.' : 'При блокировке экрана сеанс завершится.';
   by('call').hidden = false; by('setup').hidden = true;
@@ -513,10 +627,12 @@ async function beginWalk(id,arrivalTitle='') {
     if(groupConfig) refreshGroup();
     by('audio').play().catch(()=>{if(same(s)) endWalk('Не удалось включить звук')});
   };
-  pc.onconnectionstatechange = () => {
-    if(same(s) && ['failed','disconnected','closed'].includes(pc.connectionState)) endWalk('Связь потеряна');
+  pc.onconnectionstatechange = pc.oniceconnectionstatechange = () => transportState(s);
+  dc.onclose = dc.onerror = () => {
+    if(current!==s) return;
+    if(s.closing) finish(s,s.reason+' · закрытие не подтверждено');
+    else transportLost(s);
   };
-  s.dc.onclose = () => { if(same(s)) endWalk('Соединение закрыто') };
   s.dc.onmessage = ev => { try { onEvent(s,JSON.parse(ev.data)) } catch { if(same(s)) endWalk('Ошибка протокола') } };
   try {
     const mic = await navigator.mediaDevices.getUserMedia({audio:true});
@@ -535,7 +651,7 @@ async function beginWalk(id,arrivalTitle='') {
     statusText('Подключаюсь к GPT-Live…');
     s.sent = true; s.startMs=performance.now();
     if(!hidden) s.timer=setInterval(()=>tick(s),1000);
-    s.watch=setTimeout(()=>endWalk('Нет подтверждения от сервера'),30000);
+    s.watch=setTimeout(()=>transportLost(s),30000);
     Walk.offer(s.id,offer.sdp);
   } catch (error) {
     const msg = {NotAllowedError:'Разрешите микрофон в настройках приложения.',

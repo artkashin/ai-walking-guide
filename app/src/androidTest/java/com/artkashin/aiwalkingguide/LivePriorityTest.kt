@@ -6,6 +6,57 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LivePriorityTest {
+    @Test fun earlyDelegationSurvivesFirstTranscriptAndDebounce() {
+        val type = LiveWalkActivity::class.java
+        fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+        val receive = type.getDeclaredMethod("receive",Boolean::class.javaPrimitiveType,String::class.java)
+            .apply { isAccessible = true }
+        ActivityScenario.launch(type).use { scenario ->
+            scenario.onActivity { activity ->
+                val job = Job()
+                field("lookup").set(activity,job)
+                field("delegation").set(activity,"early-id")
+                receive.invoke(activity,true,"Поищи в ")
+                receive.invoke(activity,true,"интернете")
+                assertTrue(job.isCancelled)
+                assertEquals("early-id",field("delegation").get(activity))
+                (field("lookup").get(activity) as Job).cancel()
+            }
+        }
+    }
+
+    @Test fun transportLossReleasesTheCallButKeepsTheWalkUntilStop() {
+        val type = LiveWalkActivity::class.java
+        fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+        val lost = type.getDeclaredMethod("lostConnection",Int::class.javaPrimitiveType,Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        ActivityScenario.launch(type).use { scenario ->
+            scenario.onActivity { activity ->
+                val job = Job()
+                field("lookup").set(activity,job)
+                field("armed").setBoolean(activity,true)
+                field("share").setBoolean(activity,true)
+                field("activeId").setInt(activity,42)
+                field("readyAt").setLong(activity,1L)
+                val memory = field("memory").get(activity) as WalkMemory
+                memory.observe("Мы зашли внутрь")
+                lost.invoke(activity,41,true)
+                assertFalse(job.isCancelled)
+                lost.invoke(activity,42,true)
+                assertTrue(job.isCancelled)
+                assertTrue(activity.recovering)
+                assertTrue(field("armed").getBoolean(activity))
+                assertEquals(0,field("activeId").getInt(activity))
+                assertSame(memory,field("memory").get(activity))
+                activity.stopLive("Завершить")
+                lost.invoke(activity,42,true)
+                assertFalse(field("armed").getBoolean(activity))
+                assertFalse(activity.recovering)
+                assertNotSame(memory,field("memory").get(activity))
+            }
+        }
+    }
+
     @Test fun walkContextOutlivesTheCallButRespectsSharingAndDisarm() {
         val type = LiveWalkActivity::class.java
         fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
