@@ -73,6 +73,9 @@ class LiveWalkActivity : ComponentActivity() {
     private var subject = ""
     private var prompt: AlertDialog? = null
     private var pendingKey: CharArray? = null
+    private val recovery = LiveRecovery()
+    internal val recovering get() = recovery.waiting
+    private var recoveryHint = ""
     private var sequence = 0
     private var activeId = 0
     private var request: Call? = null
@@ -235,6 +238,7 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     private fun clearAttempt() {
+        recovery.reset()
         group.stop()
         armed = false
         selection.reset()
@@ -310,6 +314,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun waitForWake() {
         if (!armed || ending || activeId != 0) return
+        recovery.reset()
         lastHint=""
         LiveAudioService.paid(false)
         page.evaluateJavascript("waiting('Готовлю микрофон…')", null)
@@ -328,6 +333,48 @@ class LiveWalkActivity : ComponentActivity() {
             } catch (_: Exception) {
                 stopLive("Не удалось запустить голосовой режим. Проверьте ключ и микрофон.")
             }
+        }
+    }
+
+    private fun lostConnection(id: Int, transport: Boolean) {
+        if (id == 0 || id != activeId) return
+        if (!armed || ending || stopped || isFinishing) {
+            clearAttempt()
+            page.evaluateJavascript("disarmed('Разговор завершён')",null)
+            return
+        }
+        // Keep the walk and the foreground service. Release everything owned by this connection.
+        recovery.lost(id,transport && readyAt != 0L && !group.privatePause,now())
+        recoveryHint = ""
+        selection.interrupt()
+        endTurn()
+        LiveAudioService.paid(false)
+        retryConnection(id)
+    }
+
+    private fun retryConnection(id: Int, manual: Boolean = false) {
+        if (!armed || !recovering || id != recovery.id || stopped || ending || isFinishing ||
+            activeId != 0 || starting?.isActive == true) return
+        val online = runCatching {
+            val cm = getSystemService(android.net.ConnectivityManager::class.java)
+            val net = cm.getNetworkCapabilities(cm.activeNetwork)
+            net != null && net.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                (manual || net.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        }.getOrDefault(false)
+        val message = when (recovery.decide(id,now(),online,manual)) {
+            null -> return
+            LiveRecovery.Action.WAIT_NETWORK -> "Связь потеряна. Жду интернет для автоматического подключения."
+            LiveRecovery.Action.WAIT_GRACE -> "Связь потеряна. Через несколько секунд подключусь снова."
+            LiveRecovery.Action.MANUAL -> if (online) "Связь потеряна. Подключитесь снова, когда будете готовы."
+                else "Нет подключения. Когда интернет вернётся, нажмите «Подключиться сейчас»."
+            LiveRecovery.Action.CONNECT -> {
+                openTurn(null)
+                return
+            }
+        }
+        if (manual || recoveryHint != message) {
+            recoveryHint = message
+            page.evaluateJavascript("recoveryStatus($id," + JSONObject.quote(message) + ")",null)
         }
     }
 
@@ -697,6 +744,12 @@ class LiveWalkActivity : ComponentActivity() {
             }
         }
 
+        @JavascriptInterface fun lost(id: Int, transport: Boolean) = runOnUiThread { lostConnection(id,transport) }
+
+        @JavascriptInterface fun retry(id: Int) = runOnUiThread {
+            if (visible) retryConnection(id,manual = true)
+        }
+
         @JavascriptInterface fun done(id: Int, resume: Boolean) = runOnUiThread {
             if (id == activeId && id != 0) {
                 if (armed && !ending && resume && !stopped) {
@@ -721,6 +774,11 @@ class LiveWalkActivity : ComponentActivity() {
                 if (level>=3) return@launch stopLive("Сильный нагрев. Сеанс остановлен. Дайте телефону остыть.")
                 if (promoted && !LiveAudioService.notificationsAvailable(this@LiveWalkActivity))
                     return@launch stopLive("Уведомления отключены. Фоновый сеанс остановлен.")
+                if (recovering) {
+                    retryConnection(recovery.id)
+                    delay(1000L)
+                    continue
+                }
                 if (autoTour) detectArrival()
                 if (activeId != 0 && !ending) {
                     page.evaluateJavascript("livePulse($level)", null)
@@ -1076,7 +1134,7 @@ class LiveWalkActivity : ComponentActivity() {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled)
+            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled, recovery.replacement)
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return
@@ -1089,7 +1147,9 @@ class LiveWalkActivity : ComponentActivity() {
                 val answer = withContext(Dispatchers.IO) { LiveSession.exchange(call) }
                 result(id, answer, "")
             } catch (e: LiveFailure) {
-                result(id, "", e.message.orEmpty())
+                result(id, "", e.message.orEmpty(),networkError = e.retryable)
+            } catch (_: java.io.IOException) {
+                if (isActive) result(id, "", "Нет ответа OpenAI.",networkError = true)
             } catch (_: Exception) {
                 if (isActive) result(id, "", "Нет ответа OpenAI. Проверьте расход перед повтором.")
             } finally {
@@ -1121,14 +1181,15 @@ class LiveWalkActivity : ComponentActivity() {
         }
     }
 
-    private fun result(id: Int, sdp: String, error: String) {
-        if (!stopped && !ending && id == activeId) page.evaluateJavascript("answer($id, " + JSONObject.quote(sdp) + ", " + JSONObject.quote(error) + ")", null)
+    private fun result(id: Int, sdp: String, error: String, networkError: Boolean = false) {
+        if (!stopped && !ending && id == activeId) page.evaluateJavascript("answer($id, " + JSONObject.quote(sdp) + ", " + JSONObject.quote(error) + ",$networkError)", null)
     }
 
     override fun onResume() {
         super.onResume()
         stopped = false
         visible = true
+        recoveryHint = ""
         resumeHistory()
         page.evaluateJavascript("window.setHidden && setHidden(false)", null)
     }

@@ -1,0 +1,80 @@
+// Exercise the packaged UI with real Chromium media tracks and a synthetic Android bridge.
+// Deliberately keep both the OpenAI API and ICE connectivity out of this failure test.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+(async()=>{
+  const browser=await chromium.launch({
+    ...(process.env.CHROMIUM ? {executablePath:process.env.CHROMIUM} : {}),
+    args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']
+  });
+  try {
+    const page=await browser.newPage({viewport:{width:360,height:740}});
+    page.setDefaultTimeout(6000);
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.route('**/*',r=>r.fulfill({path:path.resolve('app/src/main/assets/live/walk.html'),contentType:'text/html'}));
+    await page.addInitScript(()=>{
+      window.losses=[]; window.calls=[]; window.finished=[]; window.manual=[];
+      window.Walk={
+        offer(id){calls.push(id)}, connected(){},
+        lost(id){losses.push(id)},
+        retry(id){manual.push(id)},
+        done(id,resume){finished.push([id,resume])},
+        disarm(){window.disarmed('Остановлено')}
+      };
+    });
+    await page.goto('https://appassets.androidplatform.net/');
+    await page.evaluate(()=>keyState(true));
+    async function start(id) {
+      await page.evaluate(async id=>{
+        await beginWalk(id);
+        onEvent(current,{type:'session.started'});
+        window.state=value=>{
+          Object.defineProperty(current.pc,'connectionState',{value,configurable:true});
+          current.pc.onconnectionstatechange();
+        };
+      },id);
+      assert(await page.isEnabled('#stop'));
+    }
+    await start(1);
+    await page.evaluate(()=>{window.first=current; state('disconnected')});
+    assert.equal(await page.evaluate(()=>current===first && !first.closing),true,'temporary loss must not end the call');
+    await page.evaluate(()=>state('connected'));
+    assert.match(await page.innerText('#status'),/восстановлена/);
+    assert.deepEqual(await page.evaluate(()=>[calls,losses,finished]),[[1],[],[]]);
+    await page.evaluate(()=>{state('disconnected'); current.lostAt=performance.now()-10000; livePulse(0)});
+    assert(await page.isVisible('#retry'));
+    assert.deepEqual(await page.evaluate(()=>[losses,first.mic.getTracks()[0].readyState,first.pc.connectionState==='closed'||first.pc.signalingState==='closed']),[[1],'ended',true]);
+    await start(2);
+    await page.evaluate(()=>{
+      first.dc.onclose?.(); onEvent(first,{type:'session.closed'});
+      recoveryStatus(1,'old');
+      window.second=current;
+      second.dc.onclose();
+      second.dc.onerror?.();
+    });
+    assert.deepEqual(await page.evaluate(()=>losses),[1,2]);
+    assert(await page.isEnabled('#retry'));
+    await page.click('#retry');
+    assert.deepEqual(await page.evaluate(()=>manual),[2]);
+    await page.evaluate(()=>recoveryStatus(2,'Нет сети'));
+    assert(await page.isEnabled('#retry'));
+    await start(3);
+    await page.evaluate(()=>{
+      Object.defineProperty(current.dc,'readyState',{value:'open'});
+      current.dc.send=()=>{throw new Error('transport closed')};
+    });
+    await page.click('#stop');
+    await page.waitForFunction(()=>finished.length===1);
+    assert.deepEqual(await page.evaluate(()=>[losses,finished]),[[1,2],[[3,false]]]);
+    assert(await page.isEnabled('#start'));
+    await start(4);
+    await page.evaluate(()=>state('failed'));
+    await page.click('#cancelRetry');
+    assert(await page.isVisible('#start'));
+    assert(await page.isHidden('#retry'));
+    assert.deepEqual(errors,[]);
+    console.log('PASS: transient disconnect, persistent loss, duplicate callbacks, retry, stop and cleanup');
+  } finally { await browser.close() }
+})().catch(err=>{console.error(err);process.exitCode=1});

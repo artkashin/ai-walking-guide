@@ -24,6 +24,8 @@ const path = require('node:path');
         back(){}, done(){window.stopped++},
         nearby(){return 'Odense Slot'},
         connected(id){window.connectedId=id},
+        lost(id,transport){window.dropped=[id,transport]},
+        retry(id){if(id===window.dropped[0]) window.beginWalk(id+1)},
         requestStart(...args) {window.flags=args;window.waiting('локально')},
         disarm(){window.disarmed('выключено')},
         stopSearch(id){window.cancelled=id;window.searchStopped(id)},
@@ -35,7 +37,7 @@ const path = require('node:path');
           if(id===1) return window.answer(id,'','Ключ отклонён');
           const other = window.other = new RTCPeerConnection();
           other.ondatachannel = ({channel})=>{
-            window.label = channel.label;
+            window.label = channel.label; window.remoteEvents=channel;
             channel.onmessage = ({data})=>{
               const msg = JSON.parse(data); window.events.push(msg);
               if(msg.type==='session.close') channel.send(JSON.stringify({type:'session.closed', usage:{seconds:18}}));
@@ -190,6 +192,17 @@ const path = require('node:path');
     assert(await page.isHidden('#savePlace'));
     await page.evaluate(()=>returnToStandby('тишина'));
     await page.waitForFunction(()=>window.stopped===3);
+    await page.evaluate(()=>beginWalk(4));
+    await page.waitForFunction(()=>window.connectedId===4);
+    await page.evaluate(()=>{window.oldMic=current.mic.getAudioTracks()[0]; remoteEvents.close()});
+    await page.waitForFunction(()=>window.dropped?.[0]===4);
+    assert.deepEqual(await page.evaluate(()=>[dropped,oldMic.readyState]),[[4,true],'ended']);
+    await page.click('#retry');
+    await page.waitForFunction(()=>window.connectedId===5);
+    assert(await page.isEnabled('#stop'));
+    assert.equal(await page.evaluate(()=>current.mic.getAudioTracks()[0].readyState),'live');
+    await page.evaluate(()=>returnToStandby('тишина'));
+    await page.waitForFunction(()=>window.stopped===4);
     await page.click('#disarm');
     await page.check('#auto');
     assert(await page.isEnabled('#start'));

@@ -17,4 +17,5 @@ jobs:
           persist-credentials: false
       - run: npm install --ignore-scripts --no-save playwright@1.56.1
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_walk.cjs
+      - run: CHROMIUM="$(command -v google-chrome)" node live/test_reconnect.cjs
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_group.cjs

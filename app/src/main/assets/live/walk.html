@@ -11,8 +11,8 @@ header{font-weight:600;font-size:14px}h1{font: bold 32px/1.1 Georgia,serif;margi
 p{margin:10px 0 16px}small,details{display:block;color:#456359;font-size:14px}
 button,input{font:inherit;color:inherit}button{border:0;min-height:48px;border-radius:20px;font-weight:650;padding:12px 19px;background:#dcebdd}
 button:disabled{opacity:.55}button:not(:disabled):active{transform:scale(.98)}
-#back{background:none;padding:0 6px}#start,#camera,#stop{width:100%;margin-top:12px}
-#start{background:#104c40;color:#fff}#stop{background:#8c3022;color:#fff}
+#back{background:none;padding:0 6px}#start,#camera,#stop,#retry,#cancelRetry{width:100%;margin-top:12px}
+#start,#retry{background:#104c40;color:#fff}#stop,#cancelRetry{background:#8c3022;color:#fff}
 input[type=checkbox]{width:21px;height:21px;accent-color:#104c40;flex-shrink:0}
 label.check{display:flex;gap:10px;align-items:center;margin-top:16px}
 #status{background:#eee9d9;padding:14px;border-radius:14px;overflow-wrap:anywhere}
@@ -25,6 +25,11 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <header><button id="back">‹ К гиду</button><span>GPT-Live 1.2</span></header>
 <h1>Окей, Лайв</h1>
 <p role="status" id="status">Выберите автоэкскурсию или позовите гида фразой «Окей, Лайв».</p>
+<div id="recovery" hidden>
+<small>Микрофон и камера отключены. Новый разговор оплачивается отдельно. Расход предыдущего сеанса может быть не подтверждён.</small>
+<button id="retry">Подключиться сейчас</button>
+<button id="cancelRetry">Завершить Live</button>
+</div>
 <section id="group">
 <button id="groupStart">Слушать группой</button>
 <small id="groupHint" role="status"></small>
@@ -56,6 +61,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <small id="searchOptions" hidden>Чтобы остановить поиск и продолжить разговор, скажите «Останови поиск».</small>
 <label class="check"><input type="checkbox" id="pocket" checked>Слушать и при блокировке экрана</label>
 <small id="payment">API по команде · голос $0,05/мин, видео $0,07/мин.</small>
+<small>При обрыве разговора Live попробует восстановить связь. Если понадобится новый платный сеанс, будет одна автоматическая попытка после возврата сети.</small>
 <button id="start" disabled>Ввести ключ</button>
 </div>
 <div id="standby" hidden>
@@ -201,7 +207,24 @@ function waiting(text) {
   by('setup').hidden=true; by('standby').hidden=false;
   statusText(text);
 }
+let recoveryId=0;
+function recoveryStatus(id,text) {
+  if(current || recoveryId!==id) return;
+  by('retry').disabled=false;
+  statusText(text);
+}
+by('retry').onclick=()=>{
+  if(current || !recoveryId) return;
+  by('retry').disabled=true;
+  Walk.retry(recoveryId);
+};
+by('cancelRetry').onclick=()=>Walk.disarm();
+function clearRecovery() {
+  recoveryId=0;
+  by('recovery').hidden=true;
+}
 function disarmed(text) {
+  clearRecovery();
   by('setup').hidden=false; by('standby').hidden=true;
   validate(); statusText(text);
 }
@@ -321,8 +344,15 @@ function validate() {
   by('start').disabled = !keyReady || !!current;
 }
 function send(s, type, content, delegation_id = null) {
-  if(s.dc.readyState !== 'open') return;
-  s.dc.send(JSON.stringify(content == null ? {type} : {type,content,delegation_id,event_id:'guide_'+(++seq)}));
+  if(current!==s || s.dc.readyState !== 'open') return false;
+  try {
+    s.dc.send(JSON.stringify(content == null ? {type} : {type,content,delegation_id,event_id:'guide_'+(++seq)}));
+    return true;
+  } catch {
+    // The channel can close between readyState and send, even during teardown.
+    if(same(s)) transportLost(s);
+    return false;
+  }
 }
 function stopTrack(track) { if(track) track.stop() }
 function disableCamera(s) {
@@ -353,11 +383,38 @@ function setHidden(value) {
     if(!value) { tick(s); s.timer=setInterval(()=>tick(s),1000) }
   }
 }
+function transportLost(s) {
+  if(!same(s)) return;
+  s.closing=true;
+  if(s.started) send(s,'session.close');
+  finish(s,'Связь потеряна.',true);
+}
+function transportState(s) {
+  if(!same(s)) return;
+  const state=s.pc.connectionState, ice=s.pc.iceConnectionState;
+  if(['failed','closed'].includes(state) || ['failed','closed'].includes(ice)) return transportLost(s);
+  if(state==='disconnected' || ice==='disconnected') {
+    if(s.lostAt==null) {
+      s.lostAt=performance.now();
+      statusText('Связь прервалась. Восстанавливаю соединение…');
+      s.grace=setTimeout(()=>{if(s.lostAt!=null) transportLost(s)},5000);
+    }
+  } else if(s.lostAt!=null && (state==='connected' || ice==='connected' || ice==='completed')) {
+    clearTimeout(s.grace);
+    s.lostAt=null;
+    statusText(s.started?'Связь восстановлена. Гид слушает.':'Подключаюсь к GPT-Live…');
+  }
+}
 function livePulse(level) {
   warm=level>=2;
   const s=current;
   if(!s || !same(s)) return;
   if(warm) dropVideo(s);
+  if(s.lostAt!=null) {
+    // Background WebView timers can be throttled. Android also drives this pulse.
+    if(performance.now()-s.lostAt>=5000) transportLost(s);
+    return;
+  }
   if(s.started) {
     by('camera').disabled = warm || !s.cameraOK || !!s.switching;
     if(warm) statusText('Телефон нагрелся. Доступен только звук.');
@@ -374,30 +431,38 @@ function haltLive(reason) {
   const s=current;
   if(!s) return;
   s.rearm=false;
-  if(!s.closing && s.started) send(s,'session.close');
+  if(!s.closing && s.started) { s.closing=true; send(s,'session.close') }
   finish(s,reason);
 }
 function estimate(s, elapsed) {
   const ms = s.videoMs + (s.cam ? performance.now()-s.since : 0);
   return '≈ $' + ((0.05*Math.max(15,elapsed)+0.02*ms/1000)/60).toFixed(2).replace('.',',');
 }
-function finish(s, message) {
+function finish(s, message, lost=false, transport=true) {
   if(current !== s) return;
+  current = null;
+  clearTimeout(s.grace);
+  cameraEpoch++;
   detachGroup();
   by('stopSearch').hidden=true;
-  current = null;
   clearTimeout(s.watch); clearTimeout(s.final); clearInterval(s.timer);
   disableCamera(s);
   s.mic?.getTracks().forEach(stopTrack);
   s.dc.close(); s.pc.close();
   by('audio').srcObject = null;
   by('call').hidden = true;
-  by('setup').hidden = false;
-  by('setup').hidden=!!s.rearm;
+  by('setup').hidden=lost || !!s.rearm;
   by('standby').hidden=!s.rearm;
   by('stop').disabled = false;
   by('camera').disabled = true;
-  Walk.done(s.id,!!s.rearm);
+  if(lost) {
+    recoveryId=s.id;
+    by('recovery').hidden=false;
+    by('retry').disabled=false;
+    by('savePlace').hidden=true;
+    by('results').hidden=true;
+    Walk.lost(s.id,transport);
+  } else Walk.done(s.id,!!s.rearm);
   validate();
   statusText(message);
   if(s.back) Walk.back();
@@ -418,7 +483,7 @@ function endWalk(reason='Разговор завершён') {
   }
   statusText('Завершаю разговор…');
   s.final = setTimeout(()=>finish(s,reason+' · итоговый расход не подтверждён'),2500);
-  send(s,'session.close');
+  if(!send(s,'session.close')) finish(s,reason+' · закрытие не подтверждено');
 }
 window.endWalk = endWalk;
 by('stop').onclick = () => endWalk();
@@ -438,7 +503,7 @@ function onEvent(s, e) {
   if(e.type==='session.closed') {
     const n = e.usage?.seconds;
     const total = Number.isFinite(n) ? ' · '+n+' с · '+estimate(s,n) : ' · расход не подтверждён';
-    finish(s,(s.reason||'Сеанс закрыт')+total);
+    finish(s,(s.reason||'Сеанс закрыт')+total,!s.closing,false);
   } else if(s.closing) return;
   else if(e.type==='session.input_transcript.delta' || e.type==='session.output_transcript.delta') {
     if(typeof e.delta!=='string' || !e.delta) return;
@@ -469,12 +534,12 @@ function onEvent(s, e) {
     if(e.delegation.id) Walk.delegate(s.id,e.delegation.id);
   }
 }
-async function answer(id,sdp,error) {
+async function answer(id,sdp,error,networkError=false) {
   const s=current;
   if(!s || s.id!==id || s.closing) return;
-  if(error) return finish(s,error);
+  if(error) return finish(s,error,networkError,false);
   try { await s.pc.setRemoteDescription({type:'answer',sdp}) }
-  catch { if(same(s)) endWalk('Не удалось согласовать WebRTC') }
+  catch { if(same(s)) finish(s,'Не удалось согласовать WebRTC',true,false) }
 }
 function startDenied() {
   statusText('Остановите другой голосовой режим, ответ на вопрос или GPS-реплей.');
@@ -487,6 +552,7 @@ by('start').onclick = () => {
 };
 async function beginWalk(id,arrivalTitle='') {
   if(current) return Walk.done(id,false);
+  clearRecovery();
   by('standby').hidden=true;
   by('results').hidden=true;
   by('question').textContent=by('reply').textContent=by('lookup').textContent='';
@@ -513,10 +579,12 @@ async function beginWalk(id,arrivalTitle='') {
     if(groupConfig) refreshGroup();
     by('audio').play().catch(()=>{if(same(s)) endWalk('Не удалось включить звук')});
   };
-  pc.onconnectionstatechange = () => {
-    if(same(s) && ['failed','disconnected','closed'].includes(pc.connectionState)) endWalk('Связь потеряна');
+  pc.onconnectionstatechange = pc.oniceconnectionstatechange = () => transportState(s);
+  dc.onclose = dc.onerror = () => {
+    if(current!==s) return;
+    if(s.closing) finish(s,s.reason+' · закрытие не подтверждено');
+    else transportLost(s);
   };
-  s.dc.onclose = () => { if(same(s)) endWalk('Соединение закрыто') };
   s.dc.onmessage = ev => { try { onEvent(s,JSON.parse(ev.data)) } catch { if(same(s)) endWalk('Ошибка протокола') } };
   try {
     const mic = await navigator.mediaDevices.getUserMedia({audio:true});
@@ -535,7 +603,7 @@ async function beginWalk(id,arrivalTitle='') {
     statusText('Подключаюсь к GPT-Live…');
     s.sent = true; s.startMs=performance.now();
     if(!hidden) s.timer=setInterval(()=>tick(s),1000);
-    s.watch=setTimeout(()=>endWalk('Нет подтверждения от сервера'),30000);
+    s.watch=setTimeout(()=>transportLost(s),30000);
     Walk.offer(s.id,offer.sdp);
   } catch (error) {
     const msg = {NotAllowedError:'Разрешите микрофон в настройках приложения.',

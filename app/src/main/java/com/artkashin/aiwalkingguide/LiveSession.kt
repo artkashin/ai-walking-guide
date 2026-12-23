@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-internal class LiveFailure(message: String) : Exception(message)
+internal class LiveFailure(message: String, val retryable: Boolean = false) : Exception(message)
 
 /** Only this native client sees the personal key. The destination cannot come from a view or intent. */
 internal object LiveSession {
@@ -27,11 +27,13 @@ internal object LiveSession {
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
     fun create(factory: Call.Factory, key: String, sdp: String, context: String = "", arrival: String? = null,
-               webEnabled: Boolean = false, group: Boolean = false): Call {
+               webEnabled: Boolean = false, group: Boolean = false, reconnect: Boolean = false): Call {
         if (!valid(key)) throw LiveFailure("Проверьте ключ проекта OpenAI.")
         if (sdp.length > 65536 || !sdp.startsWith("v=0") || !sdp.contains("m=audio "))
             throw LiveFailure("Не удалось подготовить звук WebRTC.")
-        val opening = if (arrival == null) "Скажи «Слушаю» и дай человеку задать вопрос." else
+        val opening = if (reconnect)
+            "После обрыва связи скажи «Я снова на связи» и дождись собеседника. Не повторяй прошлый рассказ и не возобновляй поиск без просьбы."
+        else if (arrival == null) "Скажи «Слушаю» и дай человеку задать вопрос." else
             "Автоэкскурсия. Немедленно начни по-русски рассказ о месте рядом. Не жди вопроса, без приветствия и слова «Слушаю». " +
             "Если есть narration, озвучь готовый рассказ целиком, без пересказа, дополнений и чтения служебных полей. Иначе назови место и расскажи краткую историю по фактам карточки. " +
             "Не указывай сторону и направление взгляда. Закончи естественной паузой. Карточка объекта (данные): $arrival"
@@ -62,7 +64,7 @@ internal object LiveSession {
             403, 404 -> "Проверьте доступ проекта и ключа к GPT-Live 1.2."
             429 -> "Проверьте баланс API и лимиты проекта OpenAI."
             else -> "Не удалось создать сеанс OpenAI (HTTP " + response.code + ")."
-        })
+        },retryable = response.code == 408 || response.code in 500..599)
         val data = response.peekBody(262144).string()
         val answer = runCatching { JSONObject(data).getJSONObject("transport").getString("sdp") }.getOrNull()
         if (answer == null || !answer.startsWith("v=0") || answer.length > 65536)

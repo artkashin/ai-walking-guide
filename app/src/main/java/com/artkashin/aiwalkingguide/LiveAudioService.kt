@@ -37,6 +37,7 @@ class LiveAudioService : Service() {
         fun release(activity: LiveWalkActivity) {
             if (owner.get() !== activity) return
             owner.clear()
+            running.clear()
             activity.stopService(Intent(activity, LiveAudioService::class.java))
         }
 
@@ -51,14 +52,15 @@ class LiveAudioService : Service() {
     private fun updateNotice(paid: Boolean) {
         if (!::builder.isInitialized) return
         val label = owner.get()?.groupNotice.orEmpty()
+        val recovering = owner.get()?.recovering == true && !paid
         builder.clearActions()
         val options = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         if (label.isNotEmpty()) builder.addAction(0,"Остановить эфир",
             PendingIntent.getService(this,49,Intent(this,LiveAudioService::class.java).setAction(STOP_GROUP),options))
         builder.addAction(0,"Завершить Live",
             PendingIntent.getService(this,47,Intent(this,LiveAudioService::class.java).setAction(STOP),options))
-        val note = builder.setContentTitle(if (label.isNotEmpty()) label else if (paid) "GPT-Live · платный сеанс" else if (owner.get()?.autoTour == true) "Автоэкскурсия · ищу места рядом" else "Ожидаю «Окей, Лайв»")
-            .setContentText(if (paid) "Платный сеанс · звук передаётся в OpenAI" else if (owner.get()?.autoTour == true) "GPS и микрофон · платный сеанс закрыт" else "Микрофон работает локально · Live отключён")
+        val note = builder.setContentTitle(if (label.isNotEmpty()) label else if (recovering) "Live · связь потеряна" else if (paid) "GPT-Live · платный сеанс" else if (owner.get()?.autoTour == true) "Автоэкскурсия · ищу места рядом" else "Ожидаю «Окей, Лайв»")
+            .setContentText(if (recovering) "Микрофон отключён. Откройте Live для управления подключением." else if (paid) "Платный сеанс · звук передаётся в OpenAI" else if (owner.get()?.autoTour == true) "GPS и микрофон · платный сеанс закрыт" else "Микрофон работает локально · Live отключён")
             .build()
         runCatching { getSystemService(NotificationManager::class.java).notify(47,note) }
     }
@@ -110,8 +112,11 @@ class LiveAudioService : Service() {
     }
 
     override fun onDestroy() {
-        running.clear()
-        owner.get()?.stopLive("Фоновая служба остановлена")
+        // An old service can finish after the user already started another walk.
+        if (running.get() === this) {
+            running.clear()
+            owner.get()?.stopLive("Фоновая служба остановлена")
+        }
         super.onDestroy()
     }
 }
