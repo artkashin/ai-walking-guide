@@ -69,6 +69,78 @@ class GroupHostTest {
         }
     }
 
+    @Test fun webViewOfferNegotiatesLocalOpusWithoutMicOrApi() {
+        val loop = Hotspot("loop",InetAddress.getByName("127.0.0.1") as Inet4Address,24)
+        val relay = OpusRelay("127.0.0.1")
+        GroupSession(loop,byteArrayOf(),SystemClock::elapsedRealtime,relay=relay).start().use { server ->
+            ActivityScenario.launch(LiveWalkActivity::class.java).use { scenario ->
+                lateinit var web: android.webkit.WebView
+                val result = java.util.concurrent.LinkedBlockingQueue<String>()
+                scenario.onActivity {
+                    web = LiveWalkActivity::class.java.getDeclaredField("page").apply {
+                        isAccessible = true
+                    }.get(it) as android.webkit.WebView
+                }
+                try {
+                    fun read(script: String): String {
+                        scenario.onActivity { web.evaluateJavascript(script) { result.offer(it) } }
+                        return result.poll(5,java.util.concurrent.TimeUnit.SECONDS) ?: error("WebView timeout")
+                    }
+                    val deadline = SystemClock.elapsedRealtime()+15000
+                    while (read("typeof prepareOpus==='function'") != "true") {
+                        assertTrue("Live page timeout",SystemClock.elapsedRealtime()<deadline)
+                        Thread.sleep(100)
+                    }
+                    val transform = read("[scriptTransform,legacyTransform]")
+                    android.util.Log.i("GuideSfu","Android WebView transform [script,legacy] $transform")
+                    assertEquals("true",read("supportsSFU"))
+                    read("""
+                        window.offer='';
+                        window.pc=new RTCPeerConnection({iceServers:[]});
+                        for(let i=0;i<2;i++) pc.addTransceiver('audio',{direction:'recvonly'});
+                        pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>window.offer=pc.localDescription.sdp);
+                    """.trimIndent())
+                    assertEquals("2",read("""
+                        groupMode(0,0,'guide',true);
+                        window.probe={pc:livePeer()};
+                        window.audioCtx=new AudioContext();
+                        window.synthetic=audioCtx.createMediaStreamDestination().stream;
+                        prepareOpus(probe,probe.pc.addTrack(synthetic.getAudioTracks()[0],synthetic));
+                        probe.relays.length
+                    """.trimIndent()))
+                    var offer = ""
+                    while (offer.length < 50 && SystemClock.elapsedRealtime() < deadline) {
+                        Thread.sleep(100)
+                        offer = org.json.JSONArray("["+read("window.offer")+"]").optString(0)
+                    }
+                    assertEquals("false",read("Boolean(probe.relayFailed)"))
+                    assertTrue(offer.contains("opus/48000/2",true))
+                    val answer = relay.answer("127.0.0.1",offer)
+                    assertTrue(answer.contains("127.0.0.1"))
+                    assertTrue(answer.contains("a=sendonly"))
+                    assertFalse(answer.contains("m=application"))
+                    assertEquals("",relay.answer("127.0.0.1",offer.replace("recvonly","sendrecv")))
+                    relay.attach(1,1,false)
+                    val silence = byteArrayOf(-8,-1,-2)
+                    relay.send(1,1,1,960,silence,100)
+                    assertEquals(0L,relay.lastFrame)
+                    relay.send(1,1,0,960,silence,101)
+                    assertEquals(101L,relay.lastFrame)
+                    relay.attach(0,2,false)
+                    relay.send(1,1,0,1920,silence,102)
+                    assertEquals(0L,relay.lastFrame)
+                    server.suspendNetwork()
+                    assertEquals(0,server.count())
+                    assertTrue(server.restore())
+                } finally {
+                    scenario.onActivity {
+                        web.evaluateJavascript("window.pc?.close();window.probe?.pc.close();window.probe?.relays?.forEach(w=>w.terminate());window.audioCtx?.close()",null)
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun android16ReportsTetherStateWithoutStartingAServer() {
         if (android.os.Build.VERSION.SDK_INT < 36) return
         val names = HotspotDiscovery::class.java.getDeclaredField("reported").apply { isAccessible = true }

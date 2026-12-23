@@ -50,6 +50,17 @@ jobs:
             test -s "$file"
             mv "$file" "$slot.apk"
           done
+      - uses: actions/setup-go@v6
+        if: inputs.previous_run == ''
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: sfu/go.sum
+      - name: Build local Opus relay and listening samples
+        if: inputs.previous_run == ''
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=15 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=15 install -y --no-install-recommends ffmpeg espeak-ng
+          bash scripts/prepare-sfu.sh
       - uses: gradle/actions/setup-gradle@v4
         if: ${{ !inputs.previous_run }}
       - run: bash live/prepare_voice.sh
@@ -64,7 +75,7 @@ jobs:
           api-level: ${{ env.ANDROID_API_LEVEL }}
           target: google_apis
           arch: x86_64
-          script: ${{ inputs.previous_run && 'bash scripts/check-apk-update.sh' || './gradlew --no-daemon connectedDebugAndroidTest || { adb logcat -d -b crash; exit 1; }' }}
+          script: ${{ inputs.previous_run && 'bash scripts/check-apk-update.sh' || './gradlew --no-daemon connectedDebugAndroidTest && adb logcat -d -s GuideSfu:I || { adb logcat -d -b crash; exit 1; }' }}
       - uses: actions/upload-artifact@v4
         if: always() && !inputs.previous_run
         with:

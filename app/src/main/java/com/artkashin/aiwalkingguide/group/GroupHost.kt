@@ -20,7 +20,7 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 import kotlin.math.sin
 
-/** Android adapter. Only PCM ingestion runs on the WebView bridge thread. */
+/** Android adapter. Only audio ingestion runs on the WebView bridge thread. */
 internal class GroupHost(
     private val host: ComponentActivity,
     private val evaluate: (String) -> Unit,
@@ -46,6 +46,9 @@ internal class GroupHost(
     private var epoch = 0
     private var call = 0
     private var mode = ""
+    private var useSfu = false
+    private var incompatible = false
+    private var diagnostics: GroupMetrics? = null
     private var repairs = 0
     private var joinedAt = 0L
     private var previous = ""
@@ -100,11 +103,13 @@ internal class GroupHost(
             !server.listening -> " · жду прежнюю точку доступа и IP для возврата по той же ссылке"
             checkSound?.isActive == true -> " · проверка звука"
             call == 0 || mode == "private" -> " · ожидание"
-            SystemClock.elapsedRealtime() - maxOf(server.audio.lastFrame,joinedAt) > 4000 -> " · нет звука от Live, откройте экран"
+            incompatible -> " · Live не передаёт совместимый Opus. Остановите трансляцию и выберите PCM."
+            SystemClock.elapsedRealtime() - maxOf(server.lastFrame,joinedAt) > 4000 -> " · жду звук Live"
             else -> ""
         }
-        val text = "Группа · ${server.audio.count()}/10 · $label$state"
+        val text = "Группа · ${server.count()}/10 · $label$state"
         status(text)
+        diagnostics?.sample(server)?.let { evaluate("groupMetrics(" + JSONObject.quote(it) + ")") }
         if (notice != text) {
             notice = text
             notifyChange()
@@ -114,7 +119,10 @@ internal class GroupHost(
     fun action(action: String) {
         when {
             action == "Stop" -> stop()
-            action == "Start" && !enabled -> choose()
+            (action == "Start" || action == "StartSfu") && !enabled && selecting == null -> {
+                useSfu = action == "StartSfu"
+                choose()
+            }
             !enabled -> return
             action == "Invite" -> invite()
             action == "Test" && call == 0 && mode != "private" -> testSound()
@@ -152,7 +160,9 @@ internal class GroupHost(
         fun selected(): Hotspot? = options.indices.firstOrNull {
             list.getChildAt(it).id == list.checkedRadioButtonId
         }?.let { options[it] }
-        val chooser = AlertDialog.Builder(host).setTitle("Слушать группой")
+        val transport = if (useSfu) "SFU · Opus" else "PCM · 24 кГц"
+        val security = if (useSfu) "Аудио WebRTC зашифровано, страница и приглашение по HTTP." else "Звук по HTTP без шифрования."
+        val chooser = AlertDialog.Builder(host).setTitle(transport)
             .setView(ScrollView(host).apply { addView(box) })
             .setNegativeButton("Отмена") { _,_ -> cancelSelection() }
             .setOnCancelListener { cancelSelection() }
@@ -162,7 +172,7 @@ internal class GroupHost(
                     selecting?.cancel()
                     selecting = null
                     dialog = null
-                    start(network,ticket)
+                    start(network,ticket,useSfu)
                 } else cancelSelection()
             }.show()
         dialog = chooser
@@ -187,7 +197,7 @@ internal class GroupHost(
                     if (options.isNotEmpty()) list.check(list.getChildAt(index).id)
                 }
                 val info = if (options.isEmpty()) result.message + "\n\nЖду точку доступа. Проверяю автоматически. Обычный Wi-Fi на телефоне ведущего не требуется."
-                    else "Подключите слушателей к этой точке с паролем. После включения появится QR-код. Звук по HTTP без шифрования, ссылка действует до 4 часов. Гид может повторять ваши слова. Личный разговор завершится, передача карточек и GPS отключится."
+                    else "Подключите слушателей к этой точке с паролем. После включения появится QR-код. $security Ссылка действует до 4 часов. Гид может повторять ваши слова. Личный разговор завершится, передача карточек и GPS отключится."
                 if (state.text != info) state.text = info
                 confirm.isEnabled = options.isNotEmpty() && allowed()
                 delay(800L)
@@ -195,14 +205,18 @@ internal class GroupHost(
         }
     }
 
-    private fun start(network: Hotspot, ticket: Int) {
+    private fun start(network: Hotspot, ticket: Int, sfu: Boolean) {
         scope.launch {
             var pending: GroupSession? = null
             try {
                 withContext(Dispatchers.IO) {
                     check(network in snapshot().choices) { "Hotspot changed" }
-                    val bytes = host.assets.open("group/listen.html").use { it.readBytes() }
-                    pending = GroupSession(network,bytes,SystemClock::elapsedRealtime).start()
+                    val bytes = host.assets.open("group/listen.html").bufferedReader().use {
+                        it.readText().replace("const sfu=false;", "const sfu=$sfu;").toByteArray()
+                    }
+                    val relay = if (sfu) OpusRelay(network.ip.hostAddress!!) else null
+                    pending = GroupSession(network,bytes,SystemClock::elapsedRealtime,relay=relay,
+                        comparison={ host.assets.open("group/compare.html") }).start()
                 }
                 if (ticket != attempt) return@launch
                 if (!allowed() || hot()) {
@@ -212,6 +226,7 @@ internal class GroupHost(
                 val server = checkNotNull(pending)
                 prepareGroup()
                 call = 0
+                diagnostics = GroupMetrics(host)
                 session = server
                 pending = null
                 audioManager.registerAudioDeviceCallback(routes,android.os.Handler(host.mainLooper))
@@ -231,7 +246,7 @@ internal class GroupHost(
                             Unit
                         }
                         if (session !== server) break
-                        if (call != 0 && mode != "private" && checkSound?.isActive != true) {
+                        if (server.relay == null && call != 0 && mode != "private" && checkSound?.isActive != true) {
                             val last = server.audio.lastFrame
                             if (last > joinedAt) repairs = 0
                             if (SystemClock.elapsedRealtime() - maxOf(last, joinedAt) > 4500 && repairs < 3) {
@@ -243,6 +258,8 @@ internal class GroupHost(
                         refresh()
                     }
                 }
+            } catch (e: LinkageError) {
+                if (ticket == attempt) stop("SFU недоступен на этом устройстве. Выберите PCM.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -287,7 +304,36 @@ internal class GroupHost(
         if (checkSound?.isActive == true) return
         val generation = ++epoch
         server.audio.attach(-1,generation)
+        val relay = server.relay
+        relay?.attach(-1,generation,false)
         checkSound = scope.launch {
+            val file = if (relay == null) "check.pcm" else "check.opus"
+            val sample = withContext(Dispatchers.IO) {
+                runCatching { host.assets.open("group/$file").use { it.readBytes() } }.getOrNull()
+            }
+            if (sample != null) {
+                val input = ByteBuffer.wrap(sample)
+                val period = if (relay == null) 50L else 20L
+                val start = SystemClock.elapsedRealtime()
+                var i = 0L
+                while (input.hasRemaining()) {
+                    val data = ByteArray(input.short.toInt())
+                    input.get(data)
+                    val now = SystemClock.elapsedRealtime()
+                    if (now-start-i*period < 100) {
+                        if (relay == null) server.audio.publish(-1,generation,data,now)
+                        else relay.send(-1,generation,0,i*960,data,now)
+                    }
+                    delay(start+(++i)*period-SystemClock.elapsedRealtime())
+                }
+                server.audio.attach(0,++epoch)
+                relay?.attach(0,epoch,false)
+                return@launch
+            }
+            if (relay != null) {
+                relay.attach(0,++epoch,false)
+                return@launch
+            }
             repeat(20) { i ->
                 val data = ByteBuffer.allocate(3200).order(ByteOrder.LITTLE_ENDIAN)
                 repeat(1600) { n ->
@@ -315,19 +361,35 @@ internal class GroupHost(
         joinedAt = SystemClock.elapsedRealtime()
         val source = if (mode == "private") 0 else id
         server.audio.attach(source,++epoch)
-        evaluate("groupMode($source,$epoch,'$mode')")
+        incompatible = false
+        server.relay?.attach(source,epoch,mode == "mixed")
+        val sfu = server.relay != null
+        evaluate("groupMode($source,$epoch,'$mode',$sfu)")
         refresh()
+    }
+
+    fun opus(id: Int, generation: Int, track: Int, timestamp: Long, encoded: String) {
+        val server = session ?: return
+        val relay = server.relay ?: return
+        if (id <= 0 || !server.listening || server.closed || timestamp !in 0L..4294967295L ||
+            encoded.length !in 4..1700 || server.audio.generation != generation) return
+        val data = try { Base64.getDecoder().decode(encoded) } catch (_: IllegalArgumentException) { return }
+        relay.send(id,generation,track,timestamp,data,SystemClock.elapsedRealtime())
     }
 
     fun frame(id: Int, generation: Int, encoded: String) {
         val server = session ?: return
-        if (id <= 0 || server.closed || server.audio.generation != generation || encoded.length !in 72..3204) return
+        if (server.relay != null || id <= 0 || server.closed || server.audio.generation != generation || encoded.length !in 72..3204) return
         val pcm = try { Base64.getDecoder().decode(encoded) } catch (_: IllegalArgumentException) { return }
         server.audio.publish(id,generation,pcm,SystemClock.elapsedRealtime())
     }
 
     fun failure(generation: Int) {
-        if (enabled && generation == epoch) status("Восстанавливаю передачу звука группе…")
+        if (!enabled || generation != epoch) return
+        if (session?.relay != null) {
+            incompatible = true
+            refresh()
+        } else status("Восстанавливаю передачу звука группе…")
     }
 
     private fun pause(value: Boolean) {
@@ -365,7 +427,7 @@ internal class GroupHost(
             }
             "приватный разговор" -> { pause(true); "Гости вас не слышат." }
             "вернись к группе", "вернуться к группе" -> { pause(false); "Группа услышит следующий разговор." }
-            "сколько человек подключено", "сколько слушателей" -> "Подключено слушателей — ${server.audio.count()}."
+            "сколько человек подключено", "сколько слушателей" -> "Подключено слушателей — ${server.count()}."
             else -> null
         }
     }
@@ -382,6 +444,7 @@ internal class GroupHost(
             return
         }
         session = null
+        diagnostics = null
         watching?.cancel()
         checkSound?.cancel()
         server.close()

@@ -19,11 +19,38 @@ button{color:inherit;background:#dcebdd;border:0;border-radius:22px;font-weight:
 <section><label>Громкость<input id="volume" type="range" min="0" max="100" value="80"></label>
 <button id="mute">Без звука</button><button id="leave" hidden>Отключиться</button></section>
 <small>Только звук. Микрофон не нужен. Если в кармане звук пропадает, оставьте страницу открытой и экран включённым. Если связь пропадёт, вернитесь к той же точке доступа. Страница подключится сама.</small>
+<details style="margin:18px 0"><summary id="transport">Диагностика</summary><small id="stats">Ждём звук</small>
+<small>Старт от касания включает ожидание речи. Буфер и джиттер не показывают полную задержку до наушников.</small></details>
+<a style="color:inherit" href="compare" target="_blank" rel="noopener">Сравнить кодеки вслепую</a>
 </main><script>
 'use strict';
 const by=id=>document.getElementById(id);
 let ctx,gain,muted=false,session=0,controller,edge=0;
 const playing=new Set();
+const sfu=false;
+by('transport').textContent=(sfu?'SFU · Opus':'PCM · 24 кГц')+' · диагностика';
+let began,first,retries,down,recovery,skipped,delays,decodeTimes,traffic,stamp,kbps;
+function percentiles(values) {
+  if(!values.length) return '—';
+  const sorted=values.slice().sort((a,b)=>a-b);
+  return [.5,.95].map(p=>sorted[Math.ceil(p*sorted.length)-1].toFixed(1)).join('/');
+}
+function measure(bytes,buffer,info='',decode) {
+  const now=performance.now();
+  if(!first) first=Math.round(now-began);
+  if(down){recovery=Math.round(now-down);down=0}
+  traffic+=bytes;
+  if(Number.isFinite(buffer)) delays.push(buffer);
+  if(Number.isFinite(decode)) decodeTimes.push(decode);
+  if(delays.length>600) delays.shift();
+  if(decodeTimes.length>600) decodeTimes.shift();
+  if(now-stamp<500 && by('stats').textContent!=='Ждём звук') return;
+  kbps=Math.round(traffic*8/Math.max(1,now-stamp));
+  traffic=0;stamp=now;
+  by('stats').textContent='Первые данные '+first+' мс · '+kbps+' кбит/с · буфер p50/p95 '+percentiles(delays)+
+    ' мс · '+(sfu?'':'распаковка PCM '+percentiles(decodeTimes)+' мс · ')+'переподключений '+retries+' · возврат '+(recovery||'—')+' мс · '+info;
+}
+function interrupted(){if(!down) down=performance.now(); retries++}
 function status(text){if(by('state').textContent!==text) by('state').textContent=text}
 function volume(){if(gain) gain.gain.value=muted?0:Number(by('volume').value)/100}
 by('volume').oninput=volume;
@@ -98,6 +125,7 @@ function unpackAudio(frame,channel) {
 }
 function play(frame){
   if(edge>ctx.currentTime+.24) flush();
+  const start=performance.now();
   const packed=frame.getUint8(0)===2;
   const buffer=packed?ctx.createBuffer(1,1200,24000):ctx.createBuffer(1,1600,16000);
   const channel=buffer.getChannelData(0);
@@ -109,8 +137,98 @@ function play(frame){
   if(!edge || edge<ctx.currentTime) edge=ctx.currentTime+.08;
   playing.add(node);
   node.onended=()=>playing.delete(node);
+  measure(frame.byteLength,(edge-ctx.currentTime)*1000,'устарело блоков '+skipped,performance.now()-start);
   node.start(edge);
   edge+=buffer.duration;
+}
+async function listenOpus(id) {
+  if(!window.RTCPeerConnection) return stop('WebRTC недоступен. Попросите ведущего включить PCM.');
+  const until=Date.now()+4*3600_000;
+  let attempt=0;
+  while(session===id && Date.now()<until) {
+    const abort=controller=new AbortController();
+    const nodes=[];
+    let pc,timer,watch,check,poll;
+    try {
+      pc=new RTCPeerConnection({iceServers:[]});
+      const finished=new Promise(resolve=>abort.signal.addEventListener('abort',resolve,{once:true}));
+      for(let i=0;i<2;i++) pc.addTransceiver('audio',{direction:'recvonly'});
+      pc.ontrack=({track})=>{
+        if(id!==session || abort.signal.aborted) return;
+        const stream=new MediaStream([track]);
+        const element=new Audio();
+        element.muted=true;
+        element.srcObject=stream;
+        element.play().catch(()=>{});
+        const node=ctx.createMediaStreamSource(stream);
+        node.connect(gain);
+        nodes.push({node,element});
+      };
+      timer=setTimeout(()=>abort.abort(),12000);
+      let bytes=0,emitted=0,buffer=0;
+      pc.onconnectionstatechange=()=>{
+        if(id!==session || abort.signal.aborted) return;
+        clearTimeout(check);
+        if(pc.connectionState==='failed' || pc.connectionState==='closed') abort.abort();
+        if(pc.connectionState==='disconnected') check=setTimeout(()=>abort.abort(),3500);
+        if(pc.connectionState!=='connected' || watch) return;
+        clearTimeout(timer);
+        attempt=0;
+        status('Подключено · ждём рассказ');
+        watch=setInterval(async()=>{
+          try {
+            const report=await pc.getStats();
+            if(id!==session || abort.signal.aborted || ctx.state!=='running') return;
+            const audio=[...report.values()].filter(r=>r.type==='inbound-rtp');
+            const total=k=>audio.reduce((n,r)=>n+(r[k]||0),0);
+            const next=total('bytesReceived'), count=total('jitterBufferEmittedCount');
+            const wait=total('jitterBufferDelay');
+            const pair=[...report.values()].find(r=>r.type==='candidate-pair' && r.nominated);
+            if(next>bytes) {
+              status('В эфире');
+              measure(next-bytes,count>emitted?(wait-buffer)*1000/(count-emitted):undefined,
+                'потери '+total('packetsLost')+' пак. · джиттер '+Math.round(Math.max(0,...audio.map(a=>a.jitter||0))*1000)+
+                ' мс · RTT '+(pair?.currentRoundTripTime!=null?Math.round(pair.currentRoundTripTime*1000):'—')+' мс');
+            } else status('Подключено · ждём рассказ');
+            bytes=next; emitted=count; buffer=wait;
+          } catch {}
+        },500);
+      };
+      await pc.setLocalDescription(await pc.createOffer());
+      if(abort.signal.aborted) throw Error();
+      const response=await fetch('offer',{method:'POST',headers:{'Content-Type':'application/sdp'},
+        signal:abort.signal,body:pc.localDescription.sdp,credentials:'omit',cache:'no-store',redirect:'error'});
+      if(id!==session) return;
+      if(response.status===404) return stop('Ссылка больше не действует. Попросите новый QR-код.');
+      if(!response.ok) throw Error();
+      await pc.setRemoteDescription({type:'answer',sdp:await response.text()});
+      // A hotspot returning with the same IP can outlive the browser's
+      // ICE consent timer. Reoffer only if the server replaced its sockets.
+      const lease=response.headers.get('X-Group-Lease');
+      let polling=false;
+      poll=setInterval(async()=>{
+        if(polling || abort.signal.aborted) return;
+        polling=true;
+        const request=new AbortController();
+        const cutoff=setTimeout(()=>request.abort(),1800);
+        try {
+          const state=await fetch('network',{signal:request.signal,credentials:'omit',cache:'no-store',redirect:'error'});
+          if(state.status===404 || state.ok && state.headers.get('X-Group-Lease')!==lease) abort.abort();
+        } catch {} finally {clearTimeout(cutoff);polling=false}
+      },2000);
+      await finished;
+    } catch {} finally {
+      clearTimeout(check);clearTimeout(timer);clearInterval(watch);clearInterval(poll);
+      abort.abort();
+      pc?.close();
+      for(const {node,element} of nodes){node.disconnect();element.srcObject=null}
+    }
+    if(id!==session) return;
+    interrupted();
+    status(++attempt<3?'Восстанавливаю связь с группой…':'Проверьте Wi-Fi и места в группе. Если WebRTC недоступен, попросите ведущего выбрать PCM. Повторяю…');
+    await new Promise(resolve=>setTimeout(resolve,Math.min(5000,350*2**attempt)));
+  }
+  if(id===session) stop('Время действия ссылки истекло.');
 }
 async function listen(id){
   let failures=0;
@@ -145,6 +263,7 @@ async function listen(id){
           const delta=(Math.floor(now)-frame.getInt32(5))|0;
           if(offset===undefined || delta<offset) offset=delta;
           if(delta-offset>300) {
+            skipped++;
             // TCP can deliver a backlog in one read. Skip late blocks without
             // discarding a healthy connection. The watchdog handles real stalls.
             bytes=bytes.subarray(size);
@@ -165,6 +284,7 @@ async function listen(id){
     } catch (error) {
       if(id!==session) return;
       flush();
+      interrupted();
       failures=Math.min(5,failures+1);
       status(error.message==='busy'?'Группа заполнена · ждём место…':'Связь прервалась · возвращаемся в эфир. Проверьте Wi-Fi ведущего.');
     } finally {clearInterval(watchdog);abort.abort()}
@@ -173,6 +293,10 @@ async function listen(id){
 }
 by('start').onclick=async()=>{
   const id=++session;
+  began=stamp=performance.now();
+  first=down=recovery=retries=skipped=traffic=0;
+  delays=[]; decodeTimes=[];
+  by('stats').textContent='Ждём звук';
   by('start').hidden=true;
   by('leave').hidden=false;
   status('Подключаемся…');
@@ -183,7 +307,7 @@ by('start').onclick=async()=>{
     gain.connect(ctx.destination);
     volume();
     await ctx.resume();
-    if(session===id) listen(id);
+    if(session===id) (sfu?listenOpus:listen)(id);
   } catch {if(session===id) stop('Не удалось включить звук. Откройте ссылку в Chrome или Safari.')}
 };
 </script></body></html>
