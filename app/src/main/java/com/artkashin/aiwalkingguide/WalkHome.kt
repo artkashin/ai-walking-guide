@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** No service, sensor, model or permission request is triggered by rendering this screen. */
@@ -31,14 +30,13 @@ internal fun WalkHome(
 ) {
     val host = androidx.compose.ui.platform.LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFFFF9EC), contentColor = Color(0xFF103F35)) {
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFFAF9F5), contentColor = Color(0xFF192D27)) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp).verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp).verticalScroll(rememberScrollState()).padding(vertical = 20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Гид рядом", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif)
+                    fontWeight = FontWeight.Medium, fontFamily = FontFamily.Serif)
                 Box {
                     IconButton(onClick = { menu = true }, modifier = Modifier.semantics {
                         contentDescription = "Ещё"
@@ -53,37 +51,64 @@ internal fun WalkHome(
                     }
                 }
             }
-            if (active) Text("Прогулка продолжается", style = MaterialTheme.typography.bodyLarge)
-            val shape = RoundedCornerShape(22.dp)
-            val target = Modifier.fillMaxWidth().heightIn(min = 80.dp)
-            Button(onClick = {
-                host.startActivity(android.content.Intent(host, LiveWalkActivity::class.java))
-            }, modifier = target, shape = shape) {
-                Column(Modifier.fillMaxWidth()) {
-                    Text("Окей, Лайв", style = MaterialTheme.typography.titleLarge)
+            if (active) Text("Прогулка продолжается", style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = { host.startActivity(android.content.Intent(host, LiveWalkActivity::class.java)) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Окей, Лайв", style = MaterialTheme.typography.headlineSmall)
                     Text("Голосовой гид по команде", style = MaterialTheme.typography.bodyMedium)
                 }
+                Spacer(Modifier.width(12.dp))
+                VoiceMark()
             }
-            OutlinedButton(onClick = onNearby, modifier = target, shape = shape) {
-                ActionLabel(HomeAction.LISTEN, "Что рядом?", if (active) "Вернуться к гиду" else "Свободная прогулка")
-            }
-            OutlinedButton(onClick = onRoute, modifier = target, shape = shape) {
-                ActionLabel(HomeAction.ROUTE, "По маршруту", next)
-            }
-            OutlinedButton(onClick = onPhoto, modifier = target, shape = shape) {
-                ActionLabel(HomeAction.CAMERA, "Что на фото?", null)
-            }
+            Spacer(Modifier.height(12.dp))
+            WalkAction(HomeAction.LISTEN, "Что рядом?",
+                if (active) "Вернуться к гиду" else "Свободная прогулка", onNearby)
+            ActionDivider()
+            WalkAction(HomeAction.ROUTE, "По маршруту", next, onRoute)
+            ActionDivider()
+            WalkAction(HomeAction.CAMERA, "Что на фото?", null, onPhoto)
         }
     }
+}
+
+@Composable
+private fun VoiceMark() {
+    val ink = LocalContentColor.current
+    Canvas(Modifier.size(48.dp, 32.dp)) {
+        listOf(4, 12, 24, 12, 28, 20, 8, 16, 4).forEachIndexed { index, barHeight ->
+            val x = (4 + index * 5).dp.toPx()
+            val half = barHeight.dp.toPx() / 2
+            drawLine(ink, Offset(x, center.y - half), Offset(x, center.y + half), 2.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun ActionDivider() {
+    HorizontalDivider(Modifier.padding(start = 52.dp), color = LocalContentColor.current.copy(alpha = .12f))
 }
 
 private enum class HomeAction { LISTEN, ROUTE, CAMERA }
 
 @Composable
-private fun ActionLabel(action: HomeAction, title: String, subtitle: String?) {
+private fun WalkAction(action: HomeAction, title: String, subtitle: String?, onClick: () -> Unit) {
     val ink = LocalContentColor.current
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Canvas(Modifier.size(28.dp)) {
+    val secondary = Color(0xFF51605A)
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = ink),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp)
+    ) {
+        Canvas(Modifier.size(24.dp)) {
             val w = size.width
             val pen = Stroke(w * .075f, cap = StrokeCap.Round)
             when (action) {
@@ -111,9 +136,9 @@ private fun ActionLabel(action: HomeAction, title: String, subtitle: String?) {
         }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = secondary)
             }
         }
     }

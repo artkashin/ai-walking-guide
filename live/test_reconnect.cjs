@@ -40,6 +40,8 @@ const path = require('node:path');
       },id);
       assert(await page.isEnabled('#stop'));
     }
+    assert(await page.isVisible('#price'));
+    assert(await page.isHidden('#groupPause'));
     await page.click('#wake');
     assert.deepEqual(await page.evaluate(()=>startFlags.slice(-3,-1)),[false,false]);
     await page.click('#start');
@@ -84,6 +86,19 @@ const path = require('node:path');
     assert.deepEqual(await page.evaluate(()=>[losses,finished]),[[1,2],[[3,false]]]);
     assert(await page.isEnabled('#start'));
     await start(4);
+    // Keep the call controls ahead of transport setup and privacy above both.
+    const above = (first,second)=>page.evaluate(([a,b])=>
+      by(a).getBoundingClientRect().bottom<=by(b).getBoundingClientRect().top,[first,second]);
+    assert(await above('stop','groupTransport'));
+    await page.evaluate(()=>groupStatus('mixed','Гид и ваш микрофон'));
+    assert(await page.isVisible('#broadcast #groupHint'));
+    assert(await page.isVisible('#groupPause'));
+    assert(await above('groupPause','meter'));
+    await page.evaluate(()=>groupStatus('private','Гости вас не слышат'));
+    assert.equal(await page.innerText('#groupPause'),'Вернуться к группе');
+    await page.evaluate(()=>groupStatus('','Трансляция завершена'));
+    assert(await page.isHidden('#groupPause'));
+    assert(await page.isVisible('#group #groupHint'));
     await page.evaluate(()=>state('failed'));
     await page.click('#cancelRetry');
     assert(await page.isVisible('#start'));
