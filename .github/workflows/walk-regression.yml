@@ -31,13 +31,15 @@ jobs:
           api-level: 35
           target: google_apis
           arch: x86_64
-          script: ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.artkashin.aiwalkingguide.TourStoreTest,com.artkashin.aiwalkingguide.FreeModeTest,com.artkashin.aiwalkingguide.PlaybackControllerTest,com.artkashin.aiwalkingguide.LivePriorityTest,com.artkashin.aiwalkingguide.LiveEditorTest
+          disable-animations: true
+          script: ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.artkashin.aiwalkingguide.TourStoreTest,com.artkashin.aiwalkingguide.FreeModeTest,com.artkashin.aiwalkingguide.PlaybackControllerTest,com.artkashin.aiwalkingguide.LivePriorityTest,com.artkashin.aiwalkingguide.LiveEditorTest,com.artkashin.aiwalkingguide.LiveOwnershipTest,com.artkashin.aiwalkingguide.GroupHostTest#noKeyOrMicNeededForInvitePauseAndThermalShutdown,com.artkashin.aiwalkingguide.GroupHostTest#runningPickerDetectsAddressAfterWifiSwitchAndRechecksOnReturn && adb logcat -d -s GuideLiveTest:I || { adb logcat -d -b crash; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: walk-test-reports
           path: |
             app/build/test-results/
+            m02s/build/test-results/
             app/build/outputs/androidTest-results/
   web:
     runs-on: ubuntu-latest
