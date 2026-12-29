@@ -19,6 +19,10 @@ jobs:
       - run: node --test live/odense/check.mjs
       - run: npm install --ignore-scripts --no-save playwright@1.56.1
       - run: CHROMIUM="$(command -v google-chrome)" node live/odense/browser.cjs
+      - run: CHROMIUM="$(command -v google-chrome)" xvfb-run -a node live/odense/capture.cjs
+      - name: Optional official player probe with no storage of frames
+        if: always() && contains(github.event.head_commit.message, '[check-embed]')
+        run: CHROMIUM="$(command -v google-chrome)" xvfb-run -a node live/odense/capture.cjs --embed
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -26,6 +30,8 @@ jobs:
           path: |
             odense-loopback.json
             odense-loopback.png
+            capture.json
+            embed.json
   kotlin-arrivals:
     runs-on: ubuntu-latest
     timeout-minutes: 14

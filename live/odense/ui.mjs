@@ -14,7 +14,7 @@ const now=()=>performance.now();
 let frame,ready=false,tabReady=false,stream,run,remote,ctx,deadline,statsTimer,timer,stopReason;
 let t,lastClock,started,startedAt,stalled,lastGps,closed=true,closing=false,statsBusy=false;
 const canvas=$('map'),g=canvas.getContext('2d');
-const project=p=>[65+(p.lon-10.380)*60400,445-(p.lat-55.394)*29800];
+const project=p=>[48+(p.lon-10.380)*52000,445-(p.lat-55.394)*29800];
 function draw(at){
   const pos=fix(track,at);
   if(!pos) return;
