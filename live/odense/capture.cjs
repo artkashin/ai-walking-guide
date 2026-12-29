@@ -4,7 +4,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {chromium}=require('playwright');
 const external=process.argv.includes('--embed');
-const report={source:external?'official-embed':'fixture',ok:false};
+const local=process.argv.includes('--file');
+const report={source:external?'official-embed':local?'local-test-pattern':'fixture',ok:false};
 (async()=>{
   const srv=(await import('./server.mjs')).server();
   await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
@@ -49,10 +50,11 @@ const report={source:external?'official-embed':'fixture',ok:false};
     app=await context.newPage();
     app.setDefaultTimeout(18000);
     await app.goto(origin);
-    await app.selectOption('#source','youtube');
+    await app.selectOption('#source',local?'local':'youtube');
     assert.equal(await app.locator('#mode').evaluate(el=>el.options[1].disabled),true);
     report.stage='open';
     const [tab]=await Promise.all([context.waitForEvent('page'),app.click('#open')]);
+    if(local)await tab.locator('input[type=file]').setInputFiles('test-pattern.webm');
     await app.bringToFront();
     await app.waitForFunction(()=>!document.querySelector('#share').disabled);
     report.stage='select';
@@ -72,6 +74,7 @@ const report={source:external?'official-embed':'fixture',ok:false};
     Object.assign(report,{stage:'verify',mode:r.mode,gps:r.fixes,start:r.start,end:r.end,decoded:r.decoded,
       received:r.received,preflight:r.probeSec,reason:r.stop,transcript:r.metrics.guideTurns});
     assert.equal(r.mode,'loopback');
+    if(local){assert.equal(r.source,'local');assert.equal(r.videoId,null)}
     if(external && !r.probeSec){
       assert.equal(r.fixes,0);
       assert.equal(r.videoBytes,0);
@@ -89,7 +92,7 @@ const report={source:external?'official-embed':'fixture',ok:false};
     report.status=await app?.locator('#status').textContent({timeout:1500}).catch(()=>null);
     if(!external) throw e;
   }finally{
-    fs.writeFileSync(external?'embed.json':'capture.json',JSON.stringify(report,null,2));
+    fs.writeFileSync(external?'embed.json':local?'file.json':'capture.json',JSON.stringify(report,null,2));
     console.log(JSON.stringify(report));
     await browser?.close();srv.close();
   }

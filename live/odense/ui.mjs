@@ -3,10 +3,17 @@ const $=id=>document.getElementById(id);
 const [track,config]=await Promise.all(['/track.json','/config'].map(p=>fetch(p).then(r=>r.json())));
 check(track);
 const clips={pilot:[801,981],start:[20,260],all:[20,2562]};
-const handle=crypto.randomUUID();
-const bus=new BroadcastChannel('odense-'+handle);
+let handle,bus;
+function resetViewer(){
+  bus?.close();
+  tabReady=false;lastClock=0;
+  cleanupStream();
+  handle=crypto.randomUUID();
+  bus=new BroadcastChannel('odense-'+handle);
+  bus.onmessage=receive;
+}
 const source=()=>$('source').value;
-const video=()=>source()==='youtube';
+const video=()=>source()!=='control';
 const range=()=>video()?clips[$('clip').value]:[20,2562];
 const paid=()=>video() && $('mode').value==='live';
 const report=msg=>$('status').textContent=msg;
@@ -124,16 +131,16 @@ function sample(at){
   if(at>t) {position(at);stalled=now()}
   if(t>=run.limit)stop('Фрагмент завершён',true);
 }
-bus.onmessage=({data})=>{
+function receive({data}){
   if(data.kind==='error'){
     tabReady=false;
-    const message='Ошибка YouTube '+data.code;
-    report(message+'. Проверьте доступность встраивания ролика.');
+    const message=source()==='local'?'Не удалось воспроизвести файл. Нужна полная запись от 42:42.':'Ошибка YouTube '+data.code+'. Проверьте доступность встраивания ролика.';
+    report(message);
     if(!closed)stop(message);
     display();return;
   }
   if(data.kind!=='clock'||!video())return;
-  if(data.id!==track.videoId){if(!closed)stop('Источник видео изменился');return}
+  if(data.id!==(source()==='local'?'local':track.videoId)){if(!closed)stop('Источник видео изменился');return}
   lastClock=now();
   if(!tabReady){tabReady=true;display();report('Проигрыватель готов. Выберите его вкладку.')}
   if(probe && !closed && !closing && data.state===1 && data.rate===1 && Number.isFinite(data.t)) {
@@ -160,8 +167,8 @@ bus.onmessage=({data})=>{
   }
 };
 $('open').onclick=()=>{
-  tabReady=false;cleanupStream();display();
-  window.open('/viewer.html#'+handle,'_blank','noopener');
+  resetViewer();display();
+  window.open('/viewer.html'+(source()==='local'?'?local':'')+'#'+handle,'_blank','noopener');
   report('Вернитесь сюда после загрузки ролика в новой вкладке.');
 };
 $('share').onclick=async()=>{
@@ -179,7 +186,10 @@ $('share').onclick=async()=>{
   } catch(e) {cleanupStream();report('Нужна вкладка «Odense Video» в обычном окне Chrome. '+(e.message==='WrongTab'?'Вкладка не подтверждена.':e.name))}
   display();
 };
-$('source').onchange=()=>{cleanupStream();display()};
+$('source').onchange=()=>{
+  resetViewer();display();
+  report(source()==='local'?'Выберите в новой вкладке полную запись с тем же монтажом.':'Готово к запуску');
+};
 $('mode').onchange=display;
 $('clip').onchange=()=>{bus.postMessage({kind:'cue',start:range()[0]});display()};
 $('stop').onclick=()=>stop('Остановлено вручную');
@@ -253,7 +263,7 @@ window.bridge={
       started=true;
       stalled=now();
       report('Идёт проверка без микрофона и вопросов');
-      log(video()?'Захват YouTube включён':'Локальный канал открыт');
+      log(video()?'Захват вкладки включён':'Локальный канал открыт');
       position(run.start,true);
       if(video()) bus.postMessage({kind:'play',start:run.start});
       statsTimer=setInterval(stats,600);
@@ -284,7 +294,7 @@ $('start').onclick=async()=>{
   for(const id of ['source','mode','clip','open','share','start'])$(id).disabled=true;
   $('stop').disabled=false;
   startedAt=now();t=start;closed=false;
-  run={source:source(),mode:paid()?'live':'loopback',videoId:video()?track.videoId:null,start,limit,
+  run={source:source(),mode:paid()?'live':'loopback',videoId:source()==='youtube'?track.videoId:null,start,limit,
     recordedAt:new Date().toISOString(),track:track.kind,fixes:0,received:0,videoBytes:0,frames:0,decoded:0,gpsAcknowledged:0,events:[]};
   report('Установка WebRTC…');
   try {
@@ -316,5 +326,6 @@ $('app').onload=()=>{
   if(!frame.beginWalk)return;
   ready=true;display();report('Готово к запуску');
 };
+resetViewer();
 $('app').src='/guide';
 display();

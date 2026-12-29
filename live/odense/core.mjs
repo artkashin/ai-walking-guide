@@ -60,7 +60,7 @@ export function score(track,run) {
     userTurns:input,guideTurns:speech.length,firstSpeechSec:speech.length?+(speech[0].start-run.start).toFixed(1):null,
     longestTranscriptGapSec:+Math.max(silence,run.end-prev).toFixed(1),
     matchCount:windows.filter(w=>w.hits).length,windows,lines,
-    qualityEvidence:run.mode==='live' && run.source==='youtube' && input===0 &&
+    qualityEvidence:run.mode==='live' && ['youtube','local'].includes(run.source) && input===0 &&
       run.completed && playable>0 && run.videoBytes>0 && run.gpsAcknowledged>0,
     caveat:'Словарные совпадения требуют ручной проверки. Тишина измеряется по расшифровке.'};
 }

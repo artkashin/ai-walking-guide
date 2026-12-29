@@ -45,6 +45,7 @@ test('silent runs, fragmented speech, input invalidation and loopback isolation'
   const m=score(track,r);
   assert.deepEqual([m.userTurns,m.guideTurns,m.matchCount,m.firstSpeechSec],[0,2,2,40]);
   assert.equal(m.qualityEvidence,true);
+  assert.equal(score(track,{...r,source:'local'}).qualityEvidence,true);
   for(const invalid of [{mode:'loopback'},{source:'control'},{videoBytes:0},{completed:false},{gpsAcknowledged:0}])
     assert.equal(score(track,{...r,...invalid}).qualityEvidence,false);
   r.events.push({kind:'input',t:937,text:'вопрос'});

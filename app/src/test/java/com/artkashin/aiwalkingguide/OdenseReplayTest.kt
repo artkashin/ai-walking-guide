@@ -8,6 +8,12 @@ import java.io.File
 
 /** The local catalog is the only source of candidates. Chapter names are withheld. */
 class OdenseReplayTest {
+    // The base revision consumes candidates immediately. In the ownership branch
+    // LiveArrivals.confirm is a member and takes precedence over this adapter.
+    // Simulate an accepted candidate here only, never infer speech from selection.
+    @Suppress("EXTENSION_SHADOWED_BY_MEMBER", "UNUSED_PARAMETER")
+    private fun LiveArrivals.confirm(place: Poi, now: Long) = !eligible(place, emptySet())
+
     @Test fun followsSyntheticGpsWithoutUserInput() {
         val track=JSONObject(File("../live/odense/track.json").readText()).getJSONArray("anchors")
         val sources=CitySources(File("src/main/assets/places/odense.json").readText()).catalogue().map { it.first }
@@ -32,6 +38,7 @@ class OdenseReplayTest {
             val next=arrivals.accept(point,now,emptyList(),sources,excluded) {
                 if(it.extract.length>=100) 3 else 0
             } ?: continue
+            assertTrue(arrivals.confirm(next, now))
             assertTrue(excluded.add(next.id))
             visits.add(t to next.title)
             println("candidate $t s | ${next.id} | ${next.title}")
