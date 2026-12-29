@@ -8,7 +8,7 @@ android {
         applicationId = "com.artkashin.aiwalkingguide.m02s"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
+        versionCode = 3 + (providers.gradleProperty("m02sBuild").orNull?.toInt() ?: 0)
         versionName = "0.2"
     }
     compileOptions {

@@ -1,8 +1,8 @@
 name: M02S direct preview
 on:
   push:
-    branches: ['experiment/m02s-direct-live']
-    paths: ['m02s/src/**', 'm02s/build.gradle.kts', '.github/workflows/m02s.yml']
+    branches: [main, 'experiment/m02s-direct-live']
+    paths: ['m02s/src/**', 'm02s/smoke.sh', 'm02s/build.gradle.kts', '.github/workflows/m02s.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,21 +23,44 @@ jobs:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
       - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
-      - run: ./gradlew --no-daemon -Pm02s :m02s:testDebugUnitTest :m02s:assembleDebug
-      - name: Verify standalone debug signature and package
+      - name: Build and test both M02S variants
+        run: ./gradlew --no-daemon -Pm02s -Pm02sBuild="$GITHUB_RUN_NUMBER" :m02s:testDebugUnitTest :m02s:testReleaseUnitTest :m02s:assembleDebug :m02s:assembleRelease
+      - name: Check standalone release before signing
         run: |
-          apk=AI-Walking-Guide-M02S.apk
-          cp m02s/build/outputs/apk/debug/m02s-debug.apk "$apk"
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/apksigner" verify --verbose "$apk"
-          "$tools/aapt" dump badging "$apk" > badging.txt
+          apk=m02s/build/outputs/apk/release/m02s-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > badging.txt
           grep -F "package: name='com.artkashin.aiwalkingguide.m02s'" badging.txt
           grep -F "launchable-activity:" badging.txt
-          sha256sum "$apk" | tee "$apk.sha256"
+          if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
+      - name: Sign M02S with the guide certificate on main
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GUIDE_SIGNING_BUNDLE: ${{ secrets.GUIDE_SIGNING_BUNDLE }}
+        run: |
+          scripts/sign-apk.sh m02s/build/outputs/apk/release/m02s-release-unsigned.apk
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116' m02s/build/outputs/apk/release/CERTIFICATE.txt
+      - name: Verify the exact APK used in the emulator
+        id: package
+        run: |
+          apk=AI-Walking-Guide-M02S.apk
+          mkdir package
+          if [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == push ]]; then
+            cp m02s/build/outputs/apk/release/m02s-release-unsigned.apk "$apk"
+            cp m02s/build/outputs/apk/release/CERTIFICATE.txt package/
+            name=AI-Walking-Guide-M02S
+          else
+            cp m02s/build/outputs/apk/debug/m02s-debug.apk "$apk"
+            name=test-only-AI-Walking-Guide-M02S
+          fi
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          cp "$apk" "package/$name.apk"
+          (cd package && sha256sum "$name.apk" | tee "$name.apk.sha256")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: AI-Walking-Guide-M02S
-          path: AI-Walking-Guide-M02S.apk*
+          name: ${{ steps.package.outputs.name }}
+          path: package/
+          if-no-files-found: error
           retention-days: 30
       - name: Enable the hosted runner's emulator
         run: |
