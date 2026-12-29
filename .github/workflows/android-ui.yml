@@ -1,5 +1,13 @@
 name: Android emulator smoke test
 on:
+  workflow_call:
+    inputs:
+      previous_run:
+        type: string
+        required: true
+      next_run:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       previous_run:

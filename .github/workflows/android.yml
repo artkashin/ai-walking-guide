@@ -48,6 +48,7 @@ jobs:
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > badging.txt
           grep -F "package: name='com.artkashin.aiwalkingguide'" badging.txt
+          grep -Fx "application-label:'AI Walking Guide'" badging.txt
           code=$(($(git log -1 --format=%ct) - 1577836800))
           grep -F "versionCode='$code'" badging.txt
           if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi

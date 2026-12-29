@@ -1,0 +1,153 @@
+{
+  "city": "Odense",
+  "kind": "reconstructed-chapters",
+  "videoId": "jDKNarFfquY",
+  "creator": "Flexxen",
+  "url": "https://www.youtube.com/watch?v=jDKNarFfquY",
+  "anchors": [
+    {
+      "t": 20,
+      "lat": 55.39842,
+      "lon": 10.39223,
+      "label": "Sortebrødre Torv",
+      "match": "сортебр|сортебрёдре|sortebr",
+      "ref": "https://mapcarta.com/W476124536"
+    },
+    {
+      "t": 90,
+      "lat": 55.39976,
+      "lon": 10.39138,
+      "label": "ODEON",
+      "match": "одеон|odeon",
+      "ref": "https://denmarkguide.dk/odense/koncertsal/odeon/"
+    },
+    {
+      "t": 120,
+      "lat": 55.39929,
+      "lon": 10.39072,
+      "label": "Ramsherred",
+      "match": "рамсхер|рамсхэр|ramsherred",
+      "ref": null
+    },
+    {
+      "t": 200,
+      "lat": 55.39836,
+      "lon": 10.39038,
+      "label": "H.C. Andersens Hus",
+      "match": "андерсен|andersen",
+      "ref": "app:odense.json"
+    },
+    {
+      "t": 350,
+      "lat": 55.39673,
+      "lon": 10.39042,
+      "label": "Letbane",
+      "match": "трамва|летбан|letbane",
+      "ref": "https://mapcarta.com/N9034479909"
+    },
+    {
+      "t": 390,
+      "lat": 55.39654,
+      "lon": 10.38958,
+      "label": "Albani Torv",
+      "match": "альбани|албани|albani",
+      "ref": "https://danskejernbaner.dk/vis.station.php?FORLOEB_ID=2428"
+    },
+    {
+      "t": 560,
+      "lat": 55.39476,
+      "lon": 10.39026,
+      "label": "Eventyrhaven",
+      "match": "парк сказок|сад сказок|сказочн.{0,8}(сад|парк)|eventyrhaven",
+      "ref": "https://commons.wikimedia.org/wiki/Category%3AEventyrhaven_%28Odense%29"
+    },
+    {
+      "t": 840,
+      "lat": 55.39539,
+      "lon": 10.38898,
+      "label": "Sankt Knuds Kirke",
+      "match": "кнуд|канут|кафедральн|knud",
+      "ref": "app:odense.json"
+    },
+    {
+      "t": 935,
+      "lat": 55.39611,
+      "lon": 10.38894,
+      "label": "Odense Rådhus",
+      "match": "ратуш|rådhus",
+      "ref": "https://mapcarta.com/W87551335"
+    },
+    {
+      "t": 1000,
+      "lat": 55.39629,
+      "lon": 10.38758,
+      "label": "Vestergade",
+      "match": "вестерг|вестерге|vestergade",
+      "ref": null
+    },
+    {
+      "t": 1205,
+      "lat": 55.3957,
+      "lon": 10.3835,
+      "label": "Vintapperstræde",
+      "match": "винтап|виноторгов|vintapper",
+      "ref": "https://callejeardk.com/syddanmark/odense/vintapperstraede/"
+    },
+    {
+      "t": 1390,
+      "lat": 55.396,
+      "lon": 10.3817,
+      "label": "Kongensgade",
+      "match": "конгенс|конгсге|kongensgade",
+      "ref": "https://commons.wikimedia.org/wiki/Category%3AKongensgade_%28Odense%29"
+    },
+    {
+      "t": 1515,
+      "lat": 55.39765,
+      "lon": 10.38187,
+      "label": "Vindegade",
+      "match": "виндег|vindegade",
+      "ref": null
+    },
+    {
+      "t": 1747,
+      "lat": 55.39854,
+      "lon": 10.3876,
+      "label": "Odense Slot",
+      "match": "дворец|дворц|замок|замк|odense slot",
+      "ref": "https://www.visitnordic.com/en/attraction/odense-castle"
+    },
+    {
+      "t": 1891,
+      "lat": 55.40162,
+      "lon": 10.38663,
+      "label": "Odense Station",
+      "match": "вокзал|железнодорожн.{0,8}станц|banegård",
+      "ref": "https://schedules.czech-transport.com/en/5?stop=ODENSE_ST_ST"
+    },
+    {
+      "t": 1985,
+      "lat": 55.40113,
+      "lon": 10.38281,
+      "label": "Byens Bro",
+      "match": "городск.{0,5}мост|пешеходн.{0,5}мост|byens bro",
+      "ref": "https://denmarkguide.dk/odense/sevaerdighed/byens-bro/"
+    },
+    {
+      "t": 2275,
+      "lat": 55.4043,
+      "lon": 10.3827,
+      "label": "Storms Pakhus",
+      "match": "стритфуд|стрит-фуд|штормс|стормс|storms|уличной еды",
+      "ref": "https://commons.wikimedia.org/wiki/Category%3AStorms_Pakhus"
+    },
+    {
+      "t": 2562,
+      "lat": 55.40691,
+      "lon": 10.38257,
+      "label": "Odense Havn",
+      "match": "гаван|порт|harbour|havn",
+      "ref": "https://mapcarta.com/W614864823"
+    }
+  ]
+}

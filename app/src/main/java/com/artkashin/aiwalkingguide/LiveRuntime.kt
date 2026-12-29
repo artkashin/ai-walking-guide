@@ -213,8 +213,8 @@ internal class LiveRuntime(private val app: GuideApp) {
     private var spokenQuestion = ""
     private var spokenAnswer = ""
     private var pendingArrival: Poi? = null
-    private val captureToken = Any()
-    private var ownsCapture = false
+    private var captureToken: Any? = null
+    private val ownsCapture get() = captureToken != null
     private var linkedWalk: String? = null
     private var arrivalTicket = 0
     private var audible = false
@@ -331,7 +331,8 @@ internal class LiveRuntime(private val app: GuideApp) {
         cachedAround=null
         cached=emptyList()
         if(ownsCapture) guide.liveTour(false)
-        wakeJob?.cancel()
+        val recorder = wakeJob
+        recorder?.cancel()
         wakeJob = null
         endTurn()
         memory = WalkMemory()
@@ -340,8 +341,13 @@ internal class LiveRuntime(private val app: GuideApp) {
         promoted = false
         app.live.release(this)
         linkedWalk=null
-        ownsCapture=false
-        CaptureGate.device.release(captureToken)
+        // Vosk releases AudioRecord on its worker after the last blocking read.
+        // Another owner must not change the Bluetooth route before that point.
+        captureToken?.let { token ->
+            captureToken = null
+            if (recorder == null) CaptureGate.device.release(token)
+            else recorder.invokeOnCompletion { CaptureGate.device.release(token) }
+        }
         if (screen == null) dispose()
     }
 
@@ -362,8 +368,9 @@ internal class LiveRuntime(private val app: GuideApp) {
             }
             saved = withContext(Dispatchers.IO) { LiveKeyStore.present(app) }
             keyBusy = false
-            if (stopped || closingWindow || screen == null || disposed) return@launch
-            val mode = LiveAddress.from(screen!!.getPreferences(android.content.Context.MODE_PRIVATE).getString("address",null)).mode
+            val host = screen ?: return@launch
+            if (stopped || closingWindow || disposed) return@launch
+            val mode = LiveAddress.from(host.getPreferences(android.content.Context.MODE_PRIVATE).getString("address",null)).mode
             page.evaluateJavascript("keyState($saved,'$mode')", null)
             if (value != null && !armed) {
                 if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -393,11 +400,12 @@ internal class LiveRuntime(private val app: GuideApp) {
             }
         }
         page.evaluateJavascript("activeOptions($sendGps,$background)",null)
-        if(!CaptureGate.device.acquire(captureToken)) {
+        val token = Any()
+        if(!CaptureGate.device.acquire(token)) {
             page.evaluateJavascript("startDenied();statusText('Микрофон занят другим режимом.')",null)
             return
         }
-        ownsCapture=true
+        captureToken = token
         arrivals=LiveArrivals()
         reviewRequired=guide.state.value.planEnabled
         trackingWalk=guide.state.value.active
@@ -440,7 +448,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         if (id == 0 || id != activeId) return
         if (!armed || ending || stopped || closingWindow) {
             clearAttempt()
-            page.evaluateJavascript("disarmed('Разговор завершён')",null)
+            if (!disposed) page.evaluateJavascript("disarmed('Разговор завершён')",null)
             return
         }
         // Keep the walk and the foreground service. Release everything owned by this connection.
@@ -930,7 +938,8 @@ internal class LiveRuntime(private val app: GuideApp) {
             }
             cancelProbe()
             address = LiveAddress.from(mode)
-            screen!!.getPreferences(android.content.Context.MODE_PRIVATE).edit().putString("address",address.mode).apply()
+            val host = screen ?: return@runOnUiThread
+            host.getPreferences(android.content.Context.MODE_PRIVATE).edit().putString("address",address.mode).apply()
             immediate = now && !auto
             autoTour = auto
             sendGps = location && !group.enabled
@@ -1438,8 +1447,9 @@ internal class LiveRuntime(private val app: GuideApp) {
         scope.launch {
             delay(1800)
             if (id == activeId) {
-                clearAttempt()
-                if (prompt == null && pendingHistory == null && pendingPlace == null) screen?.finish()
+                // No confirmation from the renderer. Tear down the peer before
+                // offering the microphone to a new walk or M02S.
+                serviceLost()
             }
         }
     }

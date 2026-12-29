@@ -48,6 +48,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test live/odense/check.mjs
       - run: npm install --ignore-scripts --no-save playwright@1.56.1
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_walk.cjs
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_reconnect.cjs
+      - run: CHROMIUM="$(command -v google-chrome)" node live/odense/browser.cjs
+      - run: CHROMIUM="$(command -v google-chrome)" xvfb-run -a node live/odense/capture.cjs --file
