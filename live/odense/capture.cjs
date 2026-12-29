@@ -11,9 +11,9 @@ const report={source:external?'official-embed':'fixture',ok:false};
   let browser,app;
   try {
     const origin='http://127.0.0.1:'+srv.address().port;
-    browser=await chromium.launch({executablePath:process.env.CHROMIUM,headless:false,
-      args:['--auto-select-tab-capture-source-by-title=Odense Video', '--auto-select-desktop-capture-source=Odense Video']});
-    const context=await browser.newContext();
+    browser=await chromium.launchPersistentContext("",{executablePath:process.env.CHROMIUM,headless:false,
+      args:['--auto-select-tab-capture-source-by-title=Odense Video']});
+    const context=browser;
     if(!external) await context.route('**/*',r=>{
       const u=new URL(r.request().url());
       if(u.origin===origin) return r.continue();
@@ -57,6 +57,7 @@ const report={source:external?'official-embed':'fixture',ok:false};
     await app.waitForFunction(()=>!document.querySelector('#share').disabled);
     report.stage='select';
     report.title=await tab.title();
+    report.handleSupport=await tab.evaluate(()=>typeof navigator.mediaDevices.setCaptureHandleConfig);
     await app.bringToFront();
     await app.waitForTimeout(500);
     await app.click('#share');
@@ -77,6 +78,7 @@ const report={source:external?'official-embed':'fixture',ok:false};
     report.ok=true;
   }catch(e){
     report.error=e.name;report.details=e.message.slice(0,120);
+    report.capture=await app?.evaluate(()=>window.captureDiagnostic).catch(()=>null);
     report.status=await app?.locator('#status').textContent({timeout:1500}).catch(()=>null);
     if(!external) throw e;
   }finally{

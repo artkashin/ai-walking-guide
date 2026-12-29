@@ -33,6 +33,7 @@ jobs:
             capture.json
             embed.json
   kotlin-arrivals:
+    if: "!contains(github.event.head_commit.message, '[web-only]')"
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:

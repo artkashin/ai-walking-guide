@@ -149,13 +149,15 @@ $('share').onclick=async()=>{
   cleanupStream();
   try{
     stream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'browser',frameRate:{ideal:8,max:10},width:{ideal:640}},audio:false,selfBrowserSurface:'exclude',surfaceSwitching:'exclude'});
-    if(!constrain()) throw Error();
     const v=stream.getVideoTracks()[0];
+    for(let i=0;i<20 && !v.getCaptureHandle?.();i++)await new Promise(r=>setTimeout(r,100));
+    window.captureDiagnostic={surface:v.getSettings().displaySurface,handle:!!v.getCaptureHandle?.(),matches:constrain()};
+    if(!constrain()) throw Error('WrongTab');
     const lost=()=>{if(!closed)stop('Захват вкладки прекращён');else {cleanupStream();display()}};
     v.onended=lost;v.oncapturehandlechange=()=>{if(!constrain())lost()};
     $('preview').srcObject=stream;$('preview').hidden=false;canvas.hidden=true;
     report('Вкладка подтверждена. Проверьте изображение перед запуском.');
-  } catch {cleanupStream();report('Нужна вкладка «Odense Video» в Chrome с Capture Handle.')}
+  } catch(e) {cleanupStream();report('Нужна вкладка «Odense Video» в обычном окне Chrome. '+(e.message==='WrongTab'?'Вкладка не подтверждена.':e.name))}
   display();
 };
 $('source').onchange=()=>{cleanupStream();display()};
