@@ -43,6 +43,7 @@ export function server(){
     };
     if(req.headers.host!==origin.slice(7)) return send(403,'host');
     const path=req.url.split('?')[0];
+    if((path==='/config'||path==='/offer') && req.headers.referer!==origin+'/')return send(403,'dashboard only');
     if(req.method==='POST' && path==='/offer') {
       if(!enabled || used || req.headers.origin!==origin || req.headers['x-walk-ticket']!==token) return send(403,'Live disabled or already used');
       let sdp='';

@@ -56,6 +56,8 @@ test('default server has no paid path or real capture permissions',async()=>{
   try {
     const url='http://127.0.0.1:'+srv.address().port;
     assert.equal((await fetch(url+'/offer',{method:'POST'})).status,403);
+    assert.equal((await fetch(url+'/config',{headers:{referer:url+'/viewer.html'}})).status,403);
+    assert.deepEqual(await (await fetch(url+'/config',{headers:{referer:url+'/'}})).json(),{enabled:false,token:null});
     const res=await fetch(url+'/guide');
     const page=await res.text();
     assert.match(page,/parent.silentInput\(\)/);

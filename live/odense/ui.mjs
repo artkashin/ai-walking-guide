@@ -142,7 +142,7 @@ bus.onmessage=({data})=>{
 };
 $('open').onclick=()=>{
   tabReady=false;cleanupStream();display();
-  window.open('/viewer.html#'+handle,'odense-'+handle);
+  window.open('/viewer.html#'+handle,'_blank','noopener');
   report('Вернитесь сюда после загрузки ролика в новой вкладке.');
 };
 $('share').onclick=async()=>{

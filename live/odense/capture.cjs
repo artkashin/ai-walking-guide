@@ -50,7 +50,7 @@ const report={source:external?'official-embed':'fixture',ok:false};
     app.setDefaultTimeout(18000);
     await app.goto(origin);
     await app.selectOption('#source','youtube');
-    assert(await app.locator('#mode option[value=live]').isDisabled());
+    assert.equal(await app.locator('#mode').evaluate(el=>el.options[1].disabled),true);
     report.stage='open';
     const [tab]=await Promise.all([context.waitForEvent('page'),app.click('#open')]);
     await app.bringToFront();
@@ -73,7 +73,7 @@ const report={source:external?'official-embed':'fixture',ok:false};
     await tab.close();
     report.ok=true;
   }catch(e){
-    report.error=e.name;
+    report.error=e.name;report.details=e.message.slice(0,120);
     report.status=await app?.locator('#status').textContent({timeout:1500}).catch(()=>null);
     if(!external) throw e;
   }finally{
