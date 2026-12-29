@@ -85,6 +85,7 @@ class LiveStorySelectionTest {
         assertNull(step(10000L,1))
         assertNull(step(14000L,2))
         assertEquals(garden,step(18000L,5))
+        assertTrue(arrivals.confirm(garden,18000L))
         assertNull(step(51000L,5))
         assertNull(step(55000L,5))
         val fresh = LiveArrivals()

@@ -318,10 +318,40 @@ by('history').onclick=()=>Walk.history();
 by('savePlace').onclick=()=>Walk.savePlace();
 by('forget').onclick = () => { if (!current) Walk.forgetKey() };
 function tourHint(text) { by('range').textContent=text }
-function nextStop(id,raw) {
+// Do not consume a POI on selection, signaling or transcript alone. Observe
+// received audio energy while the player is running, scoped to this arrival.
+function watchArrival(s,ticket,initial=false) {
+  if(!ticket || !Walk.audibleArrival) return;
+  const watch=s.arrivalWatch={ticket,baseline:initial?0:null};
+  const check=async()=>{
+    if(!same(s)||s.arrivalWatch!==watch||s.closing) return;
+    try {
+      const stats=await s.pc.getStats();
+      let energy=null;
+      stats.forEach(r=>{
+        if(r.type==='inbound-rtp' && (r.kind||r.mediaType)==='audio' && Number.isFinite(r.totalAudioEnergy))
+          energy=(energy||0)+r.totalAudioEnergy;
+      });
+      if(!same(s)||s.arrivalWatch!==watch||s.closing) return;
+      if(energy!==null) {
+        const playing=!by('audio').paused && !by('audio').muted && by('audio').volume>0;
+        if(playing && watch.baseline!==null && energy>watch.baseline+0.000001) {
+          s.arrivalWatch=null;
+          Walk.audibleArrival(s.id,ticket);
+          return;
+        }
+        watch.baseline=energy;
+      }
+    } catch { return }
+    setTimeout(check,500);
+  };
+  check();
+}
+function nextStop(id,raw,ticket=0) {
   const s=current;
   if(!s || !same(s) || s.id!==id || !s.started) return;
   const place=JSON.parse(raw);
+  watchArrival(s,ticket);
   by('landmark').textContent=place.title;
   if(place.narration) {
     appendSearch(s,null,JSON.stringify({title:place.title,personal:place.personal,sources:place.sources,topics:place.topics}),false);
@@ -816,6 +846,7 @@ function onEvent(s, e) {
     clearTimeout(s.watch);
     s.started = true;
     Walk.connected(s.id);
+    if(s.arrivalTitle) watchArrival(s,s.ticket,true);
     inputState(s,s.lostAt==null);
     if(s.arrivalTitle && !s.heard) s.promptAt=performance.now()+6000;
     const cameraOK = s.video?.currentDirection==='sendonly';
@@ -851,7 +882,7 @@ function requestWalk(auto,immediate=false) {
   tourHint('');
   Walk.requestStart(enabled('pocket'),enabled('places'),enabled('web'),enabled('gps'),auto,immediate,by('address').value);
 }
-async function beginWalk(id,arrivalTitle='',address=by('address').value) {
+async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0) {
   if(current) return Walk.done(id,false);
   clearRecovery();
   by('standby').hidden=true;
@@ -869,7 +900,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value) {
   }
   by('addressState').textContent='';
   by('landmark').textContent=arrivalTitle;
-  const s = current = {pc,id,address,arrivalTitle,legacy:sfuEnabled && supportsSFU && legacyTransform,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
+  const s = current = {pc,id,address,arrivalTitle,ticket,legacy:sfuEnabled && supportsSFU && legacyTransform,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
   by('webStatus').textContent=enabled('web')?'Веб-поиск через ChatGPT включён':'Веб-поиск выключен';
   by('gpsStatus').textContent=gpsLabel();
   const stopPhrase=address==='free'?'Стоп Лайв':'Гид, стоп Лайв';
@@ -952,7 +983,7 @@ by('camera').onclick = async () => {
     by('preview').srcObject=stream; by('preview').hidden=false;
     by('camera').textContent='Выключить камеру';
     by('source').textContent='Передаётся звук и видео';
-    send(s,'session.instructions.append','Камера включена. Сам начни с одной интересной видимой детали, не жди вопроса.');
+    send(s,'session.instructions.append',s.address==='free'?'Камера включена. Сам начни с одной интересной видимой детали, не жди вопроса.':'Камера включена. Комментируй только по запросу.');
   } catch {
     stopTrack(track);
     if(same(s)) { disableCamera(s); statusText('Видео недоступно. Разговор продолжается.') }

@@ -10,7 +10,7 @@ import android.media.AudioManager
 import android.os.SystemClock
 import android.widget.*
 import androidx.activity.ComponentActivity
-import androidx.lifecycle.lifecycleScope
+import android.content.Context
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import java.nio.ByteBuffer
@@ -22,7 +22,9 @@ import kotlin.math.sin
 
 /** Android adapter. Only audio ingestion runs on the WebView bridge thread. */
 internal class GroupHost(
-    private val host: ComponentActivity,
+    private val app: Context,
+    private val scope: CoroutineScope,
+    private val screen: () -> ComponentActivity?,
     private val evaluate: (String) -> Unit,
     private val allowed: () -> Boolean,
     private val hot: () -> Boolean,
@@ -31,8 +33,7 @@ internal class GroupHost(
     private val notifyChange: () -> Unit,
     private val interfaces: (() -> List<Hotspot>)? = null
 ) {
-    private val scope get() = host.lifecycleScope
-    private val audioManager by lazy { host.getSystemService(AudioManager::class.java) }
+    private val audioManager by lazy { app.getSystemService(AudioManager::class.java) }
     private val routes = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(devices: Array<out AudioDeviceInfo>) {
             // Do not keep broadcasting a different microphone after a headset disconnects.
@@ -58,7 +59,7 @@ internal class GroupHost(
     var notice = ""
         private set
 
-    private val discovery = HotspotDiscovery(host)
+    private val discovery = HotspotDiscovery(app)
     private var selecting: Job? = null
     private var resumeSetup = false
     private fun snapshot() = interfaces?.let { HotspotSnapshot(it()) } ?: discovery.read()
@@ -68,6 +69,12 @@ internal class GroupHost(
         if (selecting == null) return
         resumeSetup = true
         cancelSelection()
+    }
+
+    fun windowRemoved() {
+        if (selecting != null) cancelSelection()
+        dialog?.dismiss()
+        dialog = null
     }
 
     fun hostResumed() {
@@ -117,6 +124,7 @@ internal class GroupHost(
     }
 
     fun action(action: String) {
+        val host = screen() ?: return
         when {
             action == "Stop" -> stop()
             (action == "Start" || action == "StartSfu") && !enabled && selecting == null -> {
@@ -126,7 +134,7 @@ internal class GroupHost(
             !enabled -> return
             action == "Invite" -> invite()
             action == "Test" && call == 0 && mode != "private" -> testSound()
-            action == "Test" -> Toast.makeText(host,"Проверка доступна в ожидании гида",Toast.LENGTH_SHORT).show()
+            action == "Test" -> Toast.makeText(app,"Проверка доступна в ожидании гида",Toast.LENGTH_SHORT).show()
             action == "Pause" -> pause(mode != "private")
             action == "Voice" && mode == "mixed" -> change("guide")
             action == "Voice" && mode == "guide" -> {
@@ -142,6 +150,7 @@ internal class GroupHost(
     }
 
     private fun choose() {
+        val host = screen() ?: return
         if (selecting != null || enabled) return
         if (!allowed()) return status("Дождитесь готовности Live и нажмите «Слушать группой» ещё раз.")
         val ticket = ++attempt
@@ -211,12 +220,12 @@ internal class GroupHost(
             try {
                 withContext(Dispatchers.IO) {
                     check(network in snapshot().choices) { "Hotspot changed" }
-                    val bytes = host.assets.open("group/listen.html").bufferedReader().use {
+                    val bytes = app.assets.open("group/listen.html").bufferedReader().use {
                         it.readText().replace("const sfu=false;", "const sfu=$sfu;").toByteArray()
                     }
                     val relay = if (sfu) OpusRelay(network.ip.hostAddress!!) else null
                     pending = GroupSession(network,bytes,SystemClock::elapsedRealtime,relay=relay,
-                        comparison={ host.assets.open("group/compare.html") }).start()
+                        comparison={ app.assets.open("group/compare.html") }).start()
                 }
                 if (ticket != attempt) return@launch
                 if (!allowed() || hot()) {
@@ -226,10 +235,10 @@ internal class GroupHost(
                 val server = checkNotNull(pending)
                 prepareGroup()
                 call = 0
-                diagnostics = GroupMetrics(host)
+                diagnostics = GroupMetrics(app)
                 session = server
                 pending = null
-                audioManager.registerAudioDeviceCallback(routes,android.os.Handler(host.mainLooper))
+                audioManager.registerAudioDeviceCallback(routes,android.os.Handler(app.mainLooper))
                 change("guide")
                 invite()
                 watching = scope.launch {
@@ -273,6 +282,7 @@ internal class GroupHost(
     }
 
     private fun invite() {
+        val host = screen() ?: return
         val server = session ?: return
         val url = server.url
         val code = QRCodeWriter().encode(url,BarcodeFormat.QR_CODE,600,600)
@@ -294,7 +304,7 @@ internal class GroupHost(
             .setView(ScrollView(host).apply { addView(box) })
             .setPositiveButton("Готово",null)
             .setNeutralButton("Копировать") { _,_ ->
-                if (server === session) host.getSystemService(ClipboardManager::class.java)
+                if (server === session) app.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("Группа",url))
             }.show()
     }
@@ -309,7 +319,7 @@ internal class GroupHost(
         checkSound = scope.launch {
             val file = if (relay == null) "check.pcm" else "check.opus"
             val sample = withContext(Dispatchers.IO) {
-                runCatching { host.assets.open("group/$file").use { it.readBytes() } }.getOrNull()
+                runCatching { app.assets.open("group/$file").use { it.readBytes() } }.getOrNull()
             }
             if (sample != null) {
                 val input = ByteBuffer.wrap(sample)

@@ -7,7 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 
 /** Default internet path only. The group hotspot is a separate downstream.
- * Keep the activity pulse as a fallback if Android throttles callbacks. */
+ * Keep the session pulse as a fallback if Android throttles callbacks. */
 internal class LiveNetwork(context: Context, private val changed: () -> Unit) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private val main = Handler(context.mainLooper)

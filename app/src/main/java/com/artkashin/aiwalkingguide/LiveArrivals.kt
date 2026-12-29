@@ -12,7 +12,23 @@ internal class LiveArrivals {
     private val seen = mutableSetOf<String>()
     private val visited = mutableListOf<Poi>()
 
+    private var pending: Poi? = null
     fun resetFixes() { previous = null }
+    fun abort(place: Poi? = null) {
+        // A new stop may have just been selected when we archive the previous answer.
+        if (place != null && pending != place) return
+        pending = null
+        resetFixes()
+    }
+    fun confirm(place: Poi, now: Long): Boolean {
+        if(pending != place) return false
+        pending = null
+        seen.add(place.id)
+        seen.addAll(place.aliases)
+        visited.add(place)
+        lastStart=now
+        return true
+    }
 
     fun eligible(p: Poi, excluded: Set<String>) = p.title.isNotBlank() && !GuidePolicy.administrative(p) &&
         p.id !in seen && p.id !in excluded && p.aliases.none { it in seen || it in excluded } &&
@@ -20,6 +36,7 @@ internal class LiveArrivals {
 
     fun accept(point: Position?, now: Long, goals: List<Poi>, nearby: List<Poi>, excluded: Set<String>,
                rank: (Poi) -> Int = { if (it.extract.isNotBlank() || it in goals) 3 else 0 }): Poi? {
+        if(pending != null) return null
         val stamp = point?.fixElapsedRealtimeMs
         if (point == null || stamp == null || now-stamp !in 0L..15000L || point.accuracy !in 0.1f..20f) {
             resetFixes()
@@ -39,10 +56,7 @@ internal class LiveArrivals {
             .minWithOrNull(compareByDescending<Poi> { rank(it) }
                 .thenBy { goals.indexOf(it).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }
                 .thenBy { point.distance(it.position) }) ?: return null
-        seen.add(place.id)
-        seen.addAll(place.aliases)
-        visited.add(place)
-        lastStart=now
+        pending=place
         previous=null
         return place
     }

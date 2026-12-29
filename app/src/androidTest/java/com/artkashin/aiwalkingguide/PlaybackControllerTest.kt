@@ -47,6 +47,33 @@ class PlaybackControllerTest {
         fun lateFinish(id:String)=events.complete(id)
         fun finish(){state=state.copy(phase=PlaybackPhase.COMPLETED,positionMs=5000);events.state(state);events.complete(state.id)}
     }
+    @Test fun manualPlaybackCannotStealLiveOutputOrResumeOverIt() {
+        val runner=InstrumentationRegistry.getInstrumentation()
+        runner.runOnMainSync {
+            val store=TourStore(runner.targetContext,"live-lease.db")
+            store.clear()
+            lateinit var audio: Audio
+            val guide=TourController(runner.targetContext,store) { events -> Audio(events).also { audio=it } }
+            try {
+                val item=NarrationItem("poem",null,"Проверка")
+                guide.playNarrationItem(item)
+                assertEquals(1,audio.plays)
+                guide.liveAudio(true)
+                assertEquals(PlaybackPhase.PAUSED,audio.state.phase)
+                guide.resume()
+                guide.playNarrationItem(item)
+                assertEquals(PlaybackPhase.PAUSED,audio.state.phase)
+                assertEquals(1,audio.plays)
+                guide.liveAudio(false)
+                assertEquals(PlaybackPhase.PLAYING,audio.state.phase)
+                guide.liveAudio(true)
+                guide.stopPlayback()
+                guide.liveAudio(false)
+                assertEquals(PlaybackPhase.STOPPED,audio.state.phase)
+            } finally { guide.release() }
+        }
+    }
+
     @Test fun nestedPhotoAndQuestionRestorePausedCityAndIgnoreStaleCompletion() {
         val runner=InstrumentationRegistry.getInstrumentation()
         runner.runOnMainSync {

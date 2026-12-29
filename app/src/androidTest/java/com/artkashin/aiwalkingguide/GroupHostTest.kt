@@ -3,6 +3,7 @@ package com.artkashin.aiwalkingguide
 import android.app.AlertDialog
 import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
+import androidx.lifecycle.lifecycleScope
 import com.artkashin.aiwalkingguide.group.*
 import java.net.*
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,7 +32,7 @@ class GroupHostTest {
                 }
             }
             scenario.onActivity {
-                group = GroupHost(it,{}, { true },{ false },{}, {}, {}, {
+                group = GroupHost(it.applicationContext,it.lifecycleScope,{ it },{}, { true },{ false },{}, {}, {}, {
                     reads.incrementAndGet()
                     if (live.get()) listOf(loop) else emptyList()
                 })
@@ -77,9 +78,7 @@ class GroupHostTest {
                 lateinit var web: android.webkit.WebView
                 val result = java.util.concurrent.LinkedBlockingQueue<String>()
                 scenario.onActivity {
-                    web = LiveWalkActivity::class.java.getDeclaredField("page").apply {
-                        isAccessible = true
-                    }.get(it) as android.webkit.WebView
+                    web = it.runtime.page
                 }
                 try {
                     fun read(script: String): String {
@@ -180,7 +179,7 @@ class GroupHostTest {
                 }
             }
             scenario.onActivity {
-                group = GroupHost(it,{}, { true },hot::get,{}, {}, {}, { listOf(loop) })
+                group = GroupHost(it.applicationContext,it.lifecycleScope,{ it },{}, { true },hot::get,{}, {}, {}, { listOf(loop) })
                 assertFalse(group.enabled)
                 group.action("Start")
             }

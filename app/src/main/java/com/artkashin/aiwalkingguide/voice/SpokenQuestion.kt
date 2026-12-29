@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide.voice
 
 import android.Manifest
+import com.artkashin.aiwalkingguide.m02s.CaptureGate
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
@@ -20,6 +21,12 @@ internal fun Context.canRecord() =
 
 /** One local utterance. Cancellation stops capture even if no audio arrives. */
 internal suspend fun recognizeQuestion(context: Context, listening: suspend () -> Unit): String = withContext(Dispatchers.IO) {
+    val token = Any()
+    check(CaptureGate.device.acquire(token)) { "Микрофон занят" }
+    try { recordQuestion(context, listening) } finally { CaptureGate.device.release(token) }
+}
+
+private suspend fun recordQuestion(context: Context, listening: suspend () -> Unit): String = withContext(Dispatchers.IO) {
     val audio = context.getSystemService(AudioManager::class.java)
     val model = OfflineVoiceModel(context)
     check(context.canRecord() && model.ready())

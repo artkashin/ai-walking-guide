@@ -1,5 +1,9 @@
 name: Publish verified APK
 on:
+  workflow_run:
+    workflows: ["Android APK"]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
     inputs:
       version:
@@ -15,39 +19,71 @@ on:
         required: true
         type: string
 permissions:
-  contents: write
+  contents: read
   actions: read
 jobs:
+  # Only the explicit release commit may publish automatically. Ordinary pushes
+  # and manual builds still require the regular two-run dispatch below.
+  signed-update:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/android.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha &&
+      github.event.workflow_run.head_commit.message == 'Release AI Walking Guide 0.5.1'
+    uses: ./.github/workflows/android-ui.yml
+    with:
+      previous_run: '52569291321'
+      next_run: ${{ format('{0}', github.event.workflow_run.id) }}
   publish:
+    needs: signed-update
+    if: >-
+      always() && !cancelled() &&
+      (github.event_name == 'workflow_dispatch' || needs.signed-update.result == 'success')
+    permissions:
+      contents: write
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RELEASE_VERSION: ${{ inputs.version }}
-      RELEASE_BUILD_RUN: ${{ inputs.build_run }}
+      RELEASE_VERSION: ${{ github.event_name == 'workflow_run' && '0.5.1' || inputs.version }}
+      RELEASE_BUILD_RUN: ${{ github.event.workflow_run.id || inputs.build_run }}
       RELEASE_TEST_RUN: ${{ inputs.test_run }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Validate inputs and successful main-branch runs
         shell: bash
         run: |
           [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$RELEASE_BUILD_RUN" =~ ^[0-9]+$ ]]
-          [[ "$RELEASE_TEST_RUN" =~ ^[0-9]+$ ]]
           gh api "repos/$GH_REPO/actions/runs/$RELEASE_BUILD_RUN" > build-run.json
-          gh api "repos/$GH_REPO/actions/runs/$RELEASE_TEST_RUN" > test-run.json
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$RELEASE_TEST_RUN" =~ ^[0-9]+$ ]]
+            gh api "repos/$GH_REPO/actions/runs/$RELEASE_TEST_RUN" > test-run.json
+          fi
           python3 - <<'PY'
           import json, os
-          b=json.load(open('build-run.json')); t=json.load(open('test-run.json'))
-          assert b['conclusion']==t['conclusion']=='success'
-          assert b['head_sha']==t['head_sha']
-          assert b['head_branch']==t['head_branch']=='main'
+          b=json.load(open('build-run.json'))
+          assert b['conclusion']=='success' and b['head_branch']=='main'
           assert b['event'] in ('push','workflow_dispatch')
-          assert t['event']=='workflow_dispatch'
-          assert b['head_repository']['full_name']==t['head_repository']['full_name']==os.environ['GH_REPO']
+          assert b['head_repository']['full_name']==os.environ['GH_REPO']
           assert b['path']=='.github/workflows/android.yml'
-          assert t['path']=='.github/workflows/android-ui.yml'
+          if os.environ['GITHUB_EVENT_NAME']=='workflow_dispatch':
+              t=json.load(open('test-run.json'))
+              assert t['conclusion']=='success' and t['head_branch']=='main'
+              assert t['event']=='workflow_dispatch'
+              assert t['head_repository']['full_name']==os.environ['GH_REPO']
+              assert t['path']=='.github/workflows/android-ui.yml'
+              assert t['head_sha']==b['head_sha']
+          else:
+              assert b['head_sha']==os.environ['GITHUB_SHA'] and b['event']=='push'
+              assert b['head_commit']['message']=='Release AI Walking Guide 0.5.1'
           with open(os.environ['GITHUB_ENV'],'a') as f: f.write('RELEASE_TARGET_SHA='+b['head_sha']+'\n')
           PY
       - name: Download and verify tested APK
@@ -56,6 +92,7 @@ jobs:
           RELEASE_ARTIFACT_NAME=$(gh api "repos/$GH_REPO/actions/runs/$RELEASE_BUILD_RUN/artifacts" --jq '.artifacts[] | select(.name | startswith("ai-walking-guide-phone-")) | .name')
           [[ "$RELEASE_ARTIFACT_NAME" =~ ^ai-walking-guide-phone-[0-9]+$ ]]
           gh run download "$RELEASE_BUILD_RUN" --name "$RELEASE_ARTIFACT_NAME" --dir package
+          grep -Fx "Signer #1 certificate SHA-256 digest: 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116" package/CERTIFICATE.txt
           test -s package/CERTIFICATE.txt || { echo "Missing permanent signing certificate report"; exit 1; }
           EXPECTED_APK_SHA=$(awk '{print $1}' package/SHA256SUMS)
           APK_NAME="AI-Walking-Guide-$RELEASE_VERSION-build-${RELEASE_ARTIFACT_NAME##*-}.apk"

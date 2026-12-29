@@ -56,6 +56,43 @@ class TourStoreTest {
         context.deleteDatabase(name)
     }
 
+    @Test fun releaseAfterRekeyDoesNotResurrectOldReservation() {
+        TourStore(context,"alias-release.db").use { db ->
+            db.clear()
+            val walk = db.session()
+            val original = db.resolve(poi("wiki:da:123"))
+            assertTrue(db.reserve(walk,original))
+            val canonical=db.resolve(original.copy(id="wd:Q456",aliases=setOf(original.id)))
+            db.releaseReservation(walk,original)
+            val again=db.resolve(canonical)
+            assertTrue(db.excluded(walk).isEmpty())
+            assertTrue(db.heardLive(walk,again))
+            db.state(walk,again,NarrationState.COMPLETED)
+            assertFalse(db.reserve(walk,original))
+            assertEquals(listOf("COMPLETED"),db.history(walk).map { it.second })
+        }
+    }
+
+    @Test fun legacyDuplicatesRetainTerminalEvidenceAndRemainWalkScoped() {
+        val name = "alias-legacy.db"
+        context.deleteDatabase(name)
+        TourStore(context,name).use { store ->
+            val db=store.writableDatabase
+            db.execSQL("INSERT INTO alias VALUES('a','c')")
+            for((walk,alias,target) in listOf(Triple("w1","COMPLETED","RESERVED"),Triple("w2","RESERVED","SKIPPED"))) {
+                db.execSQL("INSERT INTO memory VALUES(?,'a',?,'title')",arrayOf(walk,alias))
+                db.execSQL("INSERT INTO memory VALUES(?,'c',?,'title')",arrayOf(walk,target))
+            }
+            db.version=8
+        }
+        TourStore(context,name).use { db ->
+            assertEquals(listOf("COMPLETED"),db.history("w1").map { it.second })
+            assertEquals(listOf("SKIPPED"),db.history("w2").map { it.second })
+            assertEquals(setOf("c"),db.excluded("w1"))
+        }
+        context.deleteDatabase(name)
+    }
+
     @Test fun concurrentReservationsSelectOneNarration() {
         val store=TourStore(context);store.clear();val session=store.session()
         val results=Collections.synchronizedList(mutableListOf<Boolean>())

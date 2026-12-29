@@ -57,13 +57,30 @@ class LiveSessionTest {
             listOf(museum,museum.copy(id="alias",title="Museum",aliases=emptySet())),emptySet())
         assertNull(step(10000))
         assertEquals(park,step(14000))
+        assertTrue(a.confirm(park,14000))
         a.resetFixes()
         assertNull(step(18000))
         assertNull(step(22000))
         assertNull(step(46000))
         assertEquals(museum,step(50000))
+        a.abort(park) // late archival of the preceding discussion
+        assertTrue(a.confirm(museum,50000))
         assertNull(step(85000))
         assertNull(step(89000))
+    }
+
+    @Test fun failedOpeningDoesNotConsumePlaceOrCooldown() {
+        val arrivals = LiveArrivals()
+        fun step(t:Long) = arrivals.accept(here.copy(fixElapsedRealtimeMs=t),t,listOf(museum),emptyList(),emptySet())
+        assertNull(step(10000))
+        assertEquals(museum,step(14000))
+        arrivals.abort()
+        assertFalse(arrivals.confirm(museum,15000))
+        assertNull(step(17000))
+        assertEquals(museum,step(21000))
+        assertTrue(arrivals.confirm(museum,22000))
+        assertFalse(arrivals.eligible(museum, emptySet()))
+        assertFalse(arrivals.confirm(museum,23000))
     }
 
     @Test fun excludedAliasesDoNotTrigger() {
