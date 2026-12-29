@@ -24,13 +24,7 @@ jobs:
       - run: CHROMIUM="$(command -v google-chrome)" node live/odense/browser.cjs
       - run: CHROMIUM="$(command -v google-chrome)" xvfb-run -a node live/odense/capture.cjs
       - name: Check HTML5 clock with a generated silent test pattern
-        run: |
-          if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get -qq update
-            sudo apt-get -qq install -y --no-install-recommends ffmpeg
-          fi
-          ffmpeg -loglevel error -f lavfi -i testsrc2=s=96x64:r=2:d=2565 -an -c:v libvpx -deadline realtime -g 4 test-pattern.webm
-          CHROMIUM="$(command -v google-chrome)" xvfb-run -a node live/odense/capture.cjs --file
+        run: CHROMIUM="$(command -v google-chrome)" xvfb-run -a node live/odense/capture.cjs --file
       - name: Optional official player probe with no storage of frames
         if: always() && contains(github.event.head_commit.message, '[check-embed]')
         run: CHROMIUM="$(command -v google-chrome)" xvfb-run -a node live/odense/capture.cjs --embed

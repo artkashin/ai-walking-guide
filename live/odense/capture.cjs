@@ -54,7 +54,7 @@ const report={source:external?'official-embed':local?'local-test-pattern':'fixtu
     assert.equal(await app.locator('#mode').evaluate(el=>el.options[1].disabled),true);
     report.stage='open';
     const [tab]=await Promise.all([context.waitForEvent('page'),app.click('#open')]);
-    if(local)await tab.locator('input[type=file]').setInputFiles('test-pattern.webm');
+    if(local)await tab.locator('input[type=file]').setInputFiles(__dirname+'/test-pattern.webm');
     await app.bringToFront();
     await app.waitForFunction(()=>!document.querySelector('#share').disabled);
     report.stage='select';
