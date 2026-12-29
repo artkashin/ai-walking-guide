@@ -18,6 +18,9 @@ jobs:
           node-version: '22'
       - run: node --test live/odense/check.mjs
       - run: npm install --ignore-scripts --no-save playwright@1.56.1
+      - name: Check alternative chaptered Odense recordings
+        if: contains(github.event.head_commit.message, '[select-source]')
+        run: CHROMIUM="$(command -v google-chrome)" xvfb-run -a node live/odense/availability.cjs
       - run: CHROMIUM="$(command -v google-chrome)" node live/odense/browser.cjs
       - run: CHROMIUM="$(command -v google-chrome)" xvfb-run -a node live/odense/capture.cjs
       - name: Optional official player probe with no storage of frames
@@ -32,6 +35,7 @@ jobs:
             odense-loopback.png
             capture.json
             embed.json
+            availability.json
   kotlin-arrivals:
     if: "!contains(github.event.head_commit.message, '[web-only]')"
     runs-on: ubuntu-latest
