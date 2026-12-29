@@ -115,14 +115,14 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         micOnly=testButton(box,Mode.HFP_ONLY,WHITE);
         hfpPhoto=testButton(box,Mode.HFP_PHOTO,WHITE);
         narrow=new CheckBox(this);
-        narrow.setText("Если звука нет, попробовать 8 кГц вместо 16");
+        narrow.setText("Начать сразу с 8 кГц вместо 16");
         narrow.setTextColor(GREY);
         box.addView(narrow,-1,-2);
         line(box,"С микрофоном телефона",16,WHITE);
         phonePhoto=testButton(box,Mode.PHONE_PHOTO,WHITE);
         stop=button(row(box),"Стоп",0xffffaa8b,()->finishVideo("Остановлено вручную"));
         level=line(box,"Микрофон выключен",15,MINT);
-        line(box,"Для видео подтвердите запрос Android и ждите до 30 с. Говорите во время теста микрофона. Гид не сохраняет звук и кадры на диск. Очки могут сохранить фото.",13,GREY);
+        line(box,"Для видео ждите до 30 с. Подтвердите запрос Android, только если он появится. Говорите во время теста микрофона. Гид не сохраняет звук и кадры на диск. Очки могут сохранить фото.",13,GREY);
         FrameLayout screen=new FrameLayout(this) {
             @Override protected void onMeasure(int w,int height) {
                 super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*3/4,MeasureSpec.EXACTLY));
@@ -147,7 +147,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         counter.setPadding(dp(6),dp(6),dp(6),dp(6)); box.addView(screen,-1,-2);
         line(box,"При нагреве остановите тест. Если камера осталась включённой, выключите очки.",13,GREY);
         button(row(box),"Скопировать журнал",GREY,()->{
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("M02S","Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL+" · M02S 0.3\n"+String.join("\n",records)));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("M02S","Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL+" · M02S 0.4\n"+String.join("\n",records)));
             Toast.makeText(this,"Журнал скопирован",Toast.LENGTH_SHORT).show();
         });
         details=button(row(box),"Показать технический журнал",GREY,()->{});
@@ -155,7 +155,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         log.setVisibility(View.GONE);
         details.setOnClickListener(v->showDetails(log.getVisibility()!=View.VISIBLE));
         setContentView(scroll);
-        note("Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL+" · M02S 0.3");
+        note("Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL+" · M02S 0.4");
         refresh();
     }
     private void showDetails(boolean show) {
@@ -186,7 +186,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         records.addLast((SystemClock.elapsedRealtime()-created)/1000+" с  "+s);
         List<String> copy=new ArrayList<>(records); Collections.reverse(copy);
         log.setText(String.join("\n",copy));
-        if(!s.startsWith("Датчик") && !s.startsWith("Android ") && !s.startsWith("BLE") &&
+        if(!s.startsWith("Адрес ·") && !s.startsWith("Датчик") && !s.startsWith("Android ") && !s.startsWith("BLE") &&
             !s.startsWith("Прошивка") && !s.startsWith("Плата") && !s.startsWith("Заряд") &&
             !s.contains("PCM") && !s.startsWith("RTSP")) status.setText(s);
     }
@@ -355,7 +355,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         scroll.post(()->{ if(mode==requested) scroll.smoothScrollTo(0,Math.max(0,stop.getTop()+((View)stop.getParent()).getTop()-dp(8))); });
         refresh();
         if(mode==Mode.RTSP) { startVideo(); return; }
-        progress("Говорите вслух · проверяю микрофон до 9 с");
+        progress("Говорите вслух · проверяю микрофон");
         meter("Подключаю звук…");
         boolean hfp=mode!=Mode.PHONE_PHOTO;
         int rate=hfp && narrow.isChecked()?8000:16000;

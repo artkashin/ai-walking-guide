@@ -21,6 +21,14 @@ final class MicStats {
                 && runSamples>=1200L*perMs && runActive>=100L*perMs
                 && runSamples>=(last-runStart-120)*perMs;
     }
+    // Separate stalled delivery from ordinary silence. With the latter, Android
+    // keeps supplying buffers on schedule even in a quiet room.
+    synchronized boolean sparseZeros() {
+        return samples>0 && samples<=200L*perMs && maxZeros==samples && worst>1400;
+    }
+    synchronized boolean retryNarrowband(boolean glasses,boolean startedCamera) {
+        return glasses && !startedCamera && perMs==16 && sparseZeros();
+    }
     synchronized boolean hasSignal() { return active>=100L*perMs; }
     synchronized int add(short[] buf,int n,long now) {
         if(samples>0) {

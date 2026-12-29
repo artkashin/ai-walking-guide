@@ -3,6 +3,7 @@ package com.artkashin.aiwalkingguide.m02s;
 import org.junit.Test;
 import static org.junit.Assert.*;
 import java.util.Arrays;
+import java.net.InetAddress;
 
 public class ProbeTest {
     @Test public void delayedAndDuplicateBlocks() {
@@ -101,5 +102,59 @@ public class ProbeTest {
             assertFalse(CameraAddress.usable(local,24,java.net.InetAddress.getByName(bad)));
         assertFalse(CameraAddress.usable(local,28,java.net.InetAddress.getByName("192.168.49.182")));
         assertTrue(CameraAddress.usable(local,28,java.net.InetAddress.getByName("192.168.49.9")));
+    }
+
+    @Test public void groupSelectionAndIpLookupUseTheSamePeer() {
+        assertTrue(CameraAddress.sameClient("ab","AB",false,2));
+        assertTrue(CameraAddress.sameClient("discovered","connected",true,1));
+        assertFalse(CameraAddress.sameClient("discovered","other",false,1));
+        assertFalse(CameraAddress.sameClient("discovered","other",true,2));
+        assertFalse(CameraAddress.sameClient(null,"other",true,1));
+    }
+
+    @Test public void eventCanPrecedeLocalIpAndSurviveEmptyPoll() throws Exception {
+        CameraAddress lease=new CameraAddress();
+        InetAddress local=InetAddress.getByName("192.168.49.1");
+        InetAddress client=InetAddress.getByName("192.168.49.182");
+        lease.remember("A","p2p0","GLASSES",client);
+        lease.remember("A","p2p0","GLASSES",null);
+        InetAddress event=lease.lookup("A","p2p0","glasses");
+        assertTrue(CameraAddress.choose(null,24,null,event,null)==null);
+        assertEquals(client,CameraAddress.choose(local,24,null,event,null));
+        assertTrue(lease.lookup("B","p2p0","GLASSES")==null);
+        assertTrue(lease.lookup("A","p2p1","GLASSES")==null);
+        assertTrue(lease.lookup("A","p2p0","OTHER")==null);
+        assertTrue(new CameraAddress().lookup("A","p2p0","GLASSES")==null);
+    }
+
+    @Test public void noAddressMeansNoSocketAndNoGuessing() throws Exception {
+        InetAddress local=InetAddress.getByName("192.168.49.1");
+        InetAddress outside=InetAddress.getByName("192.168.48.5");
+        InetAddress client=InetAddress.getByName("192.168.49.5");
+        assertTrue(CameraAddress.choose(local,24,null,null,null)==null);
+        assertTrue(CameraAddress.choose(local,24,local,outside,null)==null);
+        assertEquals(client,CameraAddress.choose(local,24,local,outside,client));
+        assertEquals(client,CameraAddress.choose(local,24,client,null,null));
+    }
+
+    @Test public void sparseZeroFallbackIsOnlyFor16kGlassesBeforeCamera() {
+        for(int gap:new int[]{2083,2084,2085}) {
+            MicStats wide=new MicStats(16000);
+            MicStats narrow=new MicStats(8000);
+            for(int i=0;i<4;i++) {
+                wide.add(new short[320],320,i*gap);
+                narrow.add(new short[160],160,i*gap);
+            }
+            assertTrue(wide.sparseZeros());
+            assertTrue(wide.retryNarrowband(true,false));
+            assertFalse(wide.retryNarrowband(false,false));
+            assertFalse(wide.retryNarrowband(true,true));
+            assertFalse(narrow.retryNarrowband(true,false));
+            assertFalse(wide.ready(3L*gap));
+            assertFalse(narrow.ready(3L*gap));
+        }
+        MicStats quiet=new MicStats(16000);
+        for(int i=0;i<200;i++) quiet.add(new short[320],320,i*20);
+        assertFalse(quiet.retryNarrowband(true,false));
     }
 }

@@ -20,8 +20,8 @@ final class MicProbe {
     private final Listener listener;
     private final boolean hfp;
     private final String mac;
-    private final MicStats stats;
-    private final int rate;
+    private MicStats stats;
+    private int rate;
     private volatile MicStats camera, after;
     void cameraStarted() { camera=new MicStats(rate); }
     void imageReady() { after=new MicStats(rate); }
@@ -111,6 +111,7 @@ final class MicProbe {
         long now=SystemClock.elapsedRealtime();
         if(!confirmed && now-started>9000) {
             if(!routed) listener.failed("Нет звука с выбранного микрофона за 9 с");
+            else if(stats.sparseZeros()) listener.failed("Микрофон передаёт редкие пустые блоки · "+rate/1000+" кГц");
             else if(now-lastRead>1400) listener.failed("Звук с выбранного микрофона перестал поступать");
             else if(!stats.hasSignal()) listener.failed("Нет сигнала выше −60 dBFS за 9 с · говорите во время теста");
             else listener.failed("Звук с микрофона прерывается");
@@ -132,6 +133,7 @@ final class MicProbe {
     }
     private void post(Runnable action) { ui.post(()->{ if(!closed) action.run(); }); }
     private void read() {
+        boolean retry=false;
         AudioRecord recorder=null;
         try {
             int channel=AudioFormat.CHANNEL_IN_MONO, pcm=AudioFormat.ENCODING_PCM_16BIT;
@@ -175,6 +177,10 @@ final class MicProbe {
                 lastRead=now;
                 routed=true;
                 high=Math.max(high,stats.add(buf,n,now));
+                if(stats.retryNarrowband(hfp,confirmed)) {
+                    retry=true;
+                    break;
+                }
                 MicStats part=after!=null?after:camera;
                 if(part!=null) part.add(buf,n,now);
                 if(now>=nextUpdate) {
@@ -194,6 +200,19 @@ final class MicProbe {
         } finally {
             if(recorder!=null) recorder.release();
         }
+        // Recreate only the recorder, after releasing the old one. Keep the SCO
+        // device, privacy checks and capture token. close() cancels this callback.
+        if(retry) post(()->{
+            if(confirmed || !stats.retryNarrowband(hfp,false)) return;
+            listener.note("16 кГц · "+stats.summary());
+            listener.note("Звук прерывается · проверяю микрофон очков на 8 кГц");
+            rate=8000;
+            stats=new MicStats(rate);
+            lastRead=0;
+            routed=false;
+            started=SystemClock.elapsedRealtime();
+            awaitRoute();
+        });
     }
     @android.annotation.TargetApi(29)
     private static String recordingInfo(AudioRecord recorder) {

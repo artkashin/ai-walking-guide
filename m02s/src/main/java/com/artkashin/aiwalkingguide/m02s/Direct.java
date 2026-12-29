@@ -1,7 +1,10 @@
 package com.artkashin.aiwalkingguide.m02s;
 
 import android.annotation.SuppressLint;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.wifi.WpsInfo;
 import android.net.wifi.p2p.*;
 import android.os.*;
@@ -29,6 +32,27 @@ final class Direct {
     private String peer;
     private InetAddress remote, ownerIp;
     private boolean ownerQuery, rejected, ipEvent, lookupUnavailable;
+    private boolean addressSeen, hasLocal, heardGroup;
+    private String previousState="";
+    private final CameraAddress lease=new CameraAddress();
+    private Context registration;
+    private final BroadcastReceiver changes=new BroadcastReceiver() {
+        @Override public void onReceive(Context context,Intent intent) {
+            if(Build.VERSION.SDK_INT<35 || closed || attempted || peer==null
+                    || !WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION.equals(intent.getAction())) return;
+            WifiP2pGroup group=intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_GROUP,WifiP2pGroup.class);
+            if(group==null || !group.isGroupOwner()) return;
+            WifiP2pDevice client=selectedClient(group);
+            if(client==null) return;
+            heardGroup=true;
+            InetAddress ip=clientIp(client);
+            lease.remember(group.getNetworkName(),group.getInterface(),client.deviceAddress,ip);
+            ui.note("Android · обновление группы · "+family(ip));
+            // An event alone never starts a socket. Check live group membership too.
+            try { manager.requestGroupInfo(channel,Direct.this::checkGroup); }
+            catch(RuntimeException ignored) { /* periodic refresh is still active */ }
+        }
+    };
     private long started, first, last;
     private volatile Rtsp client;
 
@@ -42,6 +66,13 @@ final class Direct {
         if(manager==null) { end("Wi-Fi Direct недоступен"); return; }
         channel=manager.initialize(context,Looper.getMainLooper(),()->end("Канал Wi-Fi Direct закрыт"));
         if(channel==null) { end("Нет канала Wi-Fi Direct"); return; }
+        if(Build.VERSION.SDK_INT>=35) {
+            try {
+                context.registerReceiver(changes,new IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION),
+                        Context.RECEIVER_NOT_EXPORTED);
+                registration=context;
+            } catch(RuntimeException ignored) { ui.note("События группы недоступны · проверяю через опрос"); }
+        }
         started=SystemClock.elapsedRealtime();
         h.postDelayed(this::watch,1000);
         manager.requestGroupInfo(channel,group->{
@@ -68,9 +99,15 @@ final class Direct {
         if(closed) return;
         long now=SystemClock.elapsedRealtime();
         if(first==0 && now-started>=30000) {
+            if(connected && !attempted) {
+                ui.note("Адрес · событие Android "+(heardGroup?"есть":"нет")+" · сообщение очков 08 "+
+                    (ipEvent?"есть":"нет")+" · локальный IPv4 "+(hasLocal?"есть":"нет"));
+            }
             end(!connected ? "Нет группы Wi-Fi Direct за 30 с" : attempted ? "Нет первого кадра" :
-                rejected ? "IP камеры не подходит для этой группы Wi-Fi Direct" :
-                "Группа создана, но адрес камеры недоступен"); return;
+                !hasLocal ? "У телефона нет адреса IPv4 в группе Wi-Fi Direct" :
+                rejected ? "Адрес камеры вне сети Wi-Fi Direct" :
+                addressSeen ? "У камеры нет подходящего адреса IPv4" :
+                "Сеть подключена. Адрес камеры не получен."); return;
         }
         if(first!=0 && now-last>5000) { end("Видео остановилось"); return; }
         if(first!=0 && now-first>=20000) { end("Тест завершён · 20 с видео"); return; }
@@ -94,8 +131,8 @@ final class Direct {
                     peer=d.deviceAddress;
                     WifiP2pConfig config=new WifiP2pConfig();
                     config.deviceAddress=peer; config.wps.setup=WpsInfo.PBC; config.groupOwnerIntent=15;
-                    ui.progress("Подтвердите запрос Android, если он появится");
-                    ui.note("Очки найдены · подтвердите подключение Android");
+                    ui.progress("Подключаю очки по Wi-Fi Direct");
+                    ui.note("Очки найдены · ожидаю соединение по Wi-Fi Direct");
                     manager.connect(channel,config,new WifiP2pManager.ActionListener() {
                         public void onFailure(int n) { end("Соединение Wi-Fi Direct · код "+n); }
                         public void onSuccess() {}
@@ -103,52 +140,66 @@ final class Direct {
                     break;
                 }
             });
-            else manager.requestGroupInfo(channel,g->{
-                if(closed || attempted || !ours(g)) return;
-                if(!connected) {
-                    connected=true;
-                    ui.progress("Соединение есть · жду адрес камеры");
-                    ui.note("Wi-Fi Direct подключён · владелец группы — "+
-                        (g.isGroupOwner()?"телефон":"очки")+" · жду адрес камеры");
-                }
-                InetAddress systemIp=fromSystem(g);
-                if((remote==null && systemIp==null) || g.getInterface()==null) return;
-                try {
-                    NetworkInterface net=NetworkInterface.getByName(g.getInterface());
-                    if(net==null) return;
-                    for(InterfaceAddress iface:net.getInterfaceAddresses()) {
-                        InetAddress local=iface.getAddress();
-                        if(!(local instanceof Inet4Address)) continue;
-                        int prefix=iface.getNetworkPrefixLength();
-                        boolean system=CameraAddress.usable(local,prefix,systemIp);
-                        if(!system && !CameraAddress.usable(local,prefix,remote)) {
-                            if(!rejected) ui.note("Проверяю адрес камеры · жду совпадения подсети Wi-Fi Direct");
-                            rejected=true;
-                            continue;
-                        }
-                        if(system) remote=systemIp;
-                        attempted=true;
-                        ui.progress("Адрес получен · жду видео");
-                        ui.note("Адрес камеры получен через "+(system?"Android":"Bluetooth")+" · подключаю видео");
-                        new Thread(()->play(local),"m02s-rtsp").start();
-                        break;
-                    }
-                } catch(SocketException e) { end("Нет интерфейса Wi-Fi Direct"); }
-            });
+            else manager.requestGroupInfo(channel,this::checkGroup);
             h.postDelayed(this::poll,800);
         } catch(RuntimeException e) { end("Wi-Fi Direct · "+e.getClass().getSimpleName()); }
     }
-    private InetAddress fromSystem(WifiP2pGroup g) {
+    private WifiP2pDevice selectedClient(WifiP2pGroup g) {
+        Collection<WifiP2pDevice> clients=g.getClientList();
+        for(WifiP2pDevice d:clients)
+            if(CameraAddress.sameClient(peer,d.deviceAddress,matches(d),clients.size())) return d;
+        return null;
+    }
+    private InetAddress clientIp(WifiP2pDevice d) {
+        if(Build.VERSION.SDK_INT<35 || d==null) return null;
+        try { return d.getIpAddress(); }
+        catch(RuntimeException ignored) { return null; }
+    }
+    private static String family(InetAddress ip) {
+        return ip==null?"без адреса":ip instanceof Inet4Address?"IPv4":"IPv6";
+    }
+    private void checkGroup(WifiP2pGroup g) {
+        if(closed || attempted || !ours(g)) return;
+        if(!connected) {
+            connected=true;
+            ui.progress("Соединение есть · жду адрес камеры");
+            ui.note("Wi-Fi Direct подключён · владелец группы — "+
+                (g.isGroupOwner()?"телефон":"очки")+" · жду адрес камеры");
+        }
+        WifiP2pDevice client=g.isGroupOwner()?selectedClient(g):null;
+        String iface=g.getInterface();
+        InetAddress systemIp=g.isGroupOwner()?clientIp(client):ownerAddress();
+        InetAddress notified=client==null?null:lease.lookup(g.getNetworkName(),iface,client.deviceAddress);
+        addressSeen|=systemIp!=null || notified!=null || remote!=null;
+        boolean localV4=false;
+        try {
+            NetworkInterface net=iface==null?null:NetworkInterface.getByName(iface);
+            if(net!=null) for(InterfaceAddress row:net.getInterfaceAddresses()) {
+                InetAddress local=row.getAddress();
+                if(!(local instanceof Inet4Address)) continue;
+                hasLocal=localV4=true;
+                InetAddress chosen=CameraAddress.choose(local,row.getNetworkPrefixLength(),systemIp,notified,remote);
+                if(chosen==null) {
+                    rejected|=systemIp instanceof Inet4Address || notified!=null || remote!=null;
+                    continue;
+                }
+                String via=chosen==systemIp?"опрос Android":chosen==notified?"событие Android":"Bluetooth";
+                remote=chosen;
+                attempted=true;
+                ui.progress("Адрес получен · жду видео");
+                ui.note("Адрес камеры получен · "+via+" · подключаю видео");
+                new Thread(()->play(local),"m02s-rtsp").start();
+                return;
+            }
+        } catch(SocketException|SecurityException ex) { end("Нет доступа к интерфейсу Wi-Fi Direct"); return; }
+        String state="Адрес · телефон "+(localV4?"IPv4":"без IPv4")+" · клиент "+
+            (client==null?"владелец":peer.equalsIgnoreCase(client.deviceAddress)?"найден по адресу":"найден по имени")+
+            " · опрос "+family(systemIp)+" · событие "+family(notified)+" · Bluetooth "+family(remote);
+        if(!state.equals(previousState)) { previousState=state; ui.note(state); }
+    }
+    private InetAddress ownerAddress() {
         if(lookupUnavailable) return null;
         try {
-            if(g.isGroupOwner()) {
-                if(Build.VERSION.SDK_INT>=35) {
-                    for(WifiP2pDevice d:g.getClientList()) {
-                        if(peer.equalsIgnoreCase(d.deviceAddress)) return d.getIpAddress();
-                    }
-                }
-                return null;
-            }
             // ours(g) has already matched the owner to the selected peer.
             if(ownerIp==null && !ownerQuery) {
                 ownerQuery=true;
@@ -168,8 +219,7 @@ final class Direct {
     private boolean ours(WifiP2pGroup g) {
         if(g==null || peer==null) return false;
         if(!g.isGroupOwner()) return g.getOwner()!=null && peer.equalsIgnoreCase(g.getOwner().deviceAddress);
-        for(WifiP2pDevice d:g.getClientList()) if(peer.equalsIgnoreCase(d.deviceAddress) || matches(d)) return true;
-        return false;
+        return selectedClient(g)!=null;
     }
     void event(int kind,byte[] p) {
         if(closed || !sent || p.length<2) return;
@@ -225,6 +275,10 @@ final class Direct {
     void close() {
         if(closed) return;
         closed=true; h.removeCallbacksAndMessages(null);
+        if(registration!=null) {
+            try { registration.unregisterReceiver(changes); } catch(IllegalArgumentException ignored) {}
+            registration=null;
+        }
         if(sent) ble.stop();
         Rtsp r=client;
         if(r!=null) r.close();
