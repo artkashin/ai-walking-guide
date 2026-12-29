@@ -6,13 +6,33 @@ import java.util.Locale;
 final class MicStats {
     private long samples, last, worst, zeros, maxZeros, active;
     private int stalls, peak;
-    static final int RATE=16000;
+    private final int perMs;
+    private long runStart, runSamples, runActive;
+
+    MicStats() { this(16000); }
+    MicStats(int rate) {
+        if(rate!=8000 && rate!=16000) throw new IllegalArgumentException("PCM rate");
+        perMs=rate/1000;
+    }
+    // A selected SCO input can deliver sparse zero buffers. Require both a
+    // real-time interval and audio in this run, independent of previous runs.
+    synchronized boolean ready(long now) {
+        return samples>0 && now>=last && now-last<=120 && last-runStart>=1200
+                && runSamples>=1200L*perMs && runActive>=100L*perMs
+                && runSamples>=(last-runStart-120)*perMs;
+    }
+    synchronized boolean hasSignal() { return active>=100L*perMs; }
     synchronized int add(short[] buf,int n,long now) {
         if(samples>0) {
             long delta=now-last;
             worst=Math.max(worst,delta);
             if(delta>120) stalls++;
         }
+        if(samples==0 || now-last>120 || now<last) {
+            runStart=now;
+            runSamples=runActive=0;
+        }
+        runSamples+=n;
         last=now;
         samples+=n;
         long energy=0;
@@ -24,7 +44,7 @@ final class MicStats {
         }
         int rms=(int)Math.sqrt((double)energy/n);
         peak=Math.max(peak,rms);
-        if(rms>32) active+=n;
+        if(rms>32) { active+=n; runActive+=n; }
         return db(rms);
     }
     private static int db(int rms) {
@@ -32,6 +52,6 @@ final class MicStats {
     }
     synchronized String summary() {
         return String.format(Locale.ROOT,"PCM %d мс · сигнал > −60 dBFS %d мс · пик RMS %d dBFS · паузы чтения >120 мс %d (макс. интервал %d мс) · нули до %d мс",
-            samples/16,active/16,db(peak),stalls,worst,maxZeros/16);
+            samples/perMs,active/perMs,db(peak),stalls,worst,maxZeros/perMs);
     }
 }

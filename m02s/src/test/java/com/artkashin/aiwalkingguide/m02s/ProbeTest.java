@@ -48,4 +48,58 @@ public class ProbeTest {
         assertTrue(text.contains("нули до 40 мс"));
         assertTrue(text.contains(">120 мс 1"));
     }
+
+    @Test public void sparseScoSilenceCannotArmCamera() {
+        for(int gap:new int[]{2074,2077,2079}) {
+            MicStats data=new MicStats();
+            short[] frame=new short[320];
+            data.add(frame,320,0);
+            data.add(frame,320,gap);
+            assertFalse(data.ready(gap));
+            assertTrue(data.summary().contains("PCM 40 мс"));
+            assertTrue(data.summary().contains("нули до 40 мс"));
+        }
+    }
+
+    @Test public void signalAndContinuousSamplesAreBothRequiredAtEitherRate() {
+        for(int rate:new int[]{8000,16000}) {
+            MicStats data=new MicStats(rate);
+            short[] frame=new short[rate/50];
+            for(int i=0;i<80;i++) data.add(frame,frame.length,i*20);
+            assertFalse(data.ready(1580));
+            Arrays.fill(frame,(short)1200);
+            // After a stall the previous data cannot count towards readiness.
+            data.add(frame,frame.length,2000);
+            assertFalse(data.ready(2000));
+            for(int i=1;i<=60;i++) data.add(frame,frame.length,2000+i*20);
+            assertTrue(data.ready(3200));
+            assertTrue(data.summary().contains("сигнал > −60 dBFS 1220 мс"));
+            assertFalse(data.ready(3330));
+            data.add(frame,frame.length,3330);
+            assertFalse(data.ready(3330));
+        }
+    }
+
+    @Test public void fewActiveBuffersOrBulkDeliveryDoNotArmCamera() {
+        short[] frame=new short[320];
+        Arrays.fill(frame,(short)1100);
+        MicStats sparse=new MicStats(), burst=new MicStats();
+        for(int i=0;i<65;i++) {
+            sparse.add(frame,10,i*20);
+            burst.add(frame,320,100);
+        }
+        assertFalse(sparse.ready(1280));
+        assertFalse(burst.ready(100));
+    }
+
+    @Test public void cameraMustBeOnLocalP2pInterface() throws Exception {
+        java.net.InetAddress local=java.net.InetAddress.getByName("192.168.49.1");
+        assertTrue(CameraAddress.usable(local,24,java.net.InetAddress.getByName("192.168.49.182")));
+        assertFalse(CameraAddress.usable(local,24,local));
+        assertFalse(CameraAddress.usable(local,24,null));
+        for(String bad:new String[]{"192.168.49.0","192.168.49.255","192.168.48.7","127.0.0.1","::1","224.1.1.1","8.8.8.8"})
+            assertFalse(CameraAddress.usable(local,24,java.net.InetAddress.getByName(bad)));
+        assertFalse(CameraAddress.usable(local,28,java.net.InetAddress.getByName("192.168.49.182")));
+        assertTrue(CameraAddress.usable(local,28,java.net.InetAddress.getByName("192.168.49.9")));
+    }
 }

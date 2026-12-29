@@ -23,7 +23,7 @@ final class Ble extends BluetoothGattCallback {
     private BluetoothGatt link;
     private BluetoothGattCharacteristic tx;
     private final ArrayDeque<byte[]> writes=new ArrayDeque<>();
-    private boolean busy, closed, ready, discovering;
+    private boolean busy, closed, ready, discovering, draining;
     private void discover(BluetoothGatt g) {
         if(discovering || closed) return;
         discovering=true;
@@ -45,7 +45,14 @@ final class Ble extends BluetoothGattCallback {
     private void fail(String reason) {
         if (closed) return;
         release();
-        listener.lost(reason);
+        if(!draining) listener.lost(reason);
+    }
+    // Let a queued camera stop command finish, but isolate late notifications
+    // and failures from any new connection the activity has opened.
+    void finishWrites() {
+        if(closed) return;
+        draining=true;
+        ui.postDelayed(this::release,700);
     }
     void release() {
         closed=true; ui.removeCallbacksAndMessages(null); writes.clear();
@@ -129,7 +136,7 @@ final class Ble extends BluetoothGattCallback {
         if(value==null) return;
         byte[] copy=value.clone();
         handle(()->{
-            if(wire.feed(copy,this::packet)>0) listener.note("BLE · повреждённый пакет");
+            if(!draining && wire.feed(copy,this::packet)>0) listener.note("BLE · повреждённый пакет");
         });
     }
     private void packet(int id,byte[] p) {
