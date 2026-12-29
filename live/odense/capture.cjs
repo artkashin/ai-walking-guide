@@ -12,7 +12,7 @@ const report={source:external?'official-embed':'fixture',ok:false};
   try {
     const origin='http://127.0.0.1:'+srv.address().port;
     browser=await chromium.launch({executablePath:process.env.CHROMIUM,headless:false,
-      args:['--auto-select-tab-capture-source-by-title=Odense • только видео']});
+      args:['--auto-select-tab-capture-source-by-title=Odense Video', '--auto-select-desktop-capture-source=Odense Video']});
     const context=await browser.newContext();
     if(!external) await context.route('**/*',r=>{
       const u=new URL(r.request().url());
@@ -56,6 +56,9 @@ const report={source:external?'official-embed':'fixture',ok:false};
     await app.bringToFront();
     await app.waitForFunction(()=>!document.querySelector('#share').disabled);
     report.stage='select';
+    report.title=await tab.title();
+    await app.bringToFront();
+    await app.waitForTimeout(500);
     await app.click('#share');
     await app.waitForFunction(()=>!document.querySelector('#start').disabled);
     report.stage='play';

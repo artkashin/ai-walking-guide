@@ -155,7 +155,7 @@ $('share').onclick=async()=>{
     v.onended=lost;v.oncapturehandlechange=()=>{if(!constrain())lost()};
     $('preview').srcObject=stream;$('preview').hidden=false;canvas.hidden=true;
     report('Вкладка подтверждена. Проверьте изображение перед запуском.');
-  } catch {cleanupStream();report('Нужна вкладка «Odense • только видео» в Chrome с Capture Handle.')}
+  } catch {cleanupStream();report('Нужна вкладка «Odense Video» в Chrome с Capture Handle.')}
   display();
 };
 $('source').onchange=()=>{cleanupStream();display()};
