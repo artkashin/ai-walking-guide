@@ -12,6 +12,7 @@ final class MicProbe {
     interface Listener {
         void note(String text);
         void meter(String text);
+        void retryMic();
         void stable();
         void failed(String reason);
     }
@@ -150,6 +151,7 @@ final class MicProbe {
             String previousInfo="";
             int route=-1, lastType=-1, high=-96;
             String name=hfp?"Микрофон очков":"Микрофон телефона";
+            int kHz=rate/1000;
             while(!closed) {
                 int n=recorder.read(buf,0,buf.length,AudioRecord.READ_NON_BLOCKING);
                 if(n<0) { post(()->listener.failed("Ошибка чтения PCM · "+n)); return; }
@@ -185,7 +187,7 @@ final class MicProbe {
                 if(part!=null) part.add(buf,n,now);
                 if(now>=nextUpdate) {
                     int db=high; high=-96; nextUpdate=now+250;
-                    post(()->listener.meter(name+"   ·   "+db+" dBFS"));
+                    post(()->listener.meter(name+" · "+kHz+" кГц · "+db+" dBFS"));
                 }
                 if(!confirmed && stats.ready(now)) {
                     post(()->{
@@ -206,6 +208,7 @@ final class MicProbe {
             if(confirmed || !stats.retryNarrowband(hfp,false)) return;
             listener.note("16 кГц · "+stats.summary());
             listener.note("Звук прерывается · проверяю микрофон очков на 8 кГц");
+            listener.retryMic();
             rate=8000;
             stats=new MicStats(rate);
             lastRead=0;

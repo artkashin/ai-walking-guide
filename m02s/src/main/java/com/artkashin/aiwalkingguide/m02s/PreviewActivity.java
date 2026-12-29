@@ -111,13 +111,18 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         play=testButton(box,Mode.RTSP,MINT);
         line(box,"С микрофоном очков",16,WHITE);
         line(box,"Говорите вслух. Индикатор покажет громкость. Звук не воспроизводится, GPT не подключается.",14,GREY);
+        narrow=new CheckBox(this);
+        narrow.setText("Начать сразу с 8 кГц вместо 16");
+        narrow.setTextColor(WHITE);
+        narrow.setButtonTintList(android.content.res.ColorStateList.valueOf(MINT));
+        narrow.setTextSize(15);
+        narrow.setMinHeight(dp(48));
+        narrow.setBackgroundColor(0xff18333b);
+        box.addView(narrow,-1,-2);
+        line(box,"Обычно частота подбирается автоматически. Можно оставить галочку снятой.",13,GREY);
         hfpVideo=testButton(box,Mode.HFP_RTSP,WHITE);
         micOnly=testButton(box,Mode.HFP_ONLY,WHITE);
         hfpPhoto=testButton(box,Mode.HFP_PHOTO,WHITE);
-        narrow=new CheckBox(this);
-        narrow.setText("Начать сразу с 8 кГц вместо 16");
-        narrow.setTextColor(GREY);
-        box.addView(narrow,-1,-2);
         line(box,"С микрофоном телефона",16,WHITE);
         phonePhoto=testButton(box,Mode.PHONE_PHOTO,WHITE);
         stop=button(row(box),"Стоп",0xffffaa8b,()->finishVideo("Остановлено вручную"));
@@ -323,6 +328,10 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         snapshot.setVisibility(View.VISIBLE);
     }
     @Override public void meter(String text) { level.setText(text); }
+    @Override public void retryMic() {
+        progress("Повтор на 8 кГц · продолжайте говорить");
+        meter("Микрофон очков · 8 кГц");
+    }
     @Override public void failed(String reason) { finishVideo(reason); }
     private final Object captureToken = new Object();
     private void runTest(Mode requested) {

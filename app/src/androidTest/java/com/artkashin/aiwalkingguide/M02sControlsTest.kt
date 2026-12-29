@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothManager
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,6 +39,25 @@ class M02sControlsTest {
                 assertFalse(activity.button("Подключить те же очки").isShown)
                 assertFalse(activity.window.decorView.controls().any {
                     it.isShown && Regex("RTSP|HFP|SCO|BLE|P2P").containsMatchIn(it.text)
+                })
+            }
+        }
+    }
+
+    @Test fun microphoneRateIsOptionalAndSwitchableWithoutCapture() {
+        ActivityScenario.launch(PreviewActivity::class.java).use { screen ->
+            screen.onActivity { activity ->
+                val option = activity.button("Начать сразу с 8 кГц вместо 16") as CheckBox
+                assertTrue(option.isShown)
+                assertFalse(option.isChecked)
+                option.performClick()
+                assertTrue(option.isChecked)
+                option.performClick()
+                assertFalse(option.isChecked)
+                assertFalse(activity.button("Стоп").isEnabled)
+                activity.retryMic()
+                assertTrue(activity.window.decorView.controls().any {
+                    it.isShown && it.text.contains("Повтор на 8 кГц")
                 })
             }
         }
