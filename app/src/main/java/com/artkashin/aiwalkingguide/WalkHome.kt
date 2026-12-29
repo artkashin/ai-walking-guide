@@ -49,6 +49,10 @@ internal fun WalkHome(
                             menu = false
                             host.startActivity(android.content.Intent(host, LiveWalkActivity::class.java))
                         })
+                        DropdownMenuItem(text = { Text("Очки M02S") }, onClick = {
+                            menu = false
+                            host.startActivity(android.content.Intent(host, com.artkashin.aiwalkingguide.m02s.PreviewActivity::class.java))
+                        })
                         DropdownMenuItem(text = { Text("Настройки") }, onClick = { menu = false; onSettings() })
                     }
                 }

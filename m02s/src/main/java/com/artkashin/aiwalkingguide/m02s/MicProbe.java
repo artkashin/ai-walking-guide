@@ -115,7 +115,7 @@ final class MicProbe {
         if(!hfp) return d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC;
         if(d.getType()!=AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return false;
         String actual=address(d);
-        if(legacySco) return mac.equalsIgnoreCase(actual) || glassesName(String.valueOf(d.getProductName()));
+        if(Build.VERSION.SDK_INT<31) return mac.equalsIgnoreCase(actual) || glassesName(String.valueOf(d.getProductName()));
         String chosen=address(target);
         if(!chosen.isEmpty() && !actual.isEmpty()) return chosen.equalsIgnoreCase(actual);
         AudioDeviceInfo active=am.getCommunicationDevice();

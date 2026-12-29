@@ -57,6 +57,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":m02s"))
     implementation("com.google.zxing:core:3.5.3")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     implementation("com.google.code.gson:gson:2.11.0")

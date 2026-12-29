@@ -111,3 +111,10 @@ jobs:
             app/build/reports/
             app/build/test-results/
           if-no-files-found: ignore
+  upgrade:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/m02s.yml

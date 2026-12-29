@@ -6,5 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "AI Walking Guide"
-include(":app")
-if (providers.gradleProperty("m02s").isPresent) include(":m02s")
+include(":app", ":m02s")

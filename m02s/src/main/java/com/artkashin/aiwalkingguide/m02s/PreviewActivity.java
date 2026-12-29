@@ -71,7 +71,11 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(18),dp(14),dp(18),dp(24)); scroll.addView(box);
         line(box,"AI WALKING GUIDE    /    0.2",12,MINT).setLetterSpacing(.12f);
-        line(box,"M02S · звук и камера",27,WHITE).setTypeface(Typeface.DEFAULT_BOLD);
+        TextView back=line(box,"‹  Назад в гид",16,MINT);
+        back.setMinHeight(dp(48));
+        back.setGravity(Gravity.CENTER_VERTICAL);
+        back.setOnClickListener(v->finish());
+        line(box,"M02S · звук и камера",25,WHITE).setTypeface(Typeface.DEFAULT_BOLD);
         line(box,"Закройте HeyCyan и CyanBridge. В Bluetooth включите «Звонки» для M02S. Положите очки на стол и говорите во время теста.",15,GREY);
         LinearLayout pair=row(box);
         find=button(pair,"1. Найти очки",MINT,this::search);
@@ -86,7 +90,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         play=button(controls,"Только RTSP",GREY,()->runTest(Mode.RTSP));
         stop=button(controls,"Стоп",0xffffaa8b,()->finishVideo("Остановлено вручную"));
         level=line(box,"Микрофон выключен",15,MINT);
-        line(box,"Один снимок или 20 с видео. Очки могут сохранить фото. На телефоне звук и кадры остаются в памяти.",13,GREY);
+        line(box,"Один снимок или 20 с видео. Очки могут сохранить фото. Гид не сохраняет звук и кадры на диск.",13,GREY);
         FrameLayout screen=new FrameLayout(this) {
             @Override protected void onMeasure(int w,int height) {
                 super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*3/4,MeasureSpec.EXACTLY));
