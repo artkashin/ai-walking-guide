@@ -1,0 +1,49 @@
+name: Odense autonomous replay
+on:
+  push:
+    branches: ['experiment/odense-live-replay']
+    paths: ['live/odense/**', 'app/src/test/**', '.github/workflows/odense-replay.yml']
+permissions:
+  contents: read
+jobs:
+  local-transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test live/odense/check.mjs
+      - run: npm install --ignore-scripts --no-save playwright@1.56.1
+      - run: CHROMIUM="$(command -v google-chrome)" node live/odense/browser.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: odense-loopback
+          path: |
+            odense-loopback.json
+            odense-loopback.png
+  kotlin-arrivals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;35.0.0'
+      - run: ./gradlew --no-daemon :app:testDebugUnitTest --tests '*OdenseReplayTest'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: odense-arrivals
+          path: app/build/test-results/testDebugUnitTest/TEST-*.xml

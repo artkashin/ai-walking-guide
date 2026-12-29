@@ -1,0 +1,30 @@
+<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Odense · AI Walking Guide</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b>AI Walking Guide</b><span>Стенд / 01</span><span id="badge">Локальная проверка</span></header>
+<main><div class="top"><div><small>ДАНИЯ  ·  ПЕШКОМ</small><h1>Оденсе</h1></div>
+<p>Прогулка без вопросов и голосовых команд.<br>Координаты восстановлены по 18 главам видео.</p></div>
+<section class="layout"><div>
+<div class="panel visual"><div class="line"><strong id="place">Sortebrødre Torv</strong><output id="time">0:20</output></div>
+<canvas id="map" width="900" height="490" aria-label="Схема маршрута"></canvas>
+<video id="preview" autoplay playsinline muted hidden></video>
+<div class="line sub"><span id="coords"></span><a href="/odense.gpx" download>Скачать GPX ↓</a></div>
+<progress id="progress" max="2542" value="0"></progress></div>
+<div class="metrics"><div><small>GPS-ПАКЕТЫ</small><b id="fixes">0</b></div><div><small>ВИДЕО ОТПРАВЛЕНО</small><b id="bytes">0 КБ</b></div><div><small>РЕПЛИКИ ГИДА</small><b id="lines">—</b></div></div>
+</div><div class="panel setup">
+<h2>Сценарий</h2>
+<label>Источник<select id="source"><option value="control">Проверка канала · 12 секунд</option><option value="youtube">YouTube · прогулка Flexxen</option></select></label>
+<div id="external" hidden>
+<label>Фрагмент<select id="clip"><option value="pilot">Собор и ратуша · 3 мин</option><option value="start">От площади к музею · 4 мин</option><option value="all">Весь маршрут · 42 мин 22 с</option></select></label>
+<div class="buttons"><button id="open">1. Открыть ролик ↗</button><button id="share" disabled>2. Выбрать вкладку</button></div>
+<p>В Chrome выберите «Odense • только видео». Проверьте изображение слева. Звук ролика и микрофон исключены.</p>
+<label>Получатель<select id="mode"><option value="loopback">Второй локальный браузерный канал</option><option value="live" disabled>GPT Live 1.2 · платный API</option></select></label>
+<p id="pricing"></p></div>
+<p id="explain">Движущаяся схема вместо видео, настоящий WebRTC и маршрут GPS. Второй участник работает локально. Модель не вызывается.</p>
+<div class="buttons"><button id="start" class="go" disabled>Запустить</button><button id="stop" disabled>Стоп</button></div>
+<p role="status" id="status">Подготовка…</p>
+</div></section>
+<section class="panel notes"><div class="line"><h2>Ход проверки</h2><button id="save" disabled>Отчёт JSON ↓</button></div>
+<div id="log" aria-live="polite"></div><p id="verdict"></p></section>
+<footer>Время по записи, точность маршрута приблизительная. <a href="https://www.youtube.com/watch?v=jDKNarFfquY" target="_blank" rel="noopener">Flexxen · Оденсе, 2026 ↗</a></footer>
+</main><iframe id="app" title="Канал гида" hidden></iframe><script type="module" src="/ui.mjs"></script></body></html>
