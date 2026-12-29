@@ -7,5 +7,7 @@ grep -q 'Status: ok' launch.txt
 adb shell uiautomator dump /sdcard/m02s.xml
 adb exec-out cat /sdcard/m02s.xml > screen.xml
 grep -Fq "Найти очки" screen.xml
-grep -Fq "Камера выключена" screen.xml
+grep -Fq "HFP + BLE-фото" screen.xml
+grep -Fq "Телефон + фото" screen.xml
+grep -Fq "HFP + RTSP" screen.xml
 adb shell am force-stop "$app"

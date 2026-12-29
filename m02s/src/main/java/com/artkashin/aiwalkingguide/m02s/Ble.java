@@ -14,6 +14,7 @@ final class Ble extends BluetoothGattCallback {
         void deviceReady();
         void lost(String problem);
         void event(int kind,byte[] data);
+        void thumbnail(byte[] packet);
     }
     private static UUID serial(int n) { return UUID.fromString("de5bf72"+Integer.toHexString(n)+"-d711-4e47-af26-65e3012a5dc7"); }
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -22,7 +23,18 @@ final class Ble extends BluetoothGattCallback {
     private BluetoothGatt link;
     private BluetoothGattCharacteristic tx;
     private final ArrayDeque<byte[]> writes=new ArrayDeque<>();
-    private boolean busy, closed, ready;
+    private boolean busy, closed, ready, discovering;
+    private void discover(BluetoothGatt g) {
+        if(discovering || closed) return;
+        discovering=true;
+        if(!g.discoverServices()) fail("BLE · нет списка сервисов");
+    }
+    @Override public void onMtuChanged(BluetoothGatt g,int mtu,int status) {
+        handle(()->{
+            if(status==0) listener.note("BLE · MTU "+mtu);
+            discover(g);
+        });
+    }
     private final Runnable timeout=()->fail("BLE · нет ответа. Закройте другие приложения очков.");
     Ble(Listener listener) { this.listener=listener; }
     void open(Context context,BluetoothDevice device) {
@@ -48,7 +60,10 @@ final class Ble extends BluetoothGattCallback {
     @Override public void onConnectionStateChange(BluetoothGatt g,int status,int state) {
         handle(()->{
             if(status!=0 || state==BluetoothProfile.STATE_DISCONNECTED) fail("BLE · разрыв, код "+status);
-            else if(state==BluetoothProfile.STATE_CONNECTED && !g.discoverServices()) fail("BLE · нет списка сервисов");
+            else if(state==BluetoothProfile.STATE_CONNECTED) {
+                if(!g.requestMtu(247)) discover(g);
+                else ui.postDelayed(()->discover(g),2000);
+            }
         });
     }
     @Override public void onServicesDiscovered(BluetoothGatt g,int status) {
@@ -75,6 +90,9 @@ final class Ble extends BluetoothGattCallback {
     void requestInfo() {
         send(Wire.encode(0x42,0,0)); send(Wire.encode(0x43,0,0));
     }
+    void shoot() { send(Thumbnail.shoot()); }
+    void requestBlock(Thumbnail photo) { send(photo.request()); }
+    void cancelPhoto() { writes.clear(); }
     void start() { send(Wire.stream(true)); }
     void beat() { send(Wire.encode(0x45,4,1)); }
     void stop() { writes.clear(); send(Wire.stream(false)); }
@@ -97,7 +115,8 @@ final class Ble extends BluetoothGattCallback {
         handle(()->{
             ui.removeCallbacks(timeout);
             if(status!=0) { fail("BLE · ошибка записи "+status); return; }
-            ui.postDelayed(()->{ busy=false; pump(); },210);
+            int delay=(c.getValue()!=null && c.getValue().length>1 && (c.getValue()[1]&255)==0xfd)?10:210;
+            ui.postDelayed(()->{ busy=false; pump(); },delay);
         });
     }
     @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c) {
@@ -125,9 +144,14 @@ final class Ble extends BluetoothGattCallback {
                 if(!value.isEmpty()) listener.note(fields[i]+" · "+value.substring(0,Math.min(64,value.length())));
                 pos+=n;
             }
-        } else if(id==0x73 && p.length>1) {
+        } else if(id==0xfd) listener.thumbnail(p);
+        else if(id==0x73 && (p.length>1 || (p.length==1 && p[0]==2))) {
             if(p[0]==5) battery(p[1]); else listener.event(p[0]&255,p);
-        } else if(id==0x41) listener.note("BLE · ответ управления, "+p.length+" Б");
+        } else if(id==0x41) {
+            StringBuilder reply=new StringBuilder("BLE · 41");
+            for(int i=0;i<Math.min(p.length,6);i++) reply.append(String.format(Locale.ROOT," %02X",p[i]&255));
+            listener.note(reply.toString());
+        }
         if(!ready && (id==0x42 || id==0x43)) { ready=true; listener.deviceReady(); }
     }
     private void battery(byte level) {

@@ -18,7 +18,7 @@ import android.widget.*;
 import java.util.*;
 
 @SuppressLint({"MissingPermission","SetTextI18n"})
-public final class PreviewActivity extends Activity implements Ble.Listener, Direct.Listener {
+public final class PreviewActivity extends Activity implements Ble.Listener, Direct.Listener, PhotoProbe.Listener, MicProbe.Listener {
     private final Handler h=new Handler(Looper.getMainLooper());
     private final Map<String,BluetoothDevice> devices=new LinkedHashMap<>();
     private final ArrayDeque<String> records=new ArrayDeque<>();
@@ -27,6 +27,15 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
     private ScanCallback scan;
     private Ble ble;
     private Direct video;
+    private PhotoProbe photo;
+    private MicProbe mic;
+    private ImageView snapshot;
+    private TextView level;
+    private Button hfpPhoto, phonePhoto, hfpVideo;
+    private enum Mode { HFP_PHOTO, PHONE_PHOTO, HFP_RTSP, RTSP }
+    private Mode mode, pending;
+    private int frameCount;
+    private long testStart;
     private String address,label;
     private boolean ready, visible;
     private TextView status, log, counter;
@@ -61,17 +70,23 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         });
         LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(18),dp(14),dp(18),dp(24)); scroll.addView(box);
-        line(box,"AI WALKING GUIDE    /    01–02",12,MINT).setLetterSpacing(.12f);
-        line(box,"Камера M02S",27,WHITE).setTypeface(Typeface.DEFAULT_BOLD);
-        line(box,"Закройте CyanBridge и HeyCyan. Включите Bluetooth, Wi-Fi и геолокацию. Для первого теста положите очки на стол.",15,GREY);
+        line(box,"AI WALKING GUIDE    /    0.2",12,MINT).setLetterSpacing(.12f);
+        line(box,"M02S · звук и камера",27,WHITE).setTypeface(Typeface.DEFAULT_BOLD);
+        line(box,"Закройте HeyCyan и CyanBridge. В Bluetooth включите «Звонки» для M02S. Положите очки на стол и говорите во время теста.",15,GREY);
         LinearLayout pair=row(box);
         find=button(pair,"1. Найти очки",MINT,this::search);
         info=button(pair,"Данные очков",GREY,()->{if(ble!=null) ble.requestInfo();});
         choices=new LinearLayout(this); choices.setOrientation(LinearLayout.VERTICAL); box.addView(choices,-1,-2);
         status=line(box,"Выберите очки после поиска",16,WHITE);
+        hfpPhoto=button(row(box),"2. HFP + BLE-фото",MINT,()->runTest(Mode.HFP_PHOTO));
+        LinearLayout alternatives=row(box);
+        phonePhoto=button(alternatives,"Телефон + фото",GREY,()->runTest(Mode.PHONE_PHOTO));
+        hfpVideo=button(alternatives,"HFP + RTSP",GREY,()->runTest(Mode.HFP_RTSP));
         LinearLayout controls=row(box);
-        play=button(controls,"2. Видео · 20 с",MINT,this::start);
+        play=button(controls,"Только RTSP",GREY,()->runTest(Mode.RTSP));
         stop=button(controls,"Стоп",0xffffaa8b,()->finishVideo("Остановлено вручную"));
+        level=line(box,"Микрофон выключен",15,MINT);
+        line(box,"Один снимок или 20 с видео. Очки могут сохранить фото. На телефоне звук и кадры остаются в памяти.",13,GREY);
         FrameLayout screen=new FrameLayout(this) {
             @Override protected void onMeasure(int w,int height) {
                 super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*3/4,MeasureSpec.EXACTLY));
@@ -85,26 +100,36 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
             public void surfaceDestroyed(SurfaceHolder holder) { if(video!=null) finishVideo("Экран закрыт"); }
         });
         screen.addView(view,-1,-1);
+        snapshot=new ImageView(this);
+        snapshot.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        snapshot.setBackgroundColor(Color.BLACK);
+        snapshot.setVisibility(View.GONE);
+        screen.addView(snapshot,-1,-1);
         counter=new TextView(this); counter.setGravity(Gravity.CENTER); counter.setTextColor(WHITE);
         counter.setTextSize(14); counter.setBackgroundColor(0xa0000000); counter.setText("Камера выключена");
         screen.addView(counter,new FrameLayout.LayoutParams(-1,dp(34),Gravity.BOTTOM)); box.addView(screen,-1,-2);
-        line(box,"Только локальный просмотр. Без записи и GPT Live.",13,GREY);
+        line(box,"При нагреве остановите тест. Для RTSP включите Wi-Fi и геолокацию.",13,GREY);
         button(row(box),"Скопировать журнал",GREY,()->{
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("M02S",String.join("\n",records)));
             Toast.makeText(this,"Журнал скопирован",Toast.LENGTH_SHORT).show();
         });
         log=line(box,"",13,GREY); log.setTypeface(Typeface.MONOSPACE);
         setContentView(scroll);
-        note("Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL);
+        note("Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL+" · M02S 0.2");
         refresh();
     }
     private void enable(Button b,boolean on) { b.setEnabled(on); b.setAlpha(on?1f:.38f); }
     private void refresh() {
-        enable(find,video==null && scan==null);
-        enable(info,ready && video==null);
-        enable(play,ready && video==null && view.getHolder().getSurface().isValid());
-        enable(stop,video!=null);
-        getWindow().getDecorView().setKeepScreenOn(video!=null);
+        boolean idle=mode==null, connected=ready && idle;
+        boolean surface=connected && view.getHolder().getSurface().isValid();
+        enable(find,idle && scan==null);
+        enable(info,connected);
+        enable(hfpPhoto,connected);
+        enable(phonePhoto,connected);
+        enable(hfpVideo,surface);
+        enable(play,surface);
+        enable(stop,!idle);
+        getWindow().getDecorView().setKeepScreenOn(!idle);
     }
     @Override public void note(String s) {
         if(records.size()>=90) records.removeFirst();
@@ -119,8 +144,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
             permissions.add(Manifest.permission.BLUETOOTH_SCAN);
             permissions.add(Manifest.permission.BLUETOOTH_CONNECT);
         }
-        if(Build.VERSION.SDK_INT>=33) permissions.add(Manifest.permission.NEARBY_WIFI_DEVICES);
-        else {
+        if(Build.VERSION.SDK_INT<31) {
             permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
             permissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
         }
@@ -152,6 +176,13 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] results) {
         super.onRequestPermissionsResult(code,p,results);
+        if(code==52) {
+            Mode requested=pending; pending=null;
+            if(results.length>0 && java.util.stream.IntStream.of(results).allMatch(r->r==PackageManager.PERMISSION_GRANTED)) {
+                if(requested!=null) runTest(requested);
+            } else note("Разрешите микрофон для звука и доступ к устройствам для RTSP");
+            return;
+        }
         if(code!=51 || results.length==0) return;
         for(int r:results) if(r!=PackageManager.PERMISSION_GRANTED) { note("Разрешите поиск устройств в настройках приложения"); return; }
         search();
@@ -180,36 +211,108 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
     @Override public void deviceReady() { ready=true; h.removeCallbacks(infoTimeout); refresh(); }
     @Override public void lost(String reason) {
         ble=null; ready=false;
-        if(video!=null) finishVideo(reason+" · проверьте, выключилась ли камера"); else note(reason);
+        if(mode!=null) finishVideo(reason+" · проверьте, выключилась ли камера"); else note(reason);
         refresh();
     }
-    @Override public void event(int kind,byte[] data) { if(video!=null) video.event(kind,data); }
-    private void start() {
-        if(!visible || video!=null || !ready || ble==null) return;
+    @Override public void event(int kind,byte[] data) {
+        if(video!=null) { video.event(kind,data); return; }
+        if(mode==null) return;
+        if(kind==11 && data.length>1) {
+            int raw=data[1]&255;
+            note("Датчик очков · "+raw);
+            if(raw>=70) finishVideo("Стоп · показание датчика ≥ 70");
+        } else if(kind==9 && data.length>1) note("Очки · ошибка "+(data[1]&255));
+        else if(kind==2 && photo!=null) photo.ready();
+    }
+    @Override public void thumbnail(byte[] packet) { if(photo!=null) photo.receive(packet); }
+    @Override public void progress(String text) { counter.setText(text); }
+    @Override public void image(Bitmap bitmap) {
+        mic.imageReady();
+        snapshot.setImageBitmap(bitmap);
+        snapshot.setVisibility(View.VISIBLE);
+    }
+    @Override public void meter(String text) { level.setText(text); }
+    @Override public void failed(String reason) { finishVideo(reason); }
+    private void runTest(Mode requested) {
+        if(!visible || mode!=null || !ready || ble==null) return;
+        ArrayList<String> permissions=new ArrayList<>();
+        if(requested!=Mode.RTSP) permissions.add(Manifest.permission.RECORD_AUDIO);
+        if(requested==Mode.RTSP || requested==Mode.HFP_RTSP) {
+            if(Build.VERSION.SDK_INT>=33) permissions.add(Manifest.permission.NEARBY_WIFI_DEVICES);
+            else {
+                permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+                permissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            }
+        }
+        permissions.removeIf(p->checkSelfPermission(p)==PackageManager.PERMISSION_GRANTED);
+        if(!permissions.isEmpty()) {
+            pending=requested;
+            requestPermissions(permissions.toArray(new String[0]),52);
+            return;
+        }
+        snapshot.setImageDrawable(null);
+        snapshot.setVisibility(View.GONE);
+        mode=requested;
+        frameCount=0;
+        testStart=SystemClock.elapsedRealtime();
+        note("Старт · "+mode);
+        refresh();
+        if(mode==Mode.RTSP) { startVideo(); return; }
+        progress("Проверяю микрофон · до 9 с");
+        meter("Подключаю звук…");
+        mic=new MicProbe(this,mode!=Mode.PHONE_PHOTO,address,this);
+        try { mic.start(); }
+        catch(RuntimeException e) { finishVideo("Маршрут · "+e.getClass().getSimpleName()); }
+    }
+    @Override public void stable() {
+        if(mode==null || ble==null) return;
+        note("До камеры · "+mic.summary());
+        mic.cameraStarted();
+        if(mode==Mode.HFP_RTSP) startVideo();
+        else {
+            photo=new PhotoProbe(ble,this);
+            photo.start();
+        }
+    }
+    private void startVideo() {
+        if(!view.getHolder().getSurface().isValid()) { finishVideo("Нет поверхности видео"); return; }
         WifiManager wifi=getApplicationContext().getSystemService(WifiManager.class);
-        if(wifi==null || !wifi.isWifiEnabled()) { note("Включите Wi-Fi на телефоне"); return; }
+        if(wifi==null || !wifi.isWifiEnabled()) { finishVideo("Включите Wi-Fi на телефоне"); return; }
         if(Settings.Secure.getInt(getContentResolver(),Settings.Secure.LOCATION_MODE,0)==0) {
-            note("Включите геолокацию для Wi-Fi Direct"); return;
+            finishVideo("Включите геолокацию для Wi-Fi Direct"); return;
         }
         counter.setText("Подключение · до 30 с");
         video=new Direct(this,ble,address,label,view.getHolder().getSurface(),this); refresh();
         try { video.begin(this); } catch(RuntimeException e) { finishVideo("Ошибка P2P · "+e.getClass().getSimpleName()); }
     }
     @Override public void rendered(int frames,long ms) {
+        frameCount=frames;
         counter.setText("LIVE   ·   "+frames+" кадров   ·   "+Math.max(0,20-ms/1000)+" с осталось");
     }
     @Override public void finishVideo(String reason) {
-        Direct old=video; video=null;
-        if(old!=null) old.close();
-        counter.setText("Просмотр завершён");
-        view.setVisibility(View.INVISIBLE);
-        view.postDelayed(()->view.setVisibility(View.VISIBLE),180);
-        note(reason); refresh();
+        if(mode==null) return;
+        Mode ending=mode; mode=null;
+        if(mic!=null) {
+            mic.close(); mic.report(); mic=null;
+            level.setText("Микрофон выключен");
+        }
+        if(photo!=null) { photo.close(); photo=null; }
+        if(video!=null) {
+            Direct old=video; video=null; old.close();
+            note("RTSP · кадров ≥ "+frameCount);
+            view.setVisibility(View.INVISIBLE);
+            view.postDelayed(()->view.setVisibility(View.VISIBLE),180);
+        }
+        counter.setText(snapshot.getVisibility()==View.VISIBLE?"Снимок · тест завершён":"Камера выключена");
+        note(ending+" · "+(SystemClock.elapsedRealtime()-testStart)+" мс · "+reason);
+        refresh();
     }
     private void disconnect() {
         haltScan(); h.removeCallbacks(infoTimeout);
         boolean stopping=video!=null;
-        if(stopping) finishVideo("Сворачивание · стоп");
+        if(mode!=null) finishVideo("Сворачивание · стоп");
+        snapshot.setImageDrawable(null); snapshot.setVisibility(View.GONE);
+        counter.setText("Камера выключена");
         if(ble!=null) {
             Ble old=ble; ble=null;
             if(stopping) h.postDelayed(old::release,700); else old.release();
