@@ -167,7 +167,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
     private void refresh() {
         boolean idle=mode==null, connected=ready && idle;
         boolean surface=connected && view.getHolder().getSurface().isValid();
-        boolean canRetry=idle && selected!=null && ble==null && scan==null;
+        boolean canRetry=idle && !ready && selected!=null && ble==null && scan==null;
         retry.setVisibility(canRetry?View.VISIBLE:View.GONE);
         find.setText(ble!=null && ready?"Другие очки":"1. Найти очки");
         enable(find,idle && scan==null && (ble==null || ready));
@@ -253,7 +253,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         refresh();
     }
     private void connectSelected() {
-        if(!visible || selected==null || mode!=null || ble!=null || scan!=null) return;
+        if(!visible || ready || selected==null || mode!=null || ble!=null || scan!=null) return;
         if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
                     !=PackageManager.PERMISSION_GRANTED) {
             note("Нажмите «Найти очки» и разрешите подключение по Bluetooth"); return;
