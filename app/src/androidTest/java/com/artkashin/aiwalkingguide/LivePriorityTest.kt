@@ -22,12 +22,13 @@ class LivePriorityTest {
     }
 
     @Test fun earlyDelegationSurvivesFirstTranscriptAndDebounce() {
-        val type = LiveWalkActivity::class.java
+        val type = LiveRuntime::class.java
         fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
         val receive = type.getDeclaredMethod("receive",Boolean::class.javaPrimitiveType,String::class.java)
             .apply { isAccessible = true }
-        ActivityScenario.launch(type).use { scenario ->
-            scenario.onActivity { activity ->
+        ActivityScenario.launch(LiveWalkActivity::class.java).use { scenario ->
+            scenario.onActivity { screen ->
+                val activity = screen.runtime
                 val job = Job()
                 field("lookup").set(activity,job)
                 field("delegation").set(activity,"early-id")
@@ -41,12 +42,13 @@ class LivePriorityTest {
     }
 
     @Test fun transportLossReleasesTheCallButKeepsTheWalkUntilStop() {
-        val type = LiveWalkActivity::class.java
+        val type = LiveRuntime::class.java
         fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
         val lost = type.getDeclaredMethod("lostConnection",Int::class.javaPrimitiveType,Boolean::class.javaPrimitiveType)
             .apply { isAccessible = true }
-        ActivityScenario.launch(type).use { scenario ->
-            scenario.onActivity { activity ->
+        ActivityScenario.launch(LiveWalkActivity::class.java).use { scenario ->
+            scenario.onActivity { screen ->
+                val activity = screen.runtime
                 val job = Job()
                 field("lookup").set(activity,job)
                 field("armed").setBoolean(activity,true)
@@ -73,11 +75,12 @@ class LivePriorityTest {
     }
 
     @Test fun walkContextOutlivesTheCallButRespectsSharingAndDisarm() {
-        val type = LiveWalkActivity::class.java
+        val type = LiveRuntime::class.java
         fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
         val context = type.getDeclaredMethod("contextFor",String::class.java,List::class.java).apply { isAccessible=true }
-        ActivityScenario.launch(type).use { scenario ->
-            scenario.onActivity { activity ->
+        ActivityScenario.launch(LiveWalkActivity::class.java).use { scenario ->
+            scenario.onActivity { screen ->
+                val activity = screen.runtime
                 fun snapshot() = context.invoke(activity,"",emptyList<Any>()) as org.json.JSONObject
                 field("share").setBoolean(activity,true)
                 field("subject").set(activity,"Coworking Plus")
@@ -99,12 +102,13 @@ class LivePriorityTest {
     }
 
     @Test fun spokenStopCancelsRefinementAndAllowsNextQuestion() {
-        val type = LiveWalkActivity::class.java
+        val type = LiveRuntime::class.java
         fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
         val receive = type.getDeclaredMethod("receive",Boolean::class.javaPrimitiveType,String::class.java)
             .apply { isAccessible = true }
-        ActivityScenario.launch(type).use { scenario ->
-            scenario.onActivity { activity ->
+        ActivityScenario.launch(LiveWalkActivity::class.java).use { scenario ->
+            scenario.onActivity { screen ->
+                val activity = screen.runtime
                 val job = Job()
                 field("lookup").set(activity,job)
                 field("previousInput").setBoolean(activity,true)
@@ -121,7 +125,7 @@ class LivePriorityTest {
     }
 
     @Test fun resolvesKnownPlaceAndShortQuestionBeforeWebAndHonorsDisabledSearch() {
-        val type = LiveWalkActivity::class.java
+        val type = LiveRuntime::class.java
         fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
         val receive = type.getDeclaredMethod("receive",Boolean::class.javaPrimitiveType,String::class.java)
             .apply { isAccessible = true }
@@ -130,19 +134,19 @@ class LivePriorityTest {
             fun question(text: String, web: Boolean, token: String) {
                 lateinit var job: Job
                 activity.onActivity {
-                    field("internet").setBoolean(it,web)
-                    receive.invoke(it,true,text)
-                    field("delegation").set(it,token)
-                    job = field("lookup").get(it) as Job
+                    field("internet").setBoolean(it.runtime,web)
+                    receive.invoke(it.runtime,true,text)
+                    field("delegation").set(it.runtime,token)
+                    job = field("lookup").get(it.runtime) as Job
                 }
                 kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(10000L) { job.join() } }
                 assertFalse(job.isCancelled)
                 activity.onActivity {
-                    assertEquals("Coworking Plus",field("subject").get(it))
-                    val search = field("search").get(it) as QuestionSearch
+                    assertEquals("Coworking Plus",field("subject").get(it.runtime))
+                    val search = field("search").get(it.runtime) as QuestionSearch
                     assertFalse(search.attempted)
-                    assertTrue("Expected a local source", (field("links").get(it) as Set<*>).contains("https://coworkingplus.dk/om-os/"))
-                    receive.invoke(it,false,"Ответ по карточке.")
+                    assertTrue("Expected a local source", (field("links").get(it.runtime) as Set<*>).contains("https://coworkingplus.dk/om-os/"))
+                    receive.invoke(it.runtime,false,"Ответ по карточке.")
                 }
             }
             question("Что находится в Коворкинг Плюс?",true,"first")

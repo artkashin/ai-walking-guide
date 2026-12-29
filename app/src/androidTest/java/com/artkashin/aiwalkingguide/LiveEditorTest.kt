@@ -6,18 +6,18 @@ import org.junit.Test
 
 class LiveEditorTest {
     @Test fun syntheticVoiceTurnsEditWithoutOpeningAMicrophoneOrCallingTheNetwork() {
-        val type = LiveWalkActivity::class.java
+        val type = LiveRuntime::class.java
         val receive = type.getDeclaredMethod("receive", Boolean::class.javaPrimitiveType, String::class.java)
             .apply { isAccessible = true }
         val editor = type.getDeclaredField("voicePlace").apply { isAccessible = true }
         ActivityScenario.launch(LiveWalkActivity::class.java).use { activity ->
             fun say(user: Boolean, text: String) {
-                activity.onActivity { receive.invoke(it,user,text) }
+                activity.onActivity { receive.invoke(it.runtime,user,text) }
             }
             fun waitFor(condition: (LivePlaceDraft?) -> Boolean) {
                 repeat(100) {
                     var ok = false
-                    activity.onActivity { ok = condition((editor.get(it) as LivePlaceVoice).draft) }
+                    activity.onActivity { ok = condition((editor.get(it.runtime) as LivePlaceVoice).draft) }
                     if (ok) return
                     Thread.sleep(60)
                 }
