@@ -11,6 +11,7 @@ const range=()=>video()?clips[$('clip').value]:[20,2562];
 const paid=()=>video() && $('mode').value==='live';
 const report=msg=>$('status').textContent=msg;
 const now=()=>performance.now();
+let probe=null;
 let frame,ready=false,tabReady=false,stream,run,remote,ctx,deadline,statsTimer,timer,stopReason;
 let t,lastClock,started,startedAt,stalled,lastGps,closed=true,closing=false,statsBusy=false;
 const canvas=$('map'),g=canvas.getContext('2d');
@@ -95,6 +96,7 @@ function stop(reason,complete=false){
   closing=true;stopReason=reason;
   run.completed=complete;event('stop',reason);
   bus.postMessage({kind:'stop'});
+  if(probe){probe=null;finish(reason);return}
   frame.endWalk(reason);
   setTimeout(()=>finish(reason),3000);
 }
@@ -124,18 +126,35 @@ function sample(at){
 }
 bus.onmessage=({data})=>{
   if(data.kind==='error'){
-    tabReady=false;report('Ошибка YouTube '+data.code+'. Проверьте доступность встраивания ролика.');
-    if(!closed)stop('Ошибка проигрывателя');
+    tabReady=false;
+    const message='Ошибка YouTube '+data.code;
+    report(message+'. Проверьте доступность встраивания ролика.');
+    if(!closed)stop(message);
     display();return;
   }
   if(data.kind!=='clock'||!video())return;
   if(data.id!==track.videoId){if(!closed)stop('Источник видео изменился');return}
   lastClock=now();
   if(!tabReady){tabReady=true;display();report('Проигрыватель готов. Выберите его вкладку.')}
+  if(probe && !closed && !closing && data.state===1 && data.rate===1 && Number.isFinite(data.t)) {
+    const start=run.start;
+    if(data.t>=start-4 && data.t<=start+1){
+      probe.first??=data.t;
+      if(data.t-probe.first>=1) {
+        bus.postMessage({kind:'stop'});
+        run.probeSec=+(data.t-probe.first).toFixed(2);
+        event('sourceReady',run.probeSec);
+        probe=null;
+        connect();
+      }
+    }
+    return;
+  }
   if(started && !closing && !closed) {
     if(data.state===0)return stop('Ролик закончился раньше отметки');
     if(data.state===1){
       if(data.rate!==1)return stop('Изменилась скорость');
+      if(t===run.start && data.t<run.start && data.t>=run.start-4)return;
       sample(data.t);
     }
   }
@@ -156,7 +175,7 @@ $('share').onclick=async()=>{
     const lost=()=>{if(!closed)stop('Захват вкладки прекращён');else {cleanupStream();display()}};
     v.onended=lost;v.oncapturehandlechange=()=>{if(!constrain())lost()};
     $('preview').srcObject=stream;$('preview').hidden=false;canvas.hidden=true;
-    report('Вкладка подтверждена. Проверьте изображение перед запуском.');
+    report('Вкладка подтверждена. Перед сеансом проверим, что ролик воспроизводится.');
   } catch(e) {cleanupStream();report('Нужна вкладка «Odense Video» в обычном окне Chrome. '+(e.message==='WrongTab'?'Вкладка не подтверждена.':e.name))}
   display();
 };
@@ -268,10 +287,24 @@ $('start').onclick=async()=>{
   run={source:source(),mode:paid()?'live':'loopback',videoId:video()?track.videoId:null,start,limit,
     recordedAt:new Date().toISOString(),track:track.kind,fixes:0,received:0,videoBytes:0,frames:0,decoded:0,gpsAcknowledged:0,events:[]};
   report('Установка WebRTC…');
-  deadline=setTimeout(()=>stop('Достигнут лимит времени'),(video()?limit-start+30:40)*1000);
   try {
-    if(!video())stream=canvas.captureStream(8);
     ctx=new AudioContext();await ctx.resume();
+    if(closed||closing)return;
+    if(video()){
+      // Require actual 1x playback before a paid offer, not just iframe readiness.
+      probe={};
+      report('Проверяю ход видео до открытия сеанса…');
+      bus.postMessage({kind:'play',start:start-3});
+      deadline=setTimeout(()=>stop('Плеер не начал воспроизведение. Live не запускался'),15000);
+    }else connect();
+  }catch{stop('Не удалось создать аудиоканал')}
+};
+async function connect(){
+  clearTimeout(deadline);
+  deadline=setTimeout(()=>stop('Достигнут лимит времени'),(video()?run.limit-run.start+30:40)*1000);
+  report('Установка WebRTC…');
+  try{
+    if(!video())stream=canvas.captureStream(8);
     frame.document.getElementById('web').value='off';
     frame.document.getElementById('pocket').value='off';
     await frame.beginWalk(1,'','free');

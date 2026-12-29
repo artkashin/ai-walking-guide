@@ -64,14 +64,21 @@ const report={source:external?'official-embed':'fixture',ok:false};
     await app.waitForFunction(()=>!document.querySelector('#start').disabled);
     report.stage='play';
     await app.click('#start');
-    await app.waitForFunction(()=>Number(document.querySelector('#fixes').textContent)>=3 || !!window.result);
+    await app.waitForFunction(()=>Number(document.querySelector('#fixes').textContent)>=3 || !!window.result,null,{timeout:35000});
     await app.waitForTimeout(800);
     if(await app.isEnabled('#stop')) await app.click('#stop');
     await app.waitForFunction(()=>!!window.result);
     const r=await app.evaluate(()=>window.result);
     Object.assign(report,{stage:'verify',mode:r.mode,gps:r.fixes,start:r.start,end:r.end,decoded:r.decoded,
-      received:r.received,reason:r.stop,transcript:r.metrics.guideTurns});
+      received:r.received,preflight:r.probeSec,reason:r.stop,transcript:r.metrics.guideTurns});
     assert.equal(r.mode,'loopback');
+    if(external && !r.probeSec){
+      assert.equal(r.fixes,0);
+      assert.equal(r.videoBytes,0);
+      report.stage='provider-unavailable';
+      return;
+    }
+    assert.ok(r.probeSec>=1);
     assert.equal(r.metrics.userTurns,0);
     assert.ok(r.received>=3 && r.end>r.start+8 && r.decoded>0);
     await tab.close();
