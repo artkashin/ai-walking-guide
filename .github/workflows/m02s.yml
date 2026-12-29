@@ -1,0 +1,37 @@
+name: M02S direct preview
+on:
+  push:
+    branches: ['experiment/m02s-direct-live']
+    paths: ['m02s/src/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - run: ./gradlew --no-daemon -Pm02s :m02s:testDebugUnitTest :m02s:assembleDebug
+      - name: Verify standalone debug signature and package
+        run: |
+          apk=AI-Walking-Guide-M02S.apk
+          cp m02s/build/outputs/apk/debug/m02s-debug.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.artkashin.aiwalkingguide.m02s'" badging.txt
+          grep -F "launchable-activity:" badging.txt
+          sha256sum "$apk" | tee "$apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Walking-Guide-M02S
+          path: AI-Walking-Guide-M02S.apk*
+          retention-days: 30
