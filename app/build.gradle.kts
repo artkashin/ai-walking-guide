@@ -24,7 +24,7 @@ android {
             require(code in 8L..2_100_000_000L)
             code.toInt()
         } ?: 7
-        versionName = "0.5.1" + providers.gradleProperty("phoneBuild").orNull?.let { number ->
+        versionName = "0.5.2" + providers.gradleProperty("phoneBuild").orNull?.let { number ->
             require(number.matches(Regex("[0-9]+")))
             "-build-$number"
         }.orEmpty()

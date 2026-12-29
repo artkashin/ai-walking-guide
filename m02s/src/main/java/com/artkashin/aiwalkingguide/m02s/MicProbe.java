@@ -20,18 +20,23 @@ final class MicProbe {
     private final Listener listener;
     private final boolean hfp;
     private final String mac;
-    private final MicStats stats=new MicStats();
+    private final MicStats stats;
+    private final int rate;
     private volatile MicStats camera, after;
-    void cameraStarted() { camera=new MicStats(); }
-    void imageReady() { after=new MicStats(); }
+    void cameraStarted() { camera=new MicStats(rate); }
+    void imageReady() { after=new MicStats(rate); }
     private AudioDeviceInfo target;
     private volatile boolean closed;
-    private boolean legacySco, requested, changedMode, confirmed;
+    private boolean legacySco, requested, changedMode;
+    private volatile boolean confirmed;
+    private volatile boolean routed;
     private volatile long lastRead;
     private long started;
     private int priorMode;
 
-    MicProbe(Context ctx,boolean hfp,String mac,Listener listener) {
+    MicProbe(Context ctx,boolean hfp,String mac,int rate,Listener listener) {
+        this.rate=rate;
+        this.stats=new MicStats(rate);
         this.am=ctx.getSystemService(AudioManager.class);
         this.hfp=hfp;
         this.listener=listener;
@@ -69,12 +74,12 @@ final class MicProbe {
             if(Build.VERSION.SDK_INT>=31) {
                 target=select(am.getAvailableCommunicationDevices().toArray(new AudioDeviceInfo[0]));
                 if(target==null || !am.setCommunicationDevice(target)) {
-                    listener.failed("HFP M02S недоступен · включите «Звонки» в Bluetooth и отключите другие гарнитуры"); return;
+                    listener.failed("Микрофон очков недоступен · включите «Звонки» в Bluetooth и отключите другие гарнитуры"); return;
                 }
                 requested=true;
             } else {
                 if(!am.isBluetoothScoAvailableOffCall()) {
-                    listener.failed("Android не поддерживает SCO вне звонка"); return;
+                    listener.failed("Микрофон гарнитуры доступен только во время звонка"); return;
                 }
                 legacySco=true;
                 am.startBluetoothSco();
@@ -105,7 +110,11 @@ final class MicProbe {
         if(closed) return;
         long now=SystemClock.elapsedRealtime();
         if(!confirmed && now-started>9000) {
-            listener.failed("Нет подтверждения микрофона за 9 с · проверьте маршрут и разрешения"); return;
+            if(!routed) listener.failed("Нет звука с выбранного микрофона за 9 с");
+            else if(now-lastRead>1400) listener.failed("Звук с выбранного микрофона перестал поступать");
+            else if(!stats.hasSignal()) listener.failed("Нет сигнала выше −60 dBFS за 9 с · говорите во время теста");
+            else listener.failed("Звук с микрофона прерывается");
+            return;
         }
         if(confirmed && now-lastRead>1400) { listener.failed("Нет аудиоданных более 1,4 с"); return; }
         ui.postDelayed(this::watch,300);
@@ -126,22 +135,30 @@ final class MicProbe {
         AudioRecord recorder=null;
         try {
             int channel=AudioFormat.CHANNEL_IN_MONO, pcm=AudioFormat.ENCODING_PCM_16BIT;
-            int min=AudioRecord.getMinBufferSize(MicStats.RATE,channel,pcm);
-            if(min<=0) throw new IllegalStateException("PCM 16k");
+            int min=AudioRecord.getMinBufferSize(rate,channel,pcm);
+            if(min<=0) throw new IllegalStateException("PCM "+rate);
             recorder=new AudioRecord(hfp?MediaRecorder.AudioSource.VOICE_COMMUNICATION:MediaRecorder.AudioSource.MIC,
-                    MicStats.RATE,channel,pcm,Math.max(min*2,6400));
+                    rate,channel,pcm,Math.max(min*2,rate*2/5));
             if(!hfp && !recorder.setPreferredDevice(target)) throw new IllegalStateException("built-in");
             if(closed) return;
             recorder.startRecording();
             if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException();
-            short[] buf=new short[320];
-            long since=-1, nextUpdate=0;
+            short[] buf=new short[rate/50];
+            long nextUpdate=0, nextInfo=0;
+            String previousInfo="";
             int route=-1, lastType=-1, high=-96;
-            boolean reported=false;
-            String name=hfp?"HFP / SCO":"Микрофон телефона";
+            String name=hfp?"Микрофон очков":"Микрофон телефона";
             while(!closed) {
                 int n=recorder.read(buf,0,buf.length,AudioRecord.READ_NON_BLOCKING);
                 if(n<0) { post(()->listener.failed("Ошибка чтения PCM · "+n)); return; }
+                if(Build.VERSION.SDK_INT>=29 && SystemClock.elapsedRealtime()>=nextInfo) {
+                    nextInfo=SystemClock.elapsedRealtime()+500;
+                    String info=recordingInfo(recorder);
+                    if(!previousInfo.equals(info)) {
+                        previousInfo=info;
+                        post(()->listener.note(info));
+                    }
+                }
                 if(n==0) { SystemClock.sleep(6); continue; }
                 long now=SystemClock.elapsedRealtime();
                 AudioDeviceInfo source=recorder.getRoutedDevice();
@@ -153,10 +170,10 @@ final class MicProbe {
                 }
                 if(route==-1) {
                     route=source.getId();
-                    since=now;
-                    post(()->listener.note("Вход подтверждён · "+name+" · тип "+type+" · PCM 16 кГц"));
+                    post(()->listener.note("Маршрут выбран · "+name+" · тип "+type+" · PCM "+rate/1000+" кГц"));
                 }
                 lastRead=now;
+                routed=true;
                 high=Math.max(high,stats.add(buf,n,now));
                 MicStats part=after!=null?after:camera;
                 if(part!=null) part.add(buf,n,now);
@@ -164,9 +181,12 @@ final class MicProbe {
                     int db=high; high=-96; nextUpdate=now+250;
                     post(()->listener.meter(name+"   ·   "+db+" dBFS"));
                 }
-                if(!reported && now-since>=1200) {
-                    reported=true;
-                    post(()->{ confirmed=true; listener.stable(); });
+                if(!confirmed && stats.ready(now)) {
+                    post(()->{
+                        if(confirmed || !stats.ready(SystemClock.elapsedRealtime())) return;
+                        confirmed=true;
+                        listener.stable();
+                    });
                 }
             }
         } catch(RuntimeException e) {
@@ -174,6 +194,15 @@ final class MicProbe {
         } finally {
             if(recorder!=null) recorder.release();
         }
+    }
+    @android.annotation.TargetApi(29)
+    private static String recordingInfo(AudioRecord recorder) {
+        try {
+            AudioRecordingConfiguration config=recorder.getActiveRecordingConfiguration();
+            if(config==null) return "Android · жду конфигурацию записи";
+            return "Android · вход "+config.getFormat().getSampleRate()+" Гц · заглушён системой: "+
+                (config.isClientSilenced()?"да":"нет");
+        } catch(RuntimeException ignored) { return "Android · конфигурация записи недоступна"; }
     }
     String summary() { return stats.summary(); }
     void report() {

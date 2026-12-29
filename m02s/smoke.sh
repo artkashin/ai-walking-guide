@@ -61,10 +61,22 @@ sleep 2
 adb shell uiautomator dump /sdcard/m02s.xml
 adb exec-out cat /sdcard/m02s.xml > screen.xml
 grep -Fq 'Найти очки' screen.xml
-grep -Fq 'HFP + BLE-фото' screen.xml
-grep -Fq 'Телефон + фото' screen.xml
-grep -Fq 'HFP + RTSP' screen.xml
-echo 'M02S opened from the main menu with all three modes'
+grep -Fq 'Живое видео с очков' screen.xml
+# The rest of the full-width labels may need a scroll on a compact display.
+cp screen.xml labels.xml
+for i in 1 2 3; do
+  if grep -Fq 'Фото с очков и микрофон телефона' labels.xml; then break; fi
+  read -r width height < <(adb shell wm size | tail -1 | tr -d '\r' | awk '{print $NF}' | tr x ' ')
+  adb shell input swipe $((width/2)) $((height*3/4)) $((width/2)) $((height/3)) 450
+  sleep 1
+  adb shell uiautomator dump /sdcard/m02s.xml
+  adb exec-out cat /sdcard/m02s.xml >> labels.xml
+done
+grep -Fq 'Видео и микрофон очков' labels.xml
+grep -Fq 'Фото и микрофон очков' labels.xml
+grep -Fq 'Только микрофон очков' labels.xml
+grep -Fq 'Фото с очков и микрофон телефона' labels.xml
+echo 'M02S opened from the main menu with all five checks'
 adb shell input keyevent BACK
 sleep 1
 adb shell uiautomator dump /sdcard/home.xml

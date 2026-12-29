@@ -33,7 +33,7 @@ final class PhotoProbe {
         if(ready || closed) return;
         ready=true;
         listener.note("Фото готово за "+elapsed()+" мс · получаю JPEG");
-        listener.progress("Загрузка фото по BLE");
+        listener.progress("Загрузка фото по Bluetooth");
         timer.postDelayed(()->{ receiving=true; request(); },350);
     }
     private long elapsed() { return SystemClock.elapsedRealtime()-started; }
@@ -55,7 +55,7 @@ final class PhotoProbe {
             timer.removeCallbacks(stalled);
             retries=0;
             if(photo.received()!=photo.total()) {
-                listener.progress("BLE · "+photo.received()+" / "+photo.total()+" блоков");
+                listener.progress("Загрузка фото · "+photo.received()+" / "+photo.total()+" блоков");
                 request();
                 return;
             }
