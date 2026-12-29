@@ -63,6 +63,7 @@ class LiveSessionTest {
         assertNull(step(22000))
         assertNull(step(46000))
         assertEquals(museum,step(50000))
+        a.abort(park) // late archival of the preceding discussion
         assertTrue(a.confirm(museum,50000))
         assertNull(step(85000))
         assertNull(step(89000))

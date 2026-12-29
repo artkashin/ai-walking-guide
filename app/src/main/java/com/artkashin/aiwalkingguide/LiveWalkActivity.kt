@@ -210,7 +210,7 @@ class LiveWalkActivity : ComponentActivity() {
         linkedPlayback=false
         audible=false
         pendingArrival=null
-        arrivals.abort()
+        arrivals.abort(place)
     }
     private var lastTurn: DiscussionTurn? = null
     private var placeCommandHandled = false

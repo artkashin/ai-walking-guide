@@ -65,6 +65,11 @@ class FreeModeTest {
                 if (failEarly) {
                     assertEquals(listOf(7080000L to "Garden"),audible)
                     assertFalse(a.id in store.excluded(session))
+                    assertTrue(guide.recordLiveArrival(session,a))
+                    guide.finishLiveArrival(session,a,true)
+                    assertTrue(a.id in guide.state.value.excluded)
+                    assertFalse(guide.recordLiveArrival(session,a))
+                    assertFalse(guide.recordLiveArrival("foreign",a.copy(id="other")))
                     guide.stopPlayback()
                     assertTrue(state.value.automaticHeld)
                     return@runOnMainSync

@@ -14,7 +14,9 @@ internal class LiveArrivals {
 
     private var pending: Poi? = null
     fun resetFixes() { previous = null }
-    fun abort() {
+    fun abort(place: Poi? = null) {
+        // A new stop may have just been selected when we archive the previous answer.
+        if (place != null && pending != place) return
         pending = null
         resetFixes()
     }
