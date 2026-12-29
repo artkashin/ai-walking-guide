@@ -237,6 +237,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
     }
     @Override public void meter(String text) { level.setText(text); }
     @Override public void failed(String reason) { finishVideo(reason); }
+    private final Object captureToken = new Object();
     private void runTest(Mode requested) {
         if(!visible || mode!=null || !ready || ble==null) return;
         ArrayList<String> permissions=new ArrayList<>();
@@ -252,6 +253,10 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         if(!permissions.isEmpty()) {
             pending=requested;
             requestPermissions(permissions.toArray(new String[0]),52);
+            return;
+        }
+        if(requested != Mode.RTSP && !CaptureGate.device.acquire(captureToken)) {
+            note("Микрофон занят. Завершите Live или выключите голосовое управление.");
             return;
         }
         snapshot.setImageDrawable(null);
@@ -297,7 +302,8 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         if(mode==null) return;
         Mode ending=mode; mode=null;
         if(mic!=null) {
-            mic.close(); mic.report(); mic=null;
+            try { mic.close(); mic.report(); }
+            finally { mic=null; CaptureGate.device.release(captureToken); }
             level.setText("Микрофон выключен");
         }
         if(photo!=null) { photo.close(); photo=null; }

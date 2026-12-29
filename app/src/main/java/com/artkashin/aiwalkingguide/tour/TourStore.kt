@@ -13,7 +13,7 @@ import com.artkashin.aiwalkingguide.audio.NarrationItem
 import com.artkashin.aiwalkingguide.voice.VoiceTurn
 
 /** SQLite transactions keep reservations and alias resolution atomic across process restart. */
-class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(context, name, null, 8) {
+class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(context, name, null, 9) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE session(id TEXT PRIMARY KEY, active INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE memory(session TEXT NOT NULL, poi TEXT NOT NULL, state TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(session,poi))")
@@ -30,7 +30,28 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
     }
     private fun createNarrations(db: SQLiteDatabase) { db.execSQL("CREATE TABLE narration(session TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, listened INTEGER NOT NULL DEFAULT 0, touched INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session,id))") }
     private fun createVoiceTurns(db: SQLiteDatabase){db.execSQL("CREATE TABLE voice_turns(session TEXT PRIMARY KEY,payload TEXT NOT NULL)")}
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if(old<2)createNarrations(db);if(old<3)createVoiceTurns(db);if(old<4)db.installPrograms();if(old<5)db.installJournal();if(old<6)db.installRoutes();if(old<7)db.installTrack();if(old<8)createLiveHistory(db) }
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if(old<2)createNarrations(db);if(old<3)createVoiceTurns(db);if(old<4)db.installPrograms();if(old<5)db.installJournal();if(old<6)db.installRoutes();if(old<7)db.installTrack();if(old<8)createLiveHistory(db)
+        if(old<9) {
+            // v8 copied rows when a Wikidata ID became known. Fold legacy copies once.
+            val duplicates = db.rawQuery("""SELECT DISTINCT a.name,a.canonical FROM alias a
+                JOIN memory m ON m.poi=a.name WHERE a.name<>a.canonical""",null).use { rows ->
+                buildList { while(rows.moveToNext()) add(rows.getString(0) to rows.getString(1)) }
+            }
+            duplicates.forEach { (oldId,id) -> moveMemory(db,oldId,id) }
+        }
+    }
+
+    private fun moveMemory(db: SQLiteDatabase, oldId: String, id: String) {
+        if(oldId == id) return
+        // One row per walk. Keep terminal evidence ahead of provisional reservations.
+        fun priority(state: String) = "CASE $state WHEN 'COMPLETED' THEN 5 WHEN 'SKIPPED' THEN 4 WHEN 'PLAYING' THEN 3 WHEN 'PAUSED' THEN 2 ELSE 1 END"
+        db.execSQL("""INSERT OR REPLACE INTO memory(session,poi,state,title)
+            SELECT src.session,?,src.state,src.title FROM memory src
+            LEFT JOIN memory dst ON dst.session=src.session AND dst.poi=?
+            WHERE src.poi=? AND (dst.poi IS NULL OR ${priority("src.state")} > ${priority("dst.state")})""",
+            arrayOf(id,id,oldId))
+        db.execSQL("DELETE FROM memory WHERE poi=?",arrayOf(oldId))
+    }
     private fun createLiveHistory(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS live_history(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
     }
@@ -111,8 +132,7 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
             // Wikidata is provider-independent; otherwise retain an existing canonical identity.
             val target = names.firstOrNull { it.startsWith("wd:") } ?: names.firstOrNull { it != poi.id && !it.startsWith("wiki:") } ?: canonical(poi.id)
             for(name in names) {
-                db.execSQL("INSERT OR REPLACE INTO memory SELECT session,?,state,title FROM memory WHERE poi=? AND state IN ('COMPLETED','SKIPPED')", arrayOf(target,name))
-                db.execSQL("INSERT OR IGNORE INTO memory SELECT session,?,state,title FROM memory WHERE poi=?", arrayOf(target,name))
+                moveMemory(db,name,target)
                 db.execSQL("UPDATE alias SET canonical=? WHERE canonical=?", arrayOf(target,name))
                 db.execSQL("INSERT OR REPLACE INTO alias VALUES(?,?)", arrayOf(name,target))
             }
@@ -132,6 +152,13 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
             put("session",session);put("poi",c);put("state","RESERVED");put("title",poi.title)
         },SQLiteDatabase.CONFLICT_IGNORE) != -1L
     }
+    @Synchronized fun heardLive(session: String, poi: Poi): Boolean = writableDatabase.atomic {
+        val place = resolve(poi)
+        if (!reserve(session,place)) return@atomic false
+        state(session,place,NarrationState.PLAYING)
+        true
+    }
+
     @Synchronized fun releaseReservation(session: String, poi: Poi) {
         writableDatabase.delete("memory", "session=? AND poi=? AND state='RESERVED'", arrayOf(session, canonical(poi.id)))
     }
@@ -162,7 +189,7 @@ class TourStore(context: Context,name: String="tours.db") : SQLiteOpenHelper(con
         return Poi(j.getString("id"),j.getString("title"),Position(j.getDouble("lat"),j.getDouble("lon")),j.getString("extract"),j.getString("source"),(0 until a.length()).map{a.getString(it)}.toSet(),j.optString("note"),
             List(photos.length()) { i -> photos.getJSONObject(i).let { LocalPhoto(it.getString("walk"), it.getString("key")) } })
     }
-    @Synchronized fun cache(pois: List<Poi>) {
+    @Synchronized fun cache(pois: List<Poi>) = writableDatabase.atomic {
         pois.forEach { writableDatabase.execSQL("INSERT OR REPLACE INTO cache VALUES(?,?)",arrayOf(it.id,encode(it))) }
         writableDatabase.execSQL("DELETE FROM cache WHERE rowid NOT IN (SELECT rowid FROM cache ORDER BY rowid DESC LIMIT 2000)")
     }

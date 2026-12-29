@@ -8,7 +8,9 @@ import org.junit.Test
 import java.io.File
 
 class FreeModeTest {
-    @Test fun twoHoursWithNoFurtherInput() {
+    @Test fun twoHoursWithNoFurtherInput() = replay(false)
+    @Test fun temporaryAudioFailureStillReachesLastStop() = replay(true)
+    private fun replay(failEarly: Boolean) {
         val runner=InstrumentationRegistry.getInstrumentation()
         runner.runOnMainSync {
             val store=TourStore(runner.targetContext,"free-replay.db")
@@ -18,7 +20,11 @@ class FreeModeTest {
             val audible=mutableListOf<Pair<Long,String>>()
             val guide=TourController(runner.targetContext,store) { events ->
                 object: NarrationAudio {
-                    override suspend fun prepare(text:String): List<File> { spoken.add(text); return listOf(File("fixture")) }
+                    override suspend fun prepare(text:String): List<File> {
+                        if(failEarly && text.contains("Hall")) throw java.io.IOException("timeout")
+                        spoken.add(text)
+                        return listOf(File("fixture"))
+                    }
                     override fun play(files:List<File>,id:String,title:String) {
                         events.state(PlaybackState(id,title,PlaybackPhase.PLAYING,0,5000))
                         audible.add(now to title)
@@ -49,11 +55,19 @@ class FreeModeTest {
                 state.value=authorized
                 for(minute in 0..120) {
                     now=minute*60000L
-                    val places=when(minute) { 2,90 -> listOf(a); 118 -> listOf(b); else -> emptyList() }
+                    val places=when(minute) { 2 -> listOf(a); 90 -> if(failEarly) emptyList() else listOf(a); 118 -> listOf(b); else -> emptyList() }
                     fix.setLong(guide,android.os.SystemClock.elapsedRealtime())
                     state.value=state.value.copy(position=places.firstOrNull()?.position?:Position(55.45,10.4),
                         previousFix=places.firstOrNull()?.position,pois=places,excluded=guide.state.value.excluded)
                     state.value.dispatchNearby(now,now,false) { guide.narrate(it,false) }
+                }
+                assertFalse(state.value.automaticHeld)
+                if (failEarly) {
+                    assertEquals(listOf(7080000L to "Garden"),audible)
+                    assertFalse(a.id in store.excluded(session))
+                    guide.stopPlayback()
+                    assertTrue(state.value.automaticHeld)
+                    return@runOnMainSync
                 }
                 assertEquals(listOf("Это Hall.\n\n" + a.extract, "Это Garden.\n\n" + b.extract), spoken)
                 assertEquals(listOf(120000L to "Hall",7080000L to "Garden"),audible)

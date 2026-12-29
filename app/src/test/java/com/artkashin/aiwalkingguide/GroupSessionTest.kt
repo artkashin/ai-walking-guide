@@ -85,6 +85,7 @@ class GroupSessionTest {
             }
             val next = arrivals.accept(location.copy(fixElapsedRealtimeMs=now),now,emptyList(),listOf(early,late),emptySet())
             if (next != null) {
+                assertTrue(arrivals.confirm(next,now))
                 heard.add(next.id)
                 call = heard.size
                 bus.attach(call,++epoch)

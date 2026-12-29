@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide
 
 import android.Manifest
+import com.artkashin.aiwalkingguide.m02s.CaptureGate
 import com.artkashin.aiwalkingguide.pack.*
 import com.artkashin.aiwalkingguide.tour.Poi
 import com.artkashin.aiwalkingguide.tour.Position
@@ -188,6 +189,29 @@ class LiveWalkActivity : ComponentActivity() {
     private var spokenQuestion = ""
     private var spokenAnswer = ""
     private var pendingArrival: Poi? = null
+    private val captureToken = Any()
+    private var ownsCapture = false
+    private var linkedWalk: String? = null
+    private var arrivalTicket = 0
+    private var audible = false
+    private var linkedPlayback = false
+
+    private fun confirmArrival() {
+        val place = pendingArrival ?: return
+        if(!audible || spokenAnswer.isBlank() || spokenQuestion.isNotBlank()) return
+        if(!arrivals.confirm(place,now())) return
+        linkedPlayback = linkedWalk?.let { guide.recordLiveArrival(it,place) } == true
+    }
+    private fun settleArrival() {
+        val place = pendingArrival ?: return
+        if(linkedPlayback) linkedWalk?.let { walk ->
+            guide.finishLiveArrival(walk,place,!interrupted && now()-lastSpeech >= 10000L)
+        }
+        linkedPlayback=false
+        audible=false
+        pendingArrival=null
+        arrivals.abort()
+    }
     private var lastTurn: DiscussionTurn? = null
     private var placeCommandHandled = false
     private var voicePlace = LivePlaceVoice()
@@ -226,6 +250,7 @@ class LiveWalkActivity : ComponentActivity() {
         closeAddress()
         group.attach(0)
         archiveTurn()
+        arrivals.abort()
         voicePlace = LivePlaceVoice()
         recentTurns.clear()
         lastTurn = null
@@ -246,7 +271,7 @@ class LiveWalkActivity : ComponentActivity() {
         arrivals.resetFixes()
         sentGpsAt=0L
         lastGpsStamp=null
-        guide.liveAudio(false)
+        if(ownsCapture) guide.liveAudio(false)
         lookup?.cancel()
         lookup = null
         request?.cancel()
@@ -276,7 +301,7 @@ class LiveWalkActivity : ComponentActivity() {
         cacheJob=null
         cachedAround=null
         cached=emptyList()
-        guide.liveTour(false)
+        if(ownsCapture) guide.liveTour(false)
         wakeJob?.cancel()
         wakeJob = null
         endTurn()
@@ -285,6 +310,9 @@ class LiveWalkActivity : ComponentActivity() {
         monitor = null
         promoted = false
         LiveAudioService.release(this)
+        linkedWalk=null
+        ownsCapture=false
+        CaptureGate.device.release(captureToken)
     }
 
     private var keyBusy = false
@@ -333,9 +361,15 @@ class LiveWalkActivity : ComponentActivity() {
             }
         }
         page.evaluateJavascript("activeOptions($sendGps,$background)",null)
+        if(!CaptureGate.device.acquire(captureToken)) {
+            page.evaluateJavascript("startDenied();statusText('Микрофон занят другим режимом.')",null)
+            return
+        }
+        ownsCapture=true
         arrivals=LiveArrivals()
         reviewRequired=guide.state.value.planEnabled
         trackingWalk=guide.state.value.active
+        linkedWalk=if(trackingWalk) guide.sessionKey() else null
         armed = true
         page.evaluateJavascript("waiting('Запускаю голосовой режим…',false)", null)
         if (!background) audioReady() else try {
@@ -452,6 +486,7 @@ class LiveWalkActivity : ComponentActivity() {
                     reviewRequired && (LiveWeb.planProblem(guide.state.value) != null || selection[place]?.automatic != true) ||
                     freshPosition()?.let { it.accuracy<=20 && it.distance(place.position)<=40 }!=true)) {
                     closeAddress()
+                    arrivals.abort()
                     waitForWake()
                     return@launch
                 }
@@ -465,7 +500,7 @@ class LiveWalkActivity : ComponentActivity() {
                 LiveAudioService.paid(true)
                 lastSpeech=now()
                 val title=JSONObject.quote(place?.title?.take(120).orEmpty())
-                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"')",null)
+                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket)",null)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -478,6 +513,8 @@ class LiveWalkActivity : ComponentActivity() {
     private fun stageArrival(place: Poi) {
         val prepared = selection[place]
         arrivalCard = prepared?.card(place) ?: LiveArrivals.card(place)
+        arrivalTicket++
+        audible=false
         pendingArrival = place
         links = prepared?.sources?.toSet().orEmpty() + listOfNotNull(place.source.takeIf { it.startsWith("https://") })
     }
@@ -513,7 +550,7 @@ class LiveWalkActivity : ComponentActivity() {
 
     private fun detectArrival() {
         val state=guide.state.value
-        if (trackingWalk && !state.active || state.replay || !hasLocation()) {
+        if (trackingWalk && (!state.active || guide.sessionKey()!=linkedWalk) || state.replay || !hasLocation()) {
             stopLive("Прогулка остановлена или геолокация недоступна.")
             return
         }
@@ -576,7 +613,7 @@ class LiveWalkActivity : ComponentActivity() {
             arrival=next
             subject=next.title
             lastSpeech=now()
-            page.evaluateJavascript("nextStop($activeId,"+JSONObject.quote(arrivalCard)+")",null)
+            page.evaluateJavascript("nextStop($activeId,"+JSONObject.quote(arrivalCard)+",$arrivalTicket)",null)
         }
     }
 
@@ -797,6 +834,13 @@ class LiveWalkActivity : ComponentActivity() {
 
         @JavascriptInterface fun back() = runOnUiThread { finish() }
 
+        @JavascriptInterface fun audibleArrival(id: Int, ticket: Int) = runOnUiThread {
+            if(id == activeId && id != 0 && !ending && ticket == arrivalTicket && pendingArrival != null) {
+                audible=true
+                confirmArrival()
+            }
+        }
+
         @JavascriptInterface fun transcript(id: Int, user: Boolean, delta: String) = runOnUiThread {
             if (activeId == id && id != 0 && !ending) receive(user, delta.take(1600))
         }
@@ -967,7 +1011,10 @@ class LiveWalkActivity : ComponentActivity() {
     }
 
     private fun archiveTurn() {
-        if (answerId.isEmpty()) return
+        if (answerId.isEmpty()) {
+            settleArrival()
+            return
+        }
         val q = spokenQuestion.trim()
         val a = spokenAnswer.trim()
         val named = pendingArrival?.let { LiveTopic(it.title,it.id) }
@@ -975,7 +1022,7 @@ class LiveWalkActivity : ComponentActivity() {
         val target = LiveDiscussion.topic(q, named, topic ?: lastSubject.takeIf { it.isNotBlank() }?.let { LiveTopic(it) })
         val control = placeCommandHandled || LiveDiscussion.command(q)
         val turn = DiscussionTurn(answerId, turnTime, target, q, a, search.result?.optString("text").orEmpty(), links, control)
-        if (rememberWalk && (q.isNotBlank() || pendingArrival != null))
+        if (rememberWalk && (q.isNotBlank() || pendingArrival != null && audible))
             memory.remember(turn, named?.title ?: subject)
         if (!control && (q.isNotBlank() || pendingArrival != null)) {
             recentTurns.addFirst(turn)
@@ -991,7 +1038,7 @@ class LiveWalkActivity : ComponentActivity() {
         answerId = ""
         spokenQuestion = ""
         spokenAnswer = ""
-        pendingArrival = null
+        settleArrival()
     }
 
     private fun showHistory(target: LiveTopic?, fix: Position?) {
@@ -1081,6 +1128,7 @@ class LiveWalkActivity : ComponentActivity() {
             question = spokenQuestion.takeLast(1200)
         } else {
             spokenAnswer += delta
+            confirmArrival()
             response = spokenAnswer.takeLast(1600)
         }
         previousInput = user

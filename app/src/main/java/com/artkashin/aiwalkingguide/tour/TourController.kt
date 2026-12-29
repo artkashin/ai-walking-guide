@@ -1,6 +1,7 @@
 package com.artkashin.aiwalkingguide.tour
 
 import android.content.Context
+import com.artkashin.aiwalkingguide.m02s.CaptureGate
 import com.artkashin.aiwalkingguide.pack.*
 import android.net.Uri
 import android.graphics.Bitmap
@@ -64,6 +65,10 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     private val preferences=GuidePreferences(prefs)
     private var session=db.session()
+    private val io = Dispatchers.IO.limitedParallelism(1)
+    private var goalGeneration = 0L
+    private val failures = StoryFailures()
+    private val voiceToken = Any()
     val account=ChatGptAccount(context)
     private val mutable=MutableStateFlow(GuideState(connected=account.connected(),planEnabled=account.planEnabled(),authStatus=account.diagnostic(),detail=preferences.detail, autoMetres=preferences.autoMetres))
     val state=mutable.asStateFlow()
@@ -92,7 +97,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private val voiceEngine=HandsFreeEngine(context,{phase->mutable.update{it.copy(voice=it.voice.copy(phase=phase))}},
         {notice("Гид слушает команду после фразы пробуждения.")},
         {handleVoiceCommand(it)},
-        {message->mutable.update{it.copy(voice=it.voice.copy(enabled=false,phase=VoicePhase.ERROR,error=message))};notice(message)})
+        {message->CaptureGate.device.release(voiceToken);mutable.update{it.copy(voice=it.voice.copy(enabled=false,phase=VoicePhase.ERROR,error=message))};notice(message)})
     private var fixes = WalkingFixes()
     private val location=PhoneLocation(context,{onPosition(it)},{notice(it)})
     private var manualPlayback=false
@@ -112,7 +117,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
                 else if(snapshot.phase==PlaybackPhase.PAUSED)db.state(session,it,NarrationState.PAUSED)
             }
         }
-    },{ id -> if(id=="$session:$generation" && id==state.value.playback.id)complete() },{ id -> if(id=="$session:$generation" && id==state.value.playback.id){notice("Ошибка воспроизведения. Повторите рассказ в плеере или проверьте русский голос.");skip(true)} },
+    },{ id -> if(id=="$session:$generation" && id==state.value.playback.id)complete() },{ id -> if(id=="$session:$generation" && id==state.value.playback.id){notice("Ошибка воспроизведения. Повторите рассказ в плеере или проверьте русский голос.");storyFailed()} },
         PlaybackTransport({ pause() },{ resume() },{ stopPlayback() })))
     init {
         mutable.update { it.copy(localTracks = tracks.items()) }
@@ -149,6 +154,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     fun searchConsent()=prefs.getBoolean("wiki-local-track-consent",false)
     fun automatic(value: Boolean) {
         nextStory.cancel()
+        if(value) failures.clear()
         mutable.update{it.copy(automatic=value,automaticHeld=false)}
         if(value)maybeNarrate()
     }
@@ -208,6 +214,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if (!state.value.replay) mutable.update { it.copy(position=null,previousFix=null,pois=emptyList(),gpsUncertain=false) }
         warmed.clear()
         retryAfter.clear()
+        failures.clear()
+        goalGeneration++
         mutable.update { it.copy(readyAhead = emptySet(), queueSize = 0) }
         voiceEngine.manualQuestion(false)
         photos.take()
@@ -243,6 +251,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         "SELECT 1 FROM track WHERE session=? LIMIT 1", arrayOf(id)).use { it.moveToFirst() }
     fun stories(id: String)=db.narrations(id)
     fun replayFromJournal(id: String,item: NarrationItem) {
+        if(liveSpeaking) return
         if(id==session) { playNarrationItem(item);return }
         if(state.value.active || state.value.replay)return
         skip()
@@ -316,11 +325,28 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             mutable.update { it.copy(previousFix = null, gpsUncertain = true) }
             return
         }
-        try { db.appendFix(session, point) }
-        catch (_: android.database.sqlite.SQLiteException) { notice("Не удалось сохранить точку прогулки.") }
+        val walk = session
+        val request = ++goalGeneration
+        // Preserve fix order even if Wikipedia refreshes finish out of order.
+        scope.launch {
+            try {
+                val goals = withContext(io) {
+                    synchronized(db) {
+                        ensureActive()
+                        if (db.session() != walk) return@synchronized null
+                        db.appendFix(walk,point)
+                        db.remaining(walk,position)
+                    }
+                }
+                if (goals != null && request == goalGeneration && session == walk)
+                    mutable.update { it.copy(goals=goals) }
+            } catch (_: android.database.sqlite.SQLiteException) {
+                if(session == walk) notice("Не удалось сохранить точку прогулки.")
+            }
+        }
         lastFix = position.fixElapsedRealtimeMs ?: return
         mutable.update { it.copy(position = position, previousFix = fixes.previous, gpsUncertain = false) }
-        loadGoals();maybeNarrate()
+        maybeNarrate()
         val now=android.os.SystemClock.elapsedRealtime()
         if (needsNearbyRefresh(position, searchPosition, now - searchAt)) search(position)
     }
@@ -340,15 +366,30 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         searchJob?.cancel()
         searchJob=scope.launch {
             searchAt=android.os.SystemClock.elapsedRealtime();searchPosition=position
-            fun combined(found: List<Poi>) = citySources.nearby(position, found)
-                .map(db::resolve).distinctBy { it.id }
-            val initial = combined(db.cached(position))
-            mutable.update { it.copy(busy = true, pois = initial) }
+            val walk = session
+            suspend fun combined(found: List<Poi>?) = withContext(io) {
+                val items = citySources.nearby(position, found ?: db.cached(position))
+                ensureActive()
+                if(found != null) synchronized(db) {
+                    ensureActive()
+                    db.cache(found)
+                }
+                items.map { poi ->
+                    synchronized(db) {
+                        ensureActive()
+                        db.resolve(poi)
+                    }
+                }.distinctBy { it.id }
+            }
+            var initial = emptyList<Poi>()
             try {
+                initial = combined(null)
+                if (session != walk) return@launch
+                mutable.update { it.copy(busy = true, pois = initial) }
                 val found = wiki.nearby(position)
                 ensureActive()
-                db.cache(found)
                 val pois = combined(found)
+                if(session != walk) return@launch
                 mutable.update { it.copy(pois = pois, message = if (pois.isEmpty())
                     "Новых мест не найдено. Гид молчит." else "Места найдены. Источник указан в карточке места.") }
                 refreshMemory();maybeNarrate()
@@ -372,8 +413,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private fun predictionKey(p: Poi, s: GuideState) = "$session:${textCache(p, s).name}"
 
     private fun prepareNext(s: GuideState) {
-        val eligible = s.copy(pois = s.withLocalPlaces().filterNot { stars(it) == 1 })
         val now = android.os.SystemClock.elapsedRealtime()
+        val eligible = s.copy(pois = s.withLocalPlaces().filterNot { stars(it) == 1 || failures.blocks(it,now) })
         val queue = eligible.preparationQueue(now - lastFix, voiceEngine.handlingCommand)
             .associateBy { predictionKey(it, s) }
         val ready = queue.filterKeys { it in warmed }.values.mapTo(mutableSetOf()) { it.id }
@@ -415,6 +456,16 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
 
+    internal fun recordLiveArrival(walk: String, place: Poi): Boolean {
+        if(walk != session || !state.value.active || !db.heardLive(walk,place)) return false
+        refreshMemory()
+        return true
+    }
+    internal fun finishLiveArrival(walk: String, place: Poi, completed: Boolean) {
+        if(walk != session) return
+        db.state(walk,place,if(completed) NarrationState.COMPLETED else NarrationState.PAUSED)
+        refreshMemory()
+    }
     private var liveTour = false
     internal fun liveTour(enabled: Boolean) {
         if (liveTour == enabled) return
@@ -440,7 +491,12 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         val s = state.value
         if (active) {
             nextStory.cancel()
-            if (s.playing || s.playback.phase == PlaybackPhase.BUFFERING) {
+            if (s.playback.phase == PlaybackPhase.GENERATING ||
+                (s.playback.phase == PlaybackPhase.BUFFERING && s.playback.durationMs == 0L)) {
+                if(!manualPlayback) s.current?.let { db.releaseReservation(session,it) }
+                detach()
+                refreshMemory()
+            } else if (s.playing || s.playback.phase == PlaybackPhase.BUFFERING) {
                 pausedForLive=s.playback.id
                 pause()
             }
@@ -454,7 +510,8 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     private fun maybeNarrate() {
         if (liveSpeaking || liveTour) return
         val current = state.value
-        val eligible = current.copy(pois = current.withLocalPlaces().filterNot { stars(it) == 1 })
+        val now = android.os.SystemClock.elapsedRealtime()
+        val eligible = current.copy(pois = current.withLocalPlaces().filterNot { stars(it) == 1 || failures.blocks(it,now) })
         var arrived = false
         eligible.dispatchNearby(android.os.SystemClock.elapsedRealtime(),lastFix,voiceEngine.handlingCommand) {
             arrived = true
@@ -464,6 +521,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     fun addGoal(p: Poi,add: Boolean) { if(state.value.replay)return;db.goal(session,p,add);loadGoals() }
     private fun loadGoals() {
+        goalGeneration++
         val p=state.value.position
         val goals=db.remaining(session,p)
         mutable.update{it.copy(goals=goals)}
@@ -654,6 +712,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
 
     fun narrate(raw: Poi,manual: Boolean=true, length: String? = null) {
+        if(liveSpeaking) return
         val s = state.value.let { it.copy(detail = length ?: it.detail) }
         if(s.replay) { notice("Реплей проверяет память и маршрут; сетевые запросы отключены.");return }
         val p=db.resolve(raw)
@@ -690,7 +749,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
                 if (prediction != null) speaker.stop(true)
                 synthesizeAndPlay(item,epoch,playbackId,automaticSession=if (manual) null else session)
             } catch(e: CancellationException) { throw e }
-            catch(e: Exception) { if(epoch==generation) { requestFailed(e);skip(true) } }
+            catch(e: Exception) { if(epoch==generation) { requestFailed(e);storyFailed(e) } }
         }
         if (prediction != null) storyJob?.invokeOnCompletion { prediction.cancel() }
     }
@@ -701,7 +760,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
         mutable.update{it.copy(text=item.text,selectedNarration=item,playback=it.playback.copy(phase=PlaybackPhase.BUFFERING),message="Готовим озвучку…")}
         val files=playbackFiles(item)
-        if(epoch!=generation)return
+        if(epoch!=generation || liveSpeaking)return
         if (automaticSession != null) {
             val poi = requireNotNull(item.poi)
             val s = state.value
@@ -723,6 +782,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
     /** Shared explicit playback for saved POIs, museum narration and conversation answers. */
     fun playNarrationItem(item: NarrationItem) {
+        if(liveSpeaking) return
         if(state.value.replay)return
         skip();manualPlayback=true;lastRequestedPoi=item.poi
         val epoch=++generation;val id="$session:$epoch"
@@ -749,6 +809,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
     }
 
     private fun restore(bookmark: Bookmark) {
+        if(liveSpeaking) return
         detach()
         val item=bookmark.item
         manualPlayback=bookmark.manual
@@ -776,7 +837,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         voiceEngine.responseDone()
         val saved=questions.take()
         if(replaced && saved!=null)restore(saved)
-        else if(!replaced && saved?.paused==false)speaker.resume()
+        else if(!liveSpeaking && !replaced && saved?.paused==false)speaker.resume()
         else scheduleAutomatic()
     }
 
@@ -787,6 +848,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
             (state.value.playback.phase==PlaybackPhase.BUFFERING && state.value.playback.durationMs>0))speaker.pause()
     }
     fun resume() {
+        if(liveSpeaking) return
         val s=state.value
         if(s.replay)return
         if(s.playback.phase in setOf(PlaybackPhase.PLAYING,PlaybackPhase.PAUSED,PlaybackPhase.BUFFERING) && s.playback.durationMs>0) { speaker.resume();return }
@@ -832,6 +894,15 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         mutable.update{it.copy(questionOpen=false)}
         if(!answering)returnFromQuestion()
     }
+    private fun storyFailed(error: Exception? = null) {
+        val place = state.value.current
+        val hold = error != null && failures.requiresUser(error)
+        if (!hold && place != null && state.value.automatic && !answering)
+            failures.failed(place,android.os.SystemClock.elapsedRealtime())
+        if(hold && state.value.automatic) mutable.update { it.copy(automaticHeld=true) }
+        skip(true)
+        if(!hold && state.value.automatic && !state.value.automaticHeld) scheduleAutomatic()
+    }
     fun skip(error: Boolean=false) {
         nextStory.cancel()
         if(error && answering) { detach();returnFromQuestion();return }
@@ -849,7 +920,6 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         speaker.stop()
         voiceEngine.setOutputBusy(false)
         mutable.update{it.copy(current=null,questionBusy=false,playing=false,resumable=it.selectedNarration!=null,
-            automaticHeld=it.automaticHeld || (error && it.automatic),
             playback=if(it.questionBusy && it.selectedNarration==null)PlaybackState() else it.playback.copy(positionMs=0,phase=if(error)PlaybackPhase.ERROR else if(it.playback.id.isEmpty())PlaybackPhase.EMPTY else PlaybackPhase.STOPPED))}
         refreshMemory()
     }
@@ -890,11 +960,15 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         if(!androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled() || notifications.getNotificationChannel("tour")?.importance==android.app.NotificationManager.IMPORTANCE_NONE) {
             notice("Разрешите уведомления прогулки в настройках Android: hands-free требует видимого уведомления. Микрофон не включён.");return
         }
+        if(!CaptureGate.device.acquire(voiceToken)) {
+            notice("Микрофон занят другим режимом. Завершите его перед включением голосовых команд.")
+            return
+        }
         mutable.update{it.copy(voice=it.voice.copy(enabled=true,phase=VoicePhase.LOADING,error=""))}
         voiceEngine.setOutputBusy(state.value.playback.phase in setOf(PlaybackPhase.PLAYING,PlaybackPhase.BUFFERING) || state.value.questionBusy)
         voiceEngine.start(offlineModel.path,state.value.voice.phrase)
     }
-    fun stopHandsFree() { voiceEngine.stop();mutable.update{it.copy(voice=it.voice.copy(enabled=false,phase=VoicePhase.OFF))} }
+    fun stopHandsFree() { voiceEngine.stop();CaptureGate.device.release(voiceToken);mutable.update{it.copy(voice=it.voice.copy(enabled=false,phase=VoicePhase.OFF))} }
     fun editQuestion(value: String) {mutable.update{it.copy(questionDraft=value.take(2000))} }
     fun handleVoiceCommand(text: String) {
         if(!state.value.active || !state.value.voice.enabled || state.value.questionOpen)return
@@ -907,6 +981,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         }
     }
     fun askQuestion(question: String=state.value.questionDraft,shareLocation: Boolean=true) {
+        if(liveSpeaking) return
         val s=state.value;val text=question.trim().take(2000)
         if(text.isBlank()){voiceEngine.responseDone();scheduleAutomatic();return}
         if(s.replay || s.inferenceBlocker!=null) {
@@ -1184,5 +1259,5 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         mutable.update{it.copy(replay=true,position=center,pois=listOf(sample),replayResult="GPS-реплей (не реальная позиция): найден=$before, после завершения молчание=$after, при отклонении найден=$off. Выйти: начните обычную прогулку.")}
     }
     fun exitReplay() { mutable.update{it.copy(replay=false,position=null,pois=emptyList())};notice("GPS-реплей завершён.") }
-    private fun safe(e: Exception): String = if(e is ServiceFailure)e.safeMessage else "Операция не завершена. Проверьте интернет, голосовой движок и доступ аккаунта. Рассказ не будет запущен повторно автоматически."
+    private fun safe(e: Exception): String = if(e is ServiceFailure)e.safeMessage else "Операция не завершена. Проверьте интернет, голосовой движок и доступ аккаунта. Гид продолжит поиск по мере прогулки, если включён автоматический режим."
 }
