@@ -137,8 +137,8 @@ public class ProbeTest {
         assertEquals(client,CameraAddress.choose(local,24,client,null,null));
     }
 
-    @Test public void sparseZeroFallbackIsOnlyFor16kGlassesBeforeCamera() {
-        for(int gap:new int[]{2083,2084,2085}) {
+    @Test public void stalledGlassesDifferFromNormalSilenceAtBothRates() {
+        for(int gap:new int[]{2077,2083,2084,2085}) {
             MicStats wide=new MicStats(16000);
             MicStats narrow=new MicStats(8000);
             for(int i=0;i<4;i++) {
@@ -146,15 +146,47 @@ public class ProbeTest {
                 narrow.add(new short[160],160,i*gap);
             }
             assertTrue(wide.sparseZeros());
-            assertTrue(wide.retryNarrowband(true,false));
-            assertFalse(wide.retryNarrowband(false,false));
-            assertFalse(wide.retryNarrowband(true,true));
-            assertFalse(narrow.retryNarrowband(true,false));
+            assertTrue(narrow.sparseZeros());
+            assertTrue(narrow.summary().contains("PCM 80 мс"));
             assertFalse(wide.ready(3L*gap));
             assertFalse(narrow.ready(3L*gap));
         }
         MicStats quiet=new MicStats(16000);
         for(int i=0;i<200;i++) quiet.add(new short[320],320,i*20);
-        assertFalse(quiet.retryNarrowband(true,false));
+        assertFalse(quiet.sparseZeros());
+        MicStats narrow=new MicStats(8000);
+        for(int i=0;i<3;i++) narrow.add(new short[160],160,2077L*i);
+        assertTrue(narrow.sparseZeros());
+        assertTrue(narrow.summary().contains("PCM 60 мс"));
+        assertTrue(narrow.summary().contains("нули до 60 мс"));
+    }
+
+    @Test public void cameraIpQueryAndFragmentedReply() throws Exception {
+        assertArrayEquals(new byte[]{(byte)188,65,2,0,64,(byte)209,2,3},Wire.cameraIp());
+        Wire wire=new Wire();
+        byte[] response=Wire.encode(0x73,8,192,168,49,22);
+        java.util.List<byte[]> packets=new java.util.ArrayList<>();
+        for(byte b:response) wire.feed(new byte[]{b},(id,data)->{
+            assertEquals(115,(int)id);
+            if(data[0]==8) packets.add(Arrays.copyOfRange(data,1,5));
+        });
+        assertEquals(1,packets.size());
+        InetAddress local=InetAddress.getByName("192.168.49.1");
+        assertEquals(InetAddress.getByName("192.168.49.22"),
+            CameraAddress.choose(local,24,null,null,InetAddress.getByAddress(packets.get(0))));
+    }
+
+    @Test public void directAudioModeAndOpusFraming() {
+        assertArrayEquals(Wire.encode(65,2,1,7),Wire.speech(true));
+        assertArrayEquals(Wire.encode(65,2,1,11),Wire.speech(false));
+        assertArrayEquals(Wire.encode(69,7,1),Wire.speechHeartbeat());
+        assertEquals(0,Wire.speechOffset(40));
+        assertEquals(0,Wire.speechOffset(120));
+        assertEquals(6,Wire.speechOffset(46));
+        assertEquals(6,Wire.speechOffset(86));
+        for(int bad:new int[]{0,6,39,41,85}) assertEquals(-1,Wire.speechOffset(bad));
+        MicStats decoded=new MicStats(48000);
+        for(int i=0;i<50;i++) decoded.add(new short[960],960,i*20);
+        assertTrue(decoded.summary().contains("PCM 1000 мс"));
     }
 }

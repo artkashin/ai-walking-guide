@@ -85,11 +85,20 @@ final class Direct {
                     sent=true; ble.start();
                     if(closed) return;
                     ui.note("Старт камеры · поиск M02S в Wi-Fi Direct");
+                    h.postDelayed(Direct.this::askAddress,350);
                     h.postDelayed(Direct.this::heartbeat,5000);
                     h.postDelayed(Direct.this::poll,500);
                 }
             });
         });
+    }
+    private int addressRequests;
+    private void askAddress() {
+        if(closed || !sent || attempted || addressRequests>=10) return;
+        addressRequests++;
+        ui.note("BLE · запрашиваю адрес камеры · "+addressRequests);
+        ble.requestCameraIp();
+        if(!closed) h.postDelayed(this::askAddress,3000);
     }
     private void heartbeat() {
         if(closed) return;

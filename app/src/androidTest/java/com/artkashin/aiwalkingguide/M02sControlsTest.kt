@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class M02sControlsTest {
-    private val checks = listOf("Живое видео с очков", "Видео и микрофон очков",
+    private val checks = listOf("Живое видео с очков", "Микрофон очков напрямую", "Видео и микрофон очков",
         "Только микрофон очков", "Фото и микрофон очков", "Фото с очков и микрофон телефона")
 
     private fun View.controls(): List<TextView> = when (this) {
@@ -47,7 +47,7 @@ class M02sControlsTest {
     @Test fun microphoneRateIsOptionalAndSwitchableWithoutCapture() {
         ActivityScenario.launch(PreviewActivity::class.java).use { screen ->
             screen.onActivity { activity ->
-                val option = activity.button("Начать сразу с 8 кГц вместо 16") as CheckBox
+                val option = activity.button("Микрофон очков · 8 кГц вместо 16") as CheckBox
                 assertTrue(option.isShown)
                 assertFalse(option.isChecked)
                 option.performClick()
@@ -55,10 +55,6 @@ class M02sControlsTest {
                 option.performClick()
                 assertFalse(option.isChecked)
                 assertFalse(activity.button("Стоп").isEnabled)
-                activity.retryMic()
-                assertTrue(activity.window.decorView.controls().any {
-                    it.isShown && it.text.contains("Повтор на 8 кГц")
-                })
             }
         }
     }

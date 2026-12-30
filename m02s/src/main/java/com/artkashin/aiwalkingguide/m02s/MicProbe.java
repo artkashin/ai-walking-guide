@@ -12,7 +12,6 @@ final class MicProbe {
     interface Listener {
         void note(String text);
         void meter(String text);
-        void retryMic();
         void stable();
         void failed(String reason);
     }
@@ -21,8 +20,8 @@ final class MicProbe {
     private final Listener listener;
     private final boolean hfp;
     private final String mac;
-    private MicStats stats;
-    private int rate;
+    private final MicStats stats;
+    private final int rate;
     private volatile MicStats camera, after;
     void cameraStarted() { camera=new MicStats(rate); }
     void imageReady() { after=new MicStats(rate); }
@@ -134,12 +133,22 @@ final class MicProbe {
     }
     private void post(Runnable action) { ui.post(()->{ if(!closed) action.run(); }); }
     private void read() {
-        boolean retry=false;
         AudioRecord recorder=null;
+        AudioTrack output=null;
         try {
             int channel=AudioFormat.CHANNEL_IN_MONO, pcm=AudioFormat.ENCODING_PCM_16BIT;
             int min=AudioRecord.getMinBufferSize(rate,channel,pcm);
             if(min<=0) throw new IllegalStateException("PCM "+rate);
+            if(closed) return;
+            if(hfp && Build.VERSION.SDK_INT>=31) {
+                try {
+                    output=CallOutput.start(target,rate);
+                    post(()->listener.note("Звуковой канал · микрофон и беззвучный выход"));
+                } catch(RuntimeException e) {
+                    post(()->listener.note("Беззвучный выход недоступен · проверяю только вход"));
+                }
+            }
+            if(closed) return;
             recorder=new AudioRecord(hfp?MediaRecorder.AudioSource.VOICE_COMMUNICATION:MediaRecorder.AudioSource.MIC,
                     rate,channel,pcm,Math.max(min*2,rate*2/5));
             if(!hfp && !recorder.setPreferredDevice(target)) throw new IllegalStateException("built-in");
@@ -157,7 +166,7 @@ final class MicProbe {
                 if(n<0) { post(()->listener.failed("Ошибка чтения PCM · "+n)); return; }
                 if(Build.VERSION.SDK_INT>=29 && SystemClock.elapsedRealtime()>=nextInfo) {
                     nextInfo=SystemClock.elapsedRealtime()+500;
-                    String info=recordingInfo(recorder);
+                    String info=recordingInfo(recorder)+(output==null?"":CallOutput.route(output,target));
                     if(!previousInfo.equals(info)) {
                         previousInfo=info;
                         post(()->listener.note(info));
@@ -179,10 +188,6 @@ final class MicProbe {
                 lastRead=now;
                 routed=true;
                 high=Math.max(high,stats.add(buf,n,now));
-                if(stats.retryNarrowband(hfp,confirmed)) {
-                    retry=true;
-                    break;
-                }
                 MicStats part=after!=null?after:camera;
                 if(part!=null) part.add(buf,n,now);
                 if(now>=nextUpdate) {
@@ -200,22 +205,9 @@ final class MicProbe {
         } catch(RuntimeException e) {
             post(()->listener.failed("Микрофон · "+e.getClass().getSimpleName()));
         } finally {
-            if(recorder!=null) recorder.release();
+            try { if(recorder!=null) recorder.release(); }
+            finally { if(output!=null) output.release(); }
         }
-        // Recreate only the recorder, after releasing the old one. Keep the SCO
-        // device, privacy checks and capture token. close() cancels this callback.
-        if(retry) post(()->{
-            if(confirmed || !stats.retryNarrowband(hfp,false)) return;
-            listener.note("16 кГц · "+stats.summary());
-            listener.note("Звук прерывается · проверяю микрофон очков на 8 кГц");
-            listener.retryMic();
-            rate=8000;
-            stats=new MicStats(rate);
-            lastRead=0;
-            routed=false;
-            started=SystemClock.elapsedRealtime();
-            awaitRoute();
-        });
     }
     @android.annotation.TargetApi(29)
     private static String recordingInfo(AudioRecord recorder) {

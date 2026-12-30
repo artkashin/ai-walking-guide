@@ -32,10 +32,11 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
     private Direct video;
     private PhotoProbe photo;
     private MicProbe mic;
+    private SpeechProbe speech;
     private ImageView snapshot;
     private TextView level;
     private ScrollView scroll;
-    private Button hfpPhoto, phonePhoto, hfpVideo, micOnly;
+    private Button hfpPhoto, phonePhoto, hfpVideo, micOnly, directMic;
     private CheckBox narrow;
     private final Runnable stopMic=()->{
         if(this.mode==Mode.HFP_ONLY) finishVideo("Проверка микрофона завершена · сравните сигнал при речи");
@@ -44,6 +45,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         RTSP("Живое видео с очков"),
         HFP_RTSP("Видео и микрофон очков"),
         HFP_ONLY("Только микрофон очков"),
+        DIRECT_MIC("Микрофон очков напрямую"),
         HFP_PHOTO("Фото и микрофон очков"),
         PHONE_PHOTO("Фото с очков и микрофон телефона");
 
@@ -109,17 +111,19 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         line(box,"2. Выберите одну проверку",18,WHITE).setTypeface(Typeface.DEFAULT_BOLD);
         line(box,"Сначала попробуйте видео без звука. Для видео включите Wi-Fi и геолокацию.",14,GREY);
         play=testButton(box,Mode.RTSP,MINT);
-        line(box,"С микрофоном очков",16,WHITE);
+        directMic=testButton(box,Mode.DIRECT_MIC,WHITE);
+        line(box,"Отдельный тест звука по Bluetooth. После сигнала говорите 9 секунд. Камера выключена.",14,GREY);
+        line(box,"Микрофон очков в режиме гарнитуры",16,WHITE);
         line(box,"Говорите вслух. Индикатор покажет громкость. Звук не воспроизводится, GPT не подключается.",14,GREY);
         narrow=new CheckBox(this);
-        narrow.setText("Начать сразу с 8 кГц вместо 16");
+        narrow.setText("Микрофон очков · 8 кГц вместо 16");
         narrow.setTextColor(WHITE);
         narrow.setButtonTintList(android.content.res.ColorStateList.valueOf(MINT));
         narrow.setTextSize(15);
         narrow.setMinHeight(dp(48));
         narrow.setBackgroundColor(0xff18333b);
         box.addView(narrow,-1,-2);
-        line(box,"Обычно частота подбирается автоматически. Можно оставить галочку снятой.",13,GREY);
+        line(box,"По умолчанию 16 кГц. В динамики очков подаётся тишина для проверки двусторонней связи.",13,GREY);
         hfpVideo=testButton(box,Mode.HFP_RTSP,WHITE);
         micOnly=testButton(box,Mode.HFP_ONLY,WHITE);
         hfpPhoto=testButton(box,Mode.HFP_PHOTO,WHITE);
@@ -178,6 +182,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         enable(find,idle && scan==null && (ble==null || ready));
         enable(info,connected);
         enable(micOnly,connected);
+        enable(directMic,connected);
         narrow.setEnabled(idle);
         enable(hfpPhoto,connected);
         enable(phonePhoto,connected);
@@ -300,9 +305,11 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         h.removeCallbacks(infoTimeout);
         ble=null; ready=false; pending=null;
         boolean camera=video!=null || photo!=null;
+        boolean externalMic=speech!=null;
         if(mode!=null) finishVideo("Связь с очками прервалась");
         note(reason);
         String message=camera?"Связь потеряна. Проверьте, выключилась ли камера.":
+            externalMic?"Связь потеряна. Проверьте, выключился ли микрофон очков.":
             "Нет связи с очками. Повторите подключение или выберите «Найти очки».";
         status.setText(message);
         counter.setText(message);
@@ -319,6 +326,9 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         } else if(kind==9 && data.length>1) note("Очки · ошибка "+(data[1]&255));
         else if(kind==2 && photo!=null) photo.ready();
     }
+    @Override public void speechFrame(byte[] packet) {
+        if(speech!=null && mode==Mode.DIRECT_MIC) speech.receive(packet);
+    }
     @Override public void thumbnail(byte[] packet) { if(photo!=null) photo.receive(packet); }
     @Override public void progress(String text) { counter.setText(text); }
     @Override public void image(Bitmap bitmap) {
@@ -328,10 +338,6 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         snapshot.setVisibility(View.VISIBLE);
     }
     @Override public void meter(String text) { level.setText(text); }
-    @Override public void retryMic() {
-        progress("Повтор на 8 кГц · продолжайте говорить");
-        meter("Микрофон очков · 8 кГц");
-    }
     @Override public void failed(String reason) { finishVideo(reason); }
     private final Object captureToken = new Object();
     private void runTest(Mode requested) {
@@ -366,6 +372,11 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         if(mode==Mode.RTSP) { startVideo(); return; }
         progress("Говорите вслух · проверяю микрофон");
         meter("Подключаю звук…");
+        if(mode==Mode.DIRECT_MIC) {
+            speech=new SpeechProbe(ble,this);
+            try { speech.start(); } catch(RuntimeException e) { finishVideo("Не удалось запустить прямой микрофон"); }
+            return;
+        }
         boolean hfp=mode!=Mode.PHONE_PHOTO;
         int rate=hfp && narrow.isChecked()?8000:16000;
         note((hfp?"Микрофон очков":"Микрофон телефона")+" · запрос "+rate/1000+" кГц · говорите вслух");
@@ -408,6 +419,13 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         if(mode==null) return;
         Mode ending=mode; mode=null;
         h.removeCallbacks(stopMic);
+        if(speech!=null) {
+            SpeechProbe current=speech;
+            speech=null;
+            try { current.close(); }
+            finally { CaptureGate.device.release(captureToken); }
+            level.setText("Прямая проверка завершена");
+        }
         if(mic!=null) {
             try { mic.close(); mic.report(); }
             finally { mic=null; CaptureGate.device.release(captureToken); }
@@ -426,7 +444,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
     }
     private void disconnect() {
         haltScan(); h.removeCallbacks(infoTimeout);
-        boolean stopping=video!=null;
+        boolean stopping=video!=null || speech!=null;
         if(mode!=null) finishVideo("Сворачивание · стоп");
         snapshot.setImageDrawable(null); snapshot.setVisibility(View.GONE);
         counter.setText("Нет активной проверки");
