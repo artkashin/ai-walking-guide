@@ -54,7 +54,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     private val group by lazy {
         com.artkashin.aiwalkingguide.group.GroupHost(app, scope, { screen },
             evaluate = { if (!disposed && !rendererGone) page.evaluateJavascript(it,null) },
-            allowed = { !(glassesMode && (armed || askingGlasses || deferredGlasses)) && visible && !stopped && !ending && !closingWindow && !keyBusy && prompt == null &&
+            allowed = { !(plan != null && (armed || askingMic || askingLocation)) && !(glassesMode && (armed || askingGlasses || deferredGlasses)) && visible && !stopped && !ending && !closingWindow && !keyBusy && prompt == null &&
                 starting?.isActive != true && (activeId == 0 || readyAt != 0L) },
             hot = { thermalLevel() >= 3 },
             prepareGroup = {
@@ -101,6 +101,14 @@ internal class LiveRuntime(private val app: GuideApp) {
     private val recovery = LiveRecovery()
     private var glassesMode = false
     private var catalogMode = false
+    private var plan: PlanMode? = null
+    private var planVersion = 0L
+    private var turns: PlanTurns? = null
+    private fun samePlan(): Boolean {
+        val state = guide.state.value
+        return guide.account.accountVersion == planVersion && state.connected && state.planEnabled &&
+            !state.accountNeedsLogin && !state.replay
+    }
     private var allowMapRequest = false
     private var catalog: LiveToolCatalog? = null
     private var mapRequest: LiveMapRequest? = null
@@ -190,7 +198,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     }
 
     private fun gpsUpdate(force: Boolean = false) {
-        if (readyAt == 0L || activeId == 0 || ending) return
+        if (turns != null || readyAt == 0L || activeId == 0 || ending) return
         val point = freshPosition()
         val stamp = point?.fixElapsedRealtimeMs
         if (!force && sentGpsAt > 0 && (stamp == lastGpsStamp ||
@@ -355,7 +363,9 @@ internal class LiveRuntime(private val app: GuideApp) {
         cachedAround=null
         cached=emptyList()
         if(ownsCapture) guide.liveTour(false)
-        val recorder = wakeJob
+        val recorder = turns?.close() ?: wakeJob
+        turns = null
+        plan = null
         recorder?.cancel()
         wakeJob = null
         endTurn()
@@ -399,17 +409,21 @@ internal class LiveRuntime(private val app: GuideApp) {
             if (stopped || closingWindow || disposed) return@launch
             val mode = LiveAddress.from(host.getPreferences(android.content.Context.MODE_PRIVATE).getString("address",null)).mode
             page.evaluateJavascript("keyState($saved,'$mode')", null)
-            if (value != null && !armed) {
-                if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    askingMic = true
-                    screen?.mic?.launch(Manifest.permission.RECORD_AUDIO)
-                } else arm()
-            }
+            if (value != null && !armed && plan == null) requestMic()
         }
+    }
+
+    private fun requestMic() {
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            askingMic = true
+            screen?.mic?.launch(Manifest.permission.RECORD_AUDIO)
+        } else arm()
     }
 
     private fun arm(requestLocation: Boolean = true) {
         if (armed || stopped || closingWindow || screen == null) return
+        if (plan != null && (!samePlan() || group.enabled))
+            return stopLive("Проверьте вход в ChatGPT и отключите группу.")
         if (needsLocation) {
             val enabled = androidx.core.location.LocationManagerCompat.isLocationEnabled(app.getSystemService(android.location.LocationManager::class.java))
             val precise = app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
@@ -502,7 +516,8 @@ internal class LiveRuntime(private val app: GuideApp) {
 
     private fun chooseGlasses() {
         val host = screen ?: return stopLive("Откройте Live")
-        page.evaluateJavascript("waiting('Подключаю M02S. Платный разговор ещё не начат.',false)",null)
+        page.evaluateJavascript(if (plan != null) "waiting('Подключаю M02S · ChatGPT OAuth',false)"
+            else "waiting('Подключаю M02S. Платный разговор ещё не начат.',false)",null)
         glasses = LiveGlasses(scope,
             ready = {
                 if (armed && visible && !ending && !stopped && !group.enabled && thermalLevel() < 2) openTurn(null)
@@ -522,10 +537,13 @@ internal class LiveRuntime(private val app: GuideApp) {
                         card.put("m02s",frame.get("m02s"))
                         packet.put("scene",card).put("card",card.opt("local") ?: JSONObject.NULL)
                     } else packet.put("card",card ?: JSONObject.NULL)
-                    page.evaluateJavascript("glassesFrame($activeId,'$image'," + JSONObject.quote(packet.toString()) + ")",null)
+                    if (plan == PlanMode.PHOTO) {
+                        if (card != null) turns?.frame(PlanTurns.Shot(image,takenAt,card))
+                    } else page.evaluateJavascript("glassesFrame($activeId,'$image'," + JSONObject.quote(packet.toString()) + ")",null)
                 }
             },
-            error = { stopLive("M02S · " + it) }
+            error = { stopLive("M02S · " + it) },
+            singleShot = plan == PlanMode.PHOTO
         )
         glasses?.choose(host)
     }
@@ -557,7 +575,7 @@ internal class LiveRuntime(private val app: GuideApp) {
 
     private fun lostConnection(id: Int, transport: Boolean) {
         if (id == 0 || id != activeId) return
-        if (glassesMode || !armed || ending || stopped || closingWindow) {
+        if (plan != null || glassesMode || !armed || ending || stopped || closingWindow) {
             clearAttempt()
             if (!disposed) page.evaluateJavascript("disarmed('Разговор завершён')",null)
             return
@@ -616,6 +634,28 @@ internal class LiveRuntime(private val app: GuideApp) {
             error("Local recognizer timeout")
     }
 
+    private fun startTurns(model: String) {
+        val id = activeId
+        val photos = glassesMode
+        readyAt = now()
+        glassesDeadline = readyAt + 180000L
+        screen?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        page.evaluateJavascript("startTurns($id,$photos," + JSONObject.quote(model) + ")",null)
+        val session = PlanTurns(scope,guide,model,searchHttp,
+            allowed = { activeId == id && visible && armed && !ending && !stopped && !group.enabled &&
+                samePlan() && guide.state.value.model == model && now() < glassesDeadline &&
+                (!photos || glassesAllowed()) },
+            listen = wake::question,
+            take = if (photos) ({ glasses?.start(); Unit }) else null,
+            update = { status, ready, question, answer, shot ->
+                val data = JSONObject().put("status",status).put("ready",ready).put("question",question)
+                    .put("answer",answer).put("jpeg",shot?.jpeg).put("osm",shot?.scene?.optJSONObject("osm"))
+                page.evaluateJavascript("turnStatus($id," + JSONObject.quote(data.toString()) + ")",null)
+            })
+        turns = session
+        session.ask(voice = !photos)
+    }
+
     private fun openTurn(place: Poi?) {
         if (!armed || stopped || activeId!=0 || ending || starting?.isActive==true) return
         if (thermalLevel()>=3) return stopLive("Сильный нагрев. Сеанс остановлен.")
@@ -640,9 +680,17 @@ internal class LiveRuntime(private val app: GuideApp) {
                     if (!armed || stopped || ending || !visible) return@launch stopLive("Запуск каталога отменён")
                     catalog = LiveToolCatalog(layer)
                 }
-                val secret = withContext(Dispatchers.IO) { LiveKeyStore.read(app) }
+                val route = plan
+                val model = if (route?.turns == true) searchSettings().model else ""
+                val secret = when {
+                    route == null -> withContext(Dispatchers.IO) { LiveKeyStore.read(app) }
+                    route.turns -> null
+                    else -> guide.account.access()
+                }
                 ensureActive()
                 if (!armed || stopped) return@launch
+                if (route != null && (!samePlan() || plan != route || !visible || group.enabled))
+                    return@launch stopLive("Проверка ChatGPT отменена.")
                 if (place != null && (group.privatePause || selectedProfile != profile() ||
                     reviewRequired && (LiveWeb.planProblem(guide.state.value) != null || selection[place]?.automatic != true) ||
                     freshPosition()?.let { it.accuracy<=20 && it.distance(place.position)<=40 }!=true)) {
@@ -656,16 +704,18 @@ internal class LiveRuntime(private val app: GuideApp) {
                 arrival=place
                 subject=place?.title ?: lastSubject
                 activeId=++sequence
-                pendingKey=secret.toCharArray()
+                pendingKey=secret?.toCharArray()
                 guide.liveAudio(true)
                 app.live.refresh(this@LiveRuntime)
                 lastSpeech=now()
+                if (route?.turns == true) return@launch startTurns(model)
                 val title=JSONObject.quote(place?.title?.take(120).orEmpty())
-                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket,$glassesMode,$catalogMode)",null)
+                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket,$glassesMode,$catalogMode,${route != null})",null)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                stopLive(if (address == LiveAddress.LOCAL) "Не удалось запустить Live с проверкой на телефоне. Микрофон отключён."
+            } catch (e: Exception) {
+                stopLive(if (plan != null) LiveWeb.problem(e).reason
+                    else if (address == LiveAddress.LOCAL) "Не удалось запустить Live с проверкой на телефоне. Микрофон отключён."
                     else "Не удалось открыть разговор. Проверьте ключ и разрешения.")
             }
         }
@@ -805,6 +855,11 @@ internal class LiveRuntime(private val app: GuideApp) {
         val state = guide.state.value
         if (state.voice.enabled || state.questionBusy || state.replay) {
             page.evaluateJavascript("startDenied()", null)
+            return
+        }
+        if (plan != null) {
+            if (!samePlan()) return stopLive("В настройках гида войдите в ChatGPT и разрешите использование подписки.")
+            requestMic()
             return
         }
         if (saved) {
@@ -1067,16 +1122,22 @@ internal class LiveRuntime(private val app: GuideApp) {
                 return@runOnUiThread
             }
             cancelProbe()
-            catalogMode = mode == "catalog" || mode == "catalog_online"
+            val selected = PlanMode.from(mode)
+            if (selected == null && !PlanMode.isProjectMode(mode)) return@runOnUiThread
+            if (selected != null && !selected.accepts(group.enabled,pocket,auto,now,location,places,web))
+                return@runOnUiThread
+            plan = selected
+            planVersion = guide.account.accountVersion
+            catalogMode = mode == "catalog" || mode == "catalog_online" || selected?.glasses == true
             allowMapRequest = mode == "catalog_online"
             glassesMode = mode == "m02s" || catalogMode
             if (glassesMode && (group.enabled || !places || !location || !now || auto || pocket)) {
                 page.evaluateJavascript("statusText('Остановите группу и включите GPS и данные прогулки в настройках Live.')",null)
                 return@runOnUiThread
             }
-            address = if (glassesMode) LiveAddress.FREE else LiveAddress.from(mode)
+            address = if (glassesMode || plan != null) LiveAddress.FREE else LiveAddress.from(mode)
             val host = screen ?: return@runOnUiThread
-            if (!glassesMode) host.getPreferences(android.content.Context.MODE_PRIVATE).edit().putString("address",address.mode).apply()
+            if (!glassesMode && plan == null) host.getPreferences(android.content.Context.MODE_PRIVATE).edit().putString("address",address.mode).apply()
             immediate = now && !auto
             autoTour = auto
             sendGps = location && !group.enabled
@@ -1100,8 +1161,13 @@ internal class LiveRuntime(private val app: GuideApp) {
                 page.evaluateJavascript("addressResult($id,$ticket,false)",null)
         }
 
+        @JavascriptInterface fun nextTurn(id: Int, voice: Boolean) = runOnUiThread {
+            if (id == activeId && id != 0 && plan?.turns == true) turns?.ask(voice)
+            Unit
+        }
+
         @JavascriptInterface fun talkNow() = runOnUiThread {
-            if (!glassesMode && visible && armed && !recovering && monitor?.isActive == true) openTurn(null)
+            if (plan == null && !glassesMode && visible && armed && !recovering && monitor?.isActive == true) openTurn(null)
         }
 
         @JavascriptInterface fun interrupted(id: Int, value: Boolean) = runOnUiThread {
@@ -1140,7 +1206,7 @@ internal class LiveRuntime(private val app: GuideApp) {
 
         @JavascriptInterface fun done(id: Int, resume: Boolean) = runOnUiThread {
             if (id == activeId && id != 0) {
-                if (armed && !ending && resume && !stopped && !glassesMode) {
+                if (plan == null && armed && !ending && resume && !stopped && !glassesMode) {
                     endTurn()
                     waitForWake()
                 } else clearAttempt()
@@ -1177,6 +1243,13 @@ internal class LiveRuntime(private val app: GuideApp) {
                     delay(1000L)
                     continue
                 }
+                if (plan != null && !ending) {
+                    if (!samePlan() || group.enabled || !visible) return@launch stopLive("Проверка ChatGPT завершена.")
+                    if (readyAt != 0L && plan == PlanMode.VOICE && now() - readyAt >= 30000L)
+                        return@launch stopLive("Проверка GPT Live · 30 секунд завершены")
+                    if (turns != null && (now() >= glassesDeadline || turns?.model != guide.state.value.model))
+                        return@launch stopLive("Сеанс по подписке завершён.")
+                }
                 if (glassesMode && !ending) {
                     if (level >= 2 || interrupted || !visible || !hasLocation() || group.enabled)
                         return@launch stopLive("Проверка M02S остановлена · проверьте связь, GPS и нагрев")
@@ -1187,7 +1260,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                 if (autoTour && !interrupted) detectArrival()
                 if (activeId != 0 && !ending && !interrupted) {
                     if (sendGps || share) gpsUpdate()
-                    if (!glassesMode && readyAt!=0L && now()-lastSpeech >= 30000 && lookup?.isActive != true) standby("Пауза 30 секунд")
+                    if (plan == null && !glassesMode && readyAt!=0L && now()-lastSpeech >= 30000 && lookup?.isActive != true) standby("Пауза 30 секунд")
                 }
                 delay(if (activeId == 0) 3500L else 1500L)
             }
@@ -1559,10 +1632,16 @@ internal class LiveRuntime(private val app: GuideApp) {
     private fun connect(id: Int, sdp: String) {
         val key = pendingKey ?: return
         pendingKey = null
+        val oauth = plan != null
+        if (oauth && (!samePlan() || !visible || group.enabled || plan?.turns == true)) {
+            key.fill('\u0000')
+            return stopLive("Проверка ChatGPT отменена.")
+        }
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled, recovery.replacement, address, catalogMode)
+            LiveSession.create(http, String(key), sdp, if (oauth) "{}" else contextFor("").toString(),
+                arrivalCard, internet, group.enabled, recovery.replacement, address, catalogMode, plan=oauth)
         } catch (_: Exception) {
-            result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
+            result(id, "", if (oauth) "Ошибка подготовки ChatGPT OAuth. Ключ API не использован." else "Проверьте ключ проекта и доступ к микрофону.")
             return
         } finally {
             key.fill('\u0000')
@@ -1570,14 +1649,14 @@ internal class LiveRuntime(private val app: GuideApp) {
         request = call
         scope.launch {
             try {
-                val answer = withContext(Dispatchers.IO) { LiveSession.exchange(call) }
+                val answer = withContext(Dispatchers.IO) { LiveSession.exchange(call,plan=oauth) }
                 result(id, answer, "")
             } catch (e: LiveFailure) {
-                result(id, "", e.message.orEmpty(),networkError = e.retryable)
+                result(id, "", e.message.orEmpty(),networkError = !oauth && e.retryable)
             } catch (_: java.io.IOException) {
-                if (isActive) result(id, "", "Нет ответа OpenAI.",networkError = true)
+                if (isActive) result(id, "", "Нет ответа OpenAI.",networkError = !oauth)
             } catch (_: Exception) {
-                if (isActive) result(id, "", "Нет ответа OpenAI. Проверьте расход перед повтором.")
+                if (isActive) result(id, "", if (oauth) "Нет подтверждения ChatGPT OAuth." else "Нет ответа OpenAI. Проверьте расход перед повтором.")
             } finally {
                 if (request === call) request = null
             }
@@ -1586,6 +1665,12 @@ internal class LiveRuntime(private val app: GuideApp) {
 
     internal fun stopLive(message: String) {
         if (disposed) return
+        if (turns != null) {
+            screen?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            clearAttempt()
+            if (!disposed && !rendererGone) page.evaluateJavascript("endTurns(" + JSONObject.quote(message) + ")",null)
+            return
+        }
         if (glassesMode) closeGlasses()
         selection.reset()
         group.stop()
@@ -1631,7 +1716,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     internal fun pause(host: LiveWalkActivity) {
         if (screen !== host || disposed) return
         visible = false
-        if (glassesMode && armed) stopLive("Экран закрыт · M02S и Live отключены")
+        if ((plan != null || glassesMode) && armed) stopLive("Экран закрыт · сеанс завершён")
         group.hostPaused()
         page.evaluateJavascript("window.setHidden && setHidden(true)", null)
     }

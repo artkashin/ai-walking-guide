@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self'; worker-src 'self'; style-src 'unsafe-inline'; media-src blob:; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self'; worker-src 'self'; style-src 'unsafe-inline'; media-src blob:; img-src data:; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <title>Прогулка с GPT-Live</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#fff9ec;color:#103f35;font:16px/1.45 system-ui,sans-serif}
@@ -28,6 +28,15 @@ select{font:inherit;min-height:48px;color:inherit;background:#fff;border:1px sol
 summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 #group{margin:12px 0}#groupTransport{width:100%;margin:6px 0}#group button{margin:3px 0}#groupHint:not(:empty){font-weight:650;padding:10px 0}
 #groupStop{color:#8c3022}#groupControls:not([hidden]){border-left:4px solid #104c40;padding-left:12px}
+#planBox{background:#e5f1e7;border-radius:20px;padding:14px;margin-bottom:20px}
+#planBox button,#turns button{width:100%;margin:5px 0}
+#planPhoto,#planVoice{background:#104c40;color:#fff}
+#planBox b{font: bold 22px Georgia,serif}
+#planBox details{border-top:1px solid #bfd2c5;margin-top:12px}
+#planBox details button{background:#fff}
+#turnStop{background:#8c3022;color:white}
+#turnImage{max-height:28vh;max-width:100%;border-radius:14px}
+#turns{overflow-wrap:anywhere}
 </style></head>
 <body><main>
 <header><button id="back">‹ К гиду</button><span>GPT-Live 1.2</span></header>
@@ -38,7 +47,28 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <button id="retry">Подключиться сейчас</button>
 <button id="cancelRetry">Завершить Live</button>
 </div>
+<section id="turns" hidden>
+<strong id="turnModel"></strong>
+<p id="turnQuestion"></p><img id="turnImage" alt="Фото M02S" hidden>
+<small id="turnMap"></small><p id="turnAnswer"></p>
+<button id="turnAsk">Спросить голосом</button>
+<button id="turnPhoto">Ещё снимок</button>
+<button id="turnStop">Завершить</button>
+</section>
 <div id="setup">
+<section id="planBox">
+<b>Подписка ChatGPT</b>
+<small>Войдите в настройках гида и разрешите использование подписки. Ключ API не используется.</small>
+<button id="planVoice" disabled>Спросить голосом</button>
+<button id="planPhoto" disabled>Снимок M02S + карта</button>
+<small>До 3 минут. Телефон распознаёт речь и читает ответ. В ChatGPT уходят текст, предыдущая реплика и, с очками, одно фото за вопрос, карточка и ориентиры © OpenStreetMap contributors. Очки могут сохранять фото. Расходуется лимит подписки.</small>
+<details id="planExperiment"><summary>Проверить GPT Live через OAuth</summary>
+<small>Эксперимент. Live для этого входа не заявлен. Если сервер разрешит, начнётся разговор с микрофоном. С очками передаются также фото, GPS и данные прогулки. При отказе появится код ошибки. Тарификация Live через OAuth не подтверждена.</small>
+<button id="tryLive" disabled>GPT Live · 30 с без очков</button>
+<button id="tryCamera" disabled>GPT Live + M02S · 3 мин</button>
+</details>
+</section>
+<strong>Отдельно · платный API</strong>
 <label>Когда отвечать<select id="address">
 <option value="live">«Гид» · Live</option>
 <option value="local">«Гид» · телефон</option>
@@ -174,7 +204,7 @@ by('groupTransport').onchange=()=>{
 by('groupStart').onclick=()=>Walk.group(by('groupTransport').value==='sfu'?'StartSfu':'Start');
 function groupMetrics(text){by('metrics').textContent=text}
 function groupStatus(mode,text) {
-  by('catalogPanel').hidden=by('smart').hidden=!!mode;
+  by('planBox').hidden=by('catalogPanel').hidden=by('smart').hidden=!!mode;
   by('groupTransport').disabled=!!mode;
   if(!mode) groupMetrics('Собираю показатели…');
   by('groupHint').textContent=text;
@@ -309,7 +339,60 @@ async function refreshGroup() {
     if(groupConfig===config && same(s)) Walk.groupFailure(epoch);
   }
 }
-let keyReady = false;
+let keyReady = false, turnId=0;
+function planStart(mode,glasses) {
+  if(!keyReady || current || turnId || hidden || by('planBox').hidden) return;
+  by('status').scrollIntoView();
+  if(glasses && (!enabled('places') || !enabled('gps'))) {
+    by('settings').open=true;
+    return statusText('Включите GPS и данные прогулки в настройках Live.');
+  }
+  Walk.requestStart(false,glasses,false,glasses,false,true,mode);
+}
+by('planVoice').onclick=()=>planStart('plan_speech',false);
+by('planPhoto').onclick=()=>planStart('plan_photo',true);
+by('tryLive').onclick=()=>planStart('plan_voice',false);
+by('tryCamera').onclick=()=>planStart('plan_camera',true);
+function startTurns(id,photos,model) {
+  turnId=id;
+  by('group').hidden=by('standby').hidden=by('setup').hidden=by('results').hidden=true;
+  by('turns').hidden=false;
+  by('turnPhoto').hidden=!photos;
+  by('turnModel').textContent='ChatGPT · '+model;
+  by('turnAsk').textContent=photos?'Вопрос + новый снимок':'Спросить ещё';
+  by('turnAsk').disabled=by('turnPhoto').disabled=true;
+  by('status').scrollIntoView();
+}
+function turnStatus(id,raw) {
+  if(!turnId || turnId!==id) return;
+  const data=JSON.parse(raw);
+  statusText(data.status);
+  by('turnAsk').disabled=by('turnPhoto').disabled=!data.ready;
+  by('turnQuestion').textContent=data.question;
+  by('turnAnswer').textContent=data.answer;
+  if(!data.answer && !data.jpeg) clearTurnImage();
+  if(data.jpeg) {
+    by('turnImage').src='data:image/jpeg;base64,'+data.jpeg;
+    by('turnImage').hidden=false;
+    by('turnMap').textContent=mapSummary(data);
+  }
+}
+function clearTurnImage() {
+  by('turnImage').hidden=true;
+  by('turnImage').removeAttribute('src');
+  by('turnMap').textContent='';
+}
+function endTurns(message) {
+  turnId=0;
+  clearTurnImage();
+  by('turns').hidden=true;
+  by('turnAnswer').textContent=by('turnQuestion').textContent='';
+  by('group').hidden=false;
+  disarmed(message);
+}
+by('turnStop').onclick=()=>Walk.disarm();
+by('turnAsk').onclick=()=>Walk.nextTurn(turnId,true);
+by('turnPhoto').onclick=()=>Walk.nextTurn(turnId,false);
 function keyState(saved,mode) {
   if(Object.prototype.hasOwnProperty.call(addressHints,mode)) by('address').value=mode;
   addressHint();
@@ -561,10 +644,11 @@ function appendSearch(s,token,data,speak,script='') {
 }
 function returnToStandby(reason) {
   if(!current || current.closing) return;
-  current.rearm=!current.smart;
+  current.rearm=!current.smart && !current.oauth;
   endWalk(reason);
 }
 function validate() {
+  for(const id of ['planVoice','planPhoto','tryLive','tryCamera']) by(id).disabled=!keyReady || !!current || !!turnId;
   by('catalog').disabled = by('smart').disabled = by('wake').disabled = by('auto').disabled = by('start').disabled = !keyReady || !!current;
 }
 function send(s, type, content, delegation_id = null) {
@@ -675,6 +759,7 @@ function setHidden(value) {
   hidden=value;
   const s=current;
   if(!s || !same(s)) return;
+  if(value && s.oauth) return endWalk('Экран закрыт · OAuth-сеанс завершён');
   if(value && s.smart) return endWalk('Экран закрыт · прогулка с M02S завершена');
   if(value) dropVideo(s);
   if(s.sent) {
@@ -751,12 +836,13 @@ function haltLive(reason) {
   finish(s,reason);
 }
 function estimate(s, elapsed) {
+  if(s.oauth) return 'ChatGPT OAuth';
   const ms = s.videoMs + (s.cam ? performance.now()-s.since : 0);
   return '≈ $' + ((0.05*Math.max(15,elapsed)+0.02*ms/1000)/60).toFixed(2).replace('.',',');
 }
 function finish(s, message, lost=false, transport=true) {
   if(current !== s) return;
-  if(s.smart) { lost=false; s.rearm=false }
+  if(s.smart || s.oauth) { lost=false; s.rearm=false }
   current = null;
   by('group').hidden=false;
   by('camera').hidden=false;
@@ -787,6 +873,7 @@ function finish(s, message, lost=false, transport=true) {
   } else Walk.done(s.id,!!s.rearm);
   validate();
   statusText(message);
+  if(s.oauth) by('status').scrollIntoView();
   if(s.back) Walk.back();
 }
 function endWalk(reason='Разговор завершён') {
@@ -817,6 +904,7 @@ function tick(s) {
   const seconds = Math.floor((performance.now()-s.startMs)/1000);
   const parts = [Math.floor(seconds/60)%60,seconds%60];
   if(seconds>=3600) parts.unshift(Math.floor(seconds/3600));
+  if(s.oauth && !s.smart && s.started && performance.now()-s.began>=30000) return endWalk('Проверка GPT Live завершена');
   if(s.smart && s.started) {
     if(performance.now()-s.began>=180000) return endWalk('Три минуты с M02S завершены');
     if(s.glass && performance.now()-s.glass.waiting>30000) return endWalk('Нет свежего фото M02S');
@@ -928,7 +1016,7 @@ function onEvent(s, e) {
   if(s!==current) return;
   if(e.type==='session.closed') {
     const n = e.usage?.seconds;
-    const total = Number.isFinite(n) ? ' · '+n+' с · '+estimate(s,n) : ' · расход не подтверждён';
+    const total = s.oauth?' · ChatGPT OAuth':Number.isFinite(n) ? ' · '+n+' с · '+estimate(s,n) : ' · расход не подтверждён';
     finish(s,(s.reason||'Сеанс закрыт')+total,!s.closing,false);
   } else if(s.closing) return;
   else if(e.type==='session.commentary.appended' && e.client_event_id && e.client_event_id===s.webEvent) {
@@ -965,6 +1053,7 @@ function onEvent(s, e) {
   } else if(e.type==='session.started') {
     clearTimeout(s.watch);
     s.started = true;
+    if(s.oauth) s.began=performance.now();
     if(s.smart) {
       if(s.video?.currentDirection!=='sendonly' || !s.glass || hidden || warm)
         return endWalk('Этот сеанс не принимает кадры M02S');
@@ -979,6 +1068,7 @@ function onEvent(s, e) {
     const cameraOK = s.video?.currentDirection==='sendonly';
     s.cameraOK = cameraOK;
     by('camera').disabled = warm || !cameraOK;
+    if(s.oauth) return statusText('GPT Live подключён через OAuth · говорите');
     statusText(cameraOK?'Гид слушает. Можно перебивать.':'Гид слушает. Видео недоступно на этом устройстве.');
   } else if(e.type==='error') endWalk('Ошибка Live API');
   else if(e.type==='session.delegation.created' && e.delegation?.target==='client') {
@@ -1023,7 +1113,7 @@ function requestWalk(auto,immediate=false) {
   tourHint('');
   Walk.requestStart(enabled('pocket'),enabled('places'),enabled('web'),enabled('gps'),auto,immediate,by('address').value);
 }
-async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0,smart=false,catalog=false) {
+async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0,smart=false,catalog=false,oauth=false) {
   if(current) return Walk.done(id,false);
   clearRecovery();
   by('standby').hidden=true;
@@ -1041,7 +1131,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
   }
   by('addressState').textContent='';
   by('landmark').textContent=arrivalTitle;
-  const s = current = {pc,id,address,arrivalTitle,ticket,smart,catalog:smart && catalog,legacy:sfuEnabled && supportsSFU && legacyTransform,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
+  const s = current = {pc,id,address,arrivalTitle,ticket,smart,oauth,catalog:smart && catalog,legacy:sfuEnabled && supportsSFU && legacyTransform,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
   by('webStatus').textContent=enabled('web')?'Веб-поиск через ChatGPT включён':'Веб-поиск выключен';
   by('gpsStatus').textContent=gpsLabel();
   const stopPhrase=address==='free'?'Стоп Лайв':'Гид, стоп Лайв';
@@ -1056,7 +1146,15 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
     by('call').scrollIntoView({block:'start'});
   }
   by('source').textContent=address==='local'?'Микрофон с проверкой на телефоне':'Микрофон · без видео';
-  by('meter').textContent='00:00'; by('cost').textContent='≈ $0,00';
+  if(oauth) {
+    by('group').hidden=by('camera').hidden=true;
+    by('webStatus').textContent='ChatGPT OAuth · без ключа API';
+    if(!smart) {
+      by('mode').textContent='Проверка GPT Live · до 30 секунд · только микрофон';
+      by('gpsStatus').textContent='';
+    }
+  }
+  by('meter').textContent='00:00'; by('cost').textContent=oauth?'ChatGPT OAuth':'≈ $0,00';
   statusText('Ожидаю разрешение на микрофон…');
   pc.ontrack = ev => {
     if(!same(s) || ev.track.kind!=='audio') return;
@@ -1085,7 +1183,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
       t.onended=()=>{if(same(s)) endWalk('Микрофон отключён')};
     }
     const codecs = window.RTCRtpSender?.getCapabilities?.('video')?.codecs;
-    if (!codecs || codecs.some(c=>c.mimeType.toLowerCase()==='video/h264'))
+    if ((!oauth || smart) && (!codecs || codecs.some(c=>c.mimeType.toLowerCase()==='video/h264')))
       s.video = pc.addTransceiver('video',{direction:'sendonly'});
     // Legacy insertable streams require every sender to be drained. Keep
     // video on the Live connection only, with no copy or relay worker.
@@ -1113,7 +1211,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
 };
 by('camera').onclick = async () => {
   const s = current;
-  if(!s || s.smart || !same(s) || !s.started || s.lostAt!=null || hidden || warm || s.switching) return;
+  if(!s || s.smart || s.oauth || !same(s) || !s.started || s.lostAt!=null || hidden || warm || s.switching) return;
   s.switching=true;
   const epoch=++cameraEpoch;
   const cancelled=()=>!same(s) || hidden || warm || epoch!==cameraEpoch;

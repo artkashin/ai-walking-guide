@@ -15,7 +15,8 @@ internal class LiveGlasses(
     private val canCapture: () -> Boolean,
     private val nearby: () -> JSONObject?,
     private val deliver: (String, Long, JSONObject?) -> Unit,
-    private val error: (String) -> Unit
+    private val error: (String) -> Unit,
+    private val singleShot: Boolean = false
 ) : WalkCamera.Host {
     private val camera = WalkCamera(this)
     private var running = false
@@ -27,7 +28,7 @@ internal class LiveGlasses(
     fun choose(screen: LiveWalkActivity) = camera.choose(screen)
     override fun linked() { if (!closed) ready() }
 
-    // Only session.started can authorize the first shot.
+    // The owner starts a Live stream after session.started or explicitly requests one photo.
     fun start() {
         if (closed || running) return
         running = true
@@ -60,8 +61,11 @@ internal class LiveGlasses(
             val age = SystemClock.elapsedRealtime() - takenAt
             if (closed) return@launch
             if (age !in 0L..12000L || !canCapture()) return@launch failed("Нет свежего кадра M02S")
-            deliver(encoded, takenAt, card)
+            val context = card
             card = null
+            if (singleShot) running = false
+            deliver(encoded, takenAt, context)
+            if (singleShot || closed) return@launch
             delay((shot + 15000L - SystemClock.elapsedRealtime()).coerceAtLeast(3000L))
             capture()
         }

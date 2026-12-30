@@ -23,6 +23,7 @@ const path = require('node:path');
         history(){window.viewed=true}, forgetKey(){window.keyState(false)}, savePlace(){window.saved=true},
         back(){}, done(){window.stopped++},
         stopGlasses(id){window.stoppedGlasses=id},
+        nextTurn(id,voice){window.turnRequested=[id,voice]},
         nearby(){return 'Odense Slot'},
         connected(id){window.connectedId=id},
         lost(id,transport){window.dropped=[id,transport]},
@@ -36,6 +37,7 @@ const path = require('node:path');
         async offer(id, sdp) {
           if(arguments.length!==2 || !sdp.startsWith('v=0')) throw Error('Unexpected bridge arguments');
           window.offers++;
+          if(id===8) return window.answer(id,'','ChatGPT OAuth · HTTP 403. Ключ API не использован.');
           if(id===1) return window.answer(id,'','Ключ отклонён');
           const other = window.other = new RTCPeerConnection();
           other.ondatachannel = ({channel})=>{
@@ -325,6 +327,45 @@ const path = require('node:path');
     await page.evaluate(()=>setHidden(false));
     assert.equal(await page.evaluate(()=>window.stoppedGlasses),7);
     console.log('PASS: offline by default, explicit map request, M02S + card + map on Live delegation, stale GPS cleared.');
+    const offersBeforePlan=await page.evaluate(()=>offers);
+    await page.click('#planVoice');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,false,false,false,false,true,'plan_speech']);
+    await page.click('#disarm');
+    await page.click('#planPhoto');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,true,false,true,false,true,'plan_photo']);
+    await page.evaluate(()=>{
+      startTurns(88,true,'model');
+      turnStatus(88,JSON.stringify({question:'Что здесь?',answer:'Музей',ready:true,status:'Готово',
+        jpeg:jpg,osm:{status:'ok',places:[{name:'Museum',distance_m:20}]}}));
+      turnStatus(89,'{}');
+    });
+    assert(await page.isVisible('#turnImage'));
+    assert.equal(await page.innerText('#turnAnswer'),'Музей');
+    await page.click('#turnAsk');
+    assert.deepEqual(await page.evaluate(()=>turnRequested),[88,true]);
+    await page.evaluate(()=>endTurns('Завершено'));
+    assert.equal(await page.getAttribute('#turnImage','src'),null);
+    assert.equal(await page.evaluate(()=>offers),offersBeforePlan);
+    await page.click('#planExperiment summary');
+    await page.click('#tryCamera');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,true,false,true,false,true,'plan_camera']);
+    await page.click('#disarm');
+    await page.click('#tryLive');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,false,false,false,false,true,'plan_voice']);
+    await page.evaluate(()=>beginWalk(8,'','free',0,false,false,true));
+    await page.waitForFunction(()=>!current && by('status').textContent.includes('HTTP 403'));
+    assert(await page.isHidden('#recovery'));
+    assert.equal(await page.evaluate(()=>offers),offersBeforePlan+1);
+    await page.click('#tryLive');
+    await page.evaluate(()=>beginWalk(9,'','free',0,false,false,true));
+    await page.waitForFunction(()=>window.connectedId===9);
+    assert.equal(await page.innerText('#cost'),'ChatGPT OAuth');
+    assert(await page.isHidden('#camera'));
+    assert.equal(await page.evaluate(()=>current.pc.getSenders().some(x=>x.track?.kind==='video')),false);
+    await page.evaluate(()=>{current.began=performance.now()-31000;tick(current)});
+    await page.waitForFunction(()=>!current);
+    assert.equal(await page.evaluate(()=>offers),offersBeforePlan+2);
+    console.log('PASS: plan speech and photo without WebRTC, OAuth rejection without retry, 30s voice-only success.');
     await page.click('#forget');
     assert.equal(await page.innerText('#start'),'Ввести ключ и начать');
     assert(await page.isHidden('#forget'));

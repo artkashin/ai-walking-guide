@@ -481,6 +481,7 @@ class TourController(private val context: Context,private val db: TourStore=Tour
         db.clearLiveHistory()
         mutable.update { it.copy(liveTurn = null) }
     }
+    internal suspend fun preparePlanSpeech(text: String) = speaker.prepare(text)
     internal fun liveCatalogue() = citySources.catalogue()
     internal fun liveTranscript(question: String, answer: String) {
         mutable.update { it.copy(liveTurn=VoiceTurn(question.takeLast(1200),"live",answer.takeLast(1600))) }

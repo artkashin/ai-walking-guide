@@ -28,8 +28,11 @@ internal object LiveSession {
 
     fun create(factory: Call.Factory, key: String, sdp: String, context: String = "", arrival: String? = null,
                webEnabled: Boolean = false, group: Boolean = false, reconnect: Boolean = false,
-               address: LiveAddress = LiveAddress.FREE, catalog: Boolean = false): Call {
-        if (!valid(key)) throw LiveFailure("Проверьте ключ проекта OpenAI.")
+               address: LiveAddress = LiveAddress.FREE, catalog: Boolean = false, plan: Boolean = false): Call {
+        if (plan) {
+            if (group || reconnect || webEnabled || arrival != null || !PlanMode.validAccess(key))
+                throw LiveFailure("Проверьте вход ChatGPT. Ключ API не используется.")
+        } else if (!valid(key)) throw LiveFailure("Проверьте ключ проекта OpenAI.")
         if (sdp.length > 65536 || !sdp.startsWith("v=0") || !sdp.contains("m=audio "))
             throw LiveFailure("Не удалось подготовить звук WebRTC.")
         val opening = if (reconnect)
@@ -61,7 +64,9 @@ internal object LiveSession {
             .post(body.toRequestBody("application/json".toMediaType())).build())
     }
 
-    fun exchange(call: Call): String = call.execute().use { response ->
+    fun exchange(call: Call, plan: Boolean = false): String = call.execute().use { response ->
+        if (plan && response.code != 201)
+            throw LiveFailure(PlanMode.rejection(response.code,response.peekBody(16384L).string()))
         // Never forward raw server errors, request metadata or the key to the WebView.
         if (response.code != 201) throw LiveFailure(when (response.code) {
             401 -> "OpenAI не принял ключ. Проверьте ключ проекта и срок действия."
