@@ -14,7 +14,7 @@ internal class LiveGlasses(
     private val ready: () -> Unit,
     private val canCapture: () -> Boolean,
     private val nearby: () -> JSONObject?,
-    private val deliver: (String, Int, JSONObject?) -> Unit,
+    private val deliver: (String, Long, JSONObject?) -> Unit,
     private val error: (String) -> Unit
 ) : WalkCamera.Host {
     private val camera = WalkCamera(this)
@@ -60,7 +60,7 @@ internal class LiveGlasses(
             val age = SystemClock.elapsedRealtime() - takenAt
             if (closed) return@launch
             if (age !in 0L..12000L || !canCapture()) return@launch failed("Нет свежего кадра M02S")
-            deliver(encoded, (age / 1000).toInt(), card)
+            deliver(encoded, takenAt, card)
             card = null
             delay((shot + 15000L - SystemClock.elapsedRealtime()).coerceAtLeast(3000L))
             capture()

@@ -1,0 +1,88 @@
+package com.artkashin.aiwalkingguide
+
+import com.artkashin.aiwalkingguide.tour.*
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import okhttp3.FormBody
+
+class LiveToolCatalogTest {
+    private val fix = Position(55.39835988,10.39037571,7f,10000L)
+    private fun pack() = OsmPoints.odense(File("src/main/assets/places/osm-odense.json").readText())
+    private fun input(): LiveToolCatalog.Input {
+        val places = CitySources(File("src/main/assets/places/odense.json").readText()).catalogue()
+        val local = LiveGuide.context(GuideState(position=fix,active=true,gpsUncertain=false),places,emptyList(),"",true,11000L)
+        return LiveToolCatalog.Input(fix,local,11000L,8000L)
+    }
+
+    @Test fun odenseMatchesIndependentSources() {
+        val tools = LiveToolCatalog(pack())
+        val result = tools.read(input())
+        assertEquals(4,result.length())
+        assertEquals(3,result.getJSONObject("m02s").getInt("age_s"))
+        assertEquals(7,result.getJSONObject("gps").getInt("accuracy_m"))
+        assertTrue(result.getJSONObject("local").getInt("distance_m") <= 40)
+        val rows = result.getJSONObject("osm").getJSONArray("places")
+        assertEquals(4,rows.length())
+        assertEquals("H.C. Andersens Hus",rows.getJSONObject(0).getString("name"))
+        val distances = List(rows.length()) { rows.getJSONObject(it).getInt("distance_m") }
+        assertEquals(distances.sorted(),distances)
+        assertTrue(distances.all { it in 0..90 })
+        assertEquals(1,tools.read(input(),setOf(LiveToolCatalog.Tool.GPS)).length())
+    }
+
+    @Test fun staleDataIsWithdrawnEvenWithCachedCard() {
+        val tools = LiveToolCatalog(pack())
+        val i = input()
+        for (invalid in listOf(i.copy(fix=null),i.copy(fix=fix.copy(accuracy=26f)),i.copy(now=22001L),i.copy(now=9000L))) {
+            val result = tools.read(invalid)
+            assertTrue(result.isNull("gps") && result.isNull("local"))
+            assertEquals("no_fix",result.getJSONObject("osm").getString("status"))
+        }
+        assertTrue(tools.read(i.copy(now=20100L)).isNull("m02s"))
+        assertTrue(tools.read(i.copy(frameAt=11001L)).isNull("m02s"))
+        assertEquals("unavailable",LiveToolCatalog(null).read(i).getJSONObject("osm").getString("status"))
+    }
+
+    @Test fun optionalMapUsesOnlyRoundedAreaAndIsBounded() {
+        val other = fix.copy(lat=56.123456,lon=9.765432)
+        val request = LiveMapRequest(LiveSession.client(),other).call.request()
+        assertEquals("overpass-api.de",request.url.host)
+        assertNull(request.header("Authorization"))
+        val body = request.body as FormBody
+        assertEquals(1,body.size)
+        assertTrue(body.value(0).contains("around:500,56.123,9.765"))
+        val tools = LiveToolCatalog(pack())
+        val i = input().copy(fix=other,local=JSONObject("""{"places":[]}"""))
+        fun map() = tools.read(i).getJSONObject("osm")
+        assertEquals("outside",map().getString("status"))
+        tools.loading()
+        assertEquals("loading",map().getString("status"))
+        tools.loaded(null)
+        assertEquals("unavailable",map().getString("status"))
+        tools.loaded(OsmPoints.overpass("""{"elements":[
+          {"type":"way","id":13,"center":{"lat":56.12345,"lon":9.76543},"tags":{"name":"Museum","tourism":"museum"}},
+          {"type":"node","id":14,"lat":56.1234,"lon":9.7654,"tags":{"name":"museum","tourism":"museum"}},
+          {"type":"node","id":15,"lat":56.1249,"lon":9.7654,"tags":{"name":"Far","historic":"castle"}}
+        ]}""",other))
+        val rows = map().getJSONArray("places")
+        assertEquals(1,rows.length())
+        assertEquals("way/13",rows.getJSONObject(0).getString("id"))
+    }
+
+    @Test fun questionsAndInstructionsStayScoped() {
+        assertTrue(LiveToolCatalog.sceneQuestion("Что видно на фото?"))
+        assertTrue(LiveToolCatalog.sceneQuestion("Что рядом по карте?"))
+        assertFalse(LiveToolCatalog.sceneQuestion("Когда родился Андерсен?"))
+        fun prompt(mode: Boolean): String {
+            val request = LiveSession.create(LiveSession.client(),"sk-synthetic-only-for-unit-testing",
+                "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",catalog=mode).request()
+            val out = okio.Buffer()
+            request.body!!.writeTo(out)
+            return JSONObject(out.readUtf8()).getJSONObject("session").getString("instructions")
+        }
+        assertFalse(prompt(false).contains(LiveToolCatalog.RULE))
+        assertTrue(prompt(true).contains(LiveToolCatalog.RULE))
+    }
+}

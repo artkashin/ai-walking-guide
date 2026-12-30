@@ -28,7 +28,7 @@ internal object LiveSession {
 
     fun create(factory: Call.Factory, key: String, sdp: String, context: String = "", arrival: String? = null,
                webEnabled: Boolean = false, group: Boolean = false, reconnect: Boolean = false,
-               address: LiveAddress = LiveAddress.FREE): Call {
+               address: LiveAddress = LiveAddress.FREE, catalog: Boolean = false): Call {
         if (!valid(key)) throw LiveFailure("Проверьте ключ проекта OpenAI.")
         if (sdp.length > 65536 || !sdp.startsWith("v=0") || !sdp.contains("m=audio "))
             throw LiveFailure("Не удалось подготовить звук WebRTC.")
@@ -50,7 +50,8 @@ internal object LiveSession {
         val audience = if (group) " Включён групповой режим. Не повторяй личные сведения и точные координаты. На команды управления трансляцией и вопрос о числе слушателей дождись подтверждения приложения. Не запускай поиск и не придумывай состояние эфира." else ""
         val rule = if (address == LiveAddress.FREE) "Когда камера включена, сам замечай новые интересные детали, даже если человек молчит."
             else address.instructions() + " Комментируй камеру только по запросу."
-        val session = JSONObject().put("model", "gpt-live-1.2").put("instructions", "${LiveStoryStyle.narration}\n$rule $PROMPT $SOURCES ${WalkMemory.RULE} $search При вопросе об источнике различай локальную карточку и полученные веб-ссылки.$audience")
+        val sceneRule = if (catalog && !group) " " + LiveToolCatalog.RULE else ""
+        val session = JSONObject().put("model", "gpt-live-1.2").put("instructions", "${LiveStoryStyle.narration}\n$rule $PROMPT $SOURCES ${WalkMemory.RULE} $search При вопросе об источнике различай локальную карточку и полученные веб-ссылки.$audience$sceneRule")
             .put("store", false).put("delegation", JSONObject().put("type", "client").put("acknowledgement_delay_ms",800))
             .put("input", JSONArray().put(message))
         val transport = JSONObject().put("type", "webrtc").put("sdp", sdp)

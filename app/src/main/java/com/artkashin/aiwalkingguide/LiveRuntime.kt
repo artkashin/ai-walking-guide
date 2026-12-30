@@ -100,6 +100,11 @@ internal class LiveRuntime(private val app: GuideApp) {
     private var pendingKey: CharArray? = null
     private val recovery = LiveRecovery()
     private var glassesMode = false
+    private var catalogMode = false
+    private var allowMapRequest = false
+    private var catalog: LiveToolCatalog? = null
+    private var mapRequest: LiveMapRequest? = null
+    private var lastFrameAt: Long? = null
     private var glasses: LiveGlasses? = null
     private var askingGlasses = false
     private var deferredGlasses = false
@@ -280,6 +285,10 @@ internal class LiveRuntime(private val app: GuideApp) {
     }
 
     private fun closeGlasses() {
+        mapRequest?.call?.cancel()
+        mapRequest = null
+        lastFrameAt = null
+        catalog = null
         glasses?.close()
         glasses = null
         glassesDeadline = 0L
@@ -351,6 +360,8 @@ internal class LiveRuntime(private val app: GuideApp) {
         wakeJob = null
         endTurn()
         glassesMode = false
+        catalogMode = false
+        allowMapRequest = false
         memory = WalkMemory()
         monitor?.cancel()
         monitor = null
@@ -463,6 +474,32 @@ internal class LiveRuntime(private val app: GuideApp) {
         !closingWindow && !interrupted && !group.enabled && share && sendGps && hasLocation() &&
         thermalLevel() < 2 && readyAt != 0L && activeId != 0 && now() < glassesDeadline
 
+    // Called at shutter time. The BLE transfer never changes this position or its candidates.
+    private fun shutterContext(): JSONObject? {
+        val point = freshPosition()
+        if (point != null) loadNearby(point)
+        val local = contextFor("",cached)
+        val tools = catalog ?: return LiveGuide.nearby(local)
+        val input = LiveToolCatalog.Input(point,local,now())
+        val result = tools.read(input)
+        if (allowMapRequest && point != null && glassesAllowed() &&
+            result.getJSONObject("osm").optString("status") == "outside") {
+            allowMapRequest = false
+            val fetch = LiveMapRequest(http,point)
+            mapRequest = fetch
+            tools.loading()
+            scope.launch {
+                val data = withContext(Dispatchers.IO) { runCatching { fetch.run() }.getOrNull() }
+                if (mapRequest === fetch && catalog === tools && glassesAllowed()) {
+                    mapRequest = null
+                    tools.loaded(data)
+                }
+            }
+            return tools.read(input)
+        }
+        return result
+    }
+
     private fun chooseGlasses() {
         val host = screen ?: return stopLive("Откройте Live")
         page.evaluateJavascript("waiting('Подключаю M02S. Платный разговор ещё не начат.',false)",null)
@@ -472,14 +509,19 @@ internal class LiveRuntime(private val app: GuideApp) {
                 else stopLive("Запуск M02S отменён")
             },
             canCapture = { glassesAllowed() },
-            nearby = {
-                val point = freshPosition()
-                if (point != null) loadNearby(point)
-                LiveGuide.nearby(contextFor("",cached))
-            },
-            deliver = { image, age, card ->
+            nearby = ::shutterContext,
+            deliver = { image, takenAt, card ->
                 if (glassesAllowed()) {
-                    val packet = JSONObject().put("age",age).put("card",card ?: JSONObject.NULL)
+                    val stamp = now()
+                    val packet = JSONObject().put("age",(stamp-takenAt) / 1000)
+                    val tools = catalog
+                    if (tools != null && card != null) {
+                        lastFrameAt = takenAt
+                        val frame = tools.read(LiveToolCatalog.Input(null,JSONObject(),stamp,lastFrameAt),
+                            setOf(LiveToolCatalog.Tool.CAMERA))
+                        card.put("m02s",frame.get("m02s"))
+                        packet.put("scene",card).put("card",card.opt("local") ?: JSONObject.NULL)
+                    } else packet.put("card",card ?: JSONObject.NULL)
                     page.evaluateJavascript("glassesFrame($activeId,'$image'," + JSONObject.quote(packet.toString()) + ")",null)
                 }
             },
@@ -588,6 +630,16 @@ internal class LiveRuntime(private val app: GuideApp) {
                     page.evaluateJavascript("waiting('Готовлю проверку слова «Гид» на телефоне…',false)",null)
                     prepareAddress()
                 }
+                if (catalogMode) {
+                    val layer = withContext(Dispatchers.IO) {
+                        runCatching { app.assets.open("places/osm-odense.json").bufferedReader().use {
+                            OsmPoints.odense(it.readText())
+                        } }.getOrNull()
+                    }
+                    ensureActive()
+                    if (!armed || stopped || ending || !visible) return@launch stopLive("Запуск каталога отменён")
+                    catalog = LiveToolCatalog(layer)
+                }
                 val secret = withContext(Dispatchers.IO) { LiveKeyStore.read(app) }
                 ensureActive()
                 if (!armed || stopped) return@launch
@@ -609,7 +661,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                 app.live.refresh(this@LiveRuntime)
                 lastSpeech=now()
                 val title=JSONObject.quote(place?.title?.take(120).orEmpty())
-                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket,$glassesMode)",null)
+                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket,$glassesMode,$catalogMode)",null)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1015,7 +1067,9 @@ internal class LiveRuntime(private val app: GuideApp) {
                 return@runOnUiThread
             }
             cancelProbe()
-            glassesMode = mode == "m02s"
+            catalogMode = mode == "catalog" || mode == "catalog_online"
+            allowMapRequest = mode == "catalog_online"
+            glassesMode = mode == "m02s" || catalogMode
             if (glassesMode && (group.enabled || !places || !location || !now || auto || pocket)) {
                 page.evaluateJavascript("statusText('Остановите группу и включите GPS и данные прогулки в настройках Live.')",null)
                 return@runOnUiThread
@@ -1401,13 +1455,19 @@ internal class LiveRuntime(private val app: GuideApp) {
             else if (text.isNotBlank()) subject = nextSubject.ifBlank {
                 LiveKnowledge.followUp(text,previous).ifBlank { local?.optString("title").orEmpty() }
             }
-            val route = turn.route(text,token,local,internet)
+            val scene = catalog?.takeIf {
+                glassesAllowed() && !LiveKnowledge.localOnly(text) && LiveToolCatalog.sceneQuestion(text)
+            }?.read(LiveToolCatalog.Input(freshPosition(),context,now(),lastFrameAt))
+            val route = if (scene != null && !LiveKnowledge.refreshRequested(text)) LookupRoute.LOCAL
+                else turn.route(text,token,local,internet)
             val packet = JSONObject().put("token",token)
-            if (local != null) packet.put("place",local)
+            if (scene != null) packet.put("scene",scene)
+            val selected = if (scene == null || matched && !where) local else scene.optJSONObject("local")
+            if (selected != null) packet.put("place",selected)
             if (route == LookupRoute.CHECK_CARD) packet.put("checkCard",true)
             if (route == LookupRoute.NONE && token.isNotEmpty() && LiveKnowledge.localOnly(text))
                 packet.put("notice","В локальной базе нет ответа. Поиск в сети не запускался.")
-            if (where && nearby == null) packet.put("notice", when {
+            if (where && nearby == null && scene == null) packet.put("notice", when {
                 freshPosition() == null -> "Нет свежей позиции. Не называй старое место. Проверьте геолокацию в Live."
                 else -> "Рядом нет подтверждённого ориентира. Не угадывай здание по прошлым рассказам."
             })
@@ -1500,7 +1560,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         val key = pendingKey ?: return
         pendingKey = null
         val call = try {
-            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled, recovery.replacement, address)
+            LiveSession.create(http, String(key), sdp, contextFor("").toString(), arrivalCard, internet, group.enabled, recovery.replacement, address, catalogMode)
         } catch (_: Exception) {
             result(id, "", "Проверьте ключ проекта и доступ к микрофону.")
             return

@@ -37,6 +37,14 @@ android {
     buildFeatures {
         compose = true
     }
+    if (providers.gradleProperty("catalogTest").isPresent) {
+        buildTypes.getByName("debug") {
+            applicationIdSuffix = ".catalog"
+            manifestPlaceholders["guideLabel"] = "Гид · Каталог"
+            manifestPlaceholders["returnScheme"] = "aiwalkingguidecatalog"
+            isDebuggable = false
+        }
+    }
     if (providers.gradleProperty("groupTest").isPresent) {
         buildTypes.getByName("debug") {
             applicationIdSuffix = ".group"
