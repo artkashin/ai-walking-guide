@@ -1,8 +1,14 @@
-name: Live catalog test APK
+name: Walking Guide branch update
 on:
   push:
     branches: [experiment/unified-tool-catalog]
-    paths: ['app/**', 'live/**']
+    paths: ['.github/workflows/catalog-apk.yml', 'app/**', 'live/**']
+# Deliberate opt-in only. A new review must pin the next source commit here.
+# Never sign the moving branch tip or an APK supplied by a PR.
+env:
+  SOURCE: c8996d22f19955ee8700e4605e24734bd72635ee
+  BASE: e733fa4b4d8c3469b1236c2ab14e9212a1ab276c
+  CERT: 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116
 permissions:
   contents: read
 concurrency:
@@ -15,21 +21,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: npm install --ignore-scripts --no-save playwright@1.56.1
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_walk.cjs
   phone:
+    if: github.event.before == 'c8996d22f19955ee8700e4605e24734bd72635ee'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.SOURCE }}
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-36 build-tools;35.0.0'
@@ -43,21 +54,107 @@ jobs:
           sudo apt-get -y install --no-install-recommends ffmpeg espeak-ng
           bash scripts/prepare-sfu.sh
       - run: bash live/prepare_voice.sh
-      - name: Test and assemble isolated phone build
+      - name: Build the normal release from the reviewed revision
         run: |
-          ./gradlew --no-daemon -PcatalogTest -PguideCommitTime="$(git log -1 --format=%ct)" -PphoneBuild="$GITHUB_RUN_NUMBER" testDebugUnitTest :app:assembleDebug
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          apk=AI-Walking-Guide-Catalog.apk
-          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
-          "$tools/apksigner" verify --verbose "$apk"
-          "$tools/aapt" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.artkashin.aiwalkingguide.catalog'" badging.txt
-          if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          stamp=$(git log -1 --format=%ct)
+          code=$((stamp - 1577836800))
+          ./gradlew --no-daemon -PguideCommitTime="$stamp" -PphoneBuild="$code" testReleaseUnitTest :app:assembleRelease
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
           unzip -p "$apk" assets/live/walk.html | cmp - app/src/main/assets/live/walk.html
-          sha256sum "$apk"
+          unzip -p "$apk" assets/places/osm-odense.json | cmp - app/src/main/assets/places/osm-odense.json
+          cp "$apk" candidate.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: AI-Walking-Guide-Catalog
-          path: AI-Walking-Guide-Catalog.apk
-          retention-days: 14
+          name: unsigned-candidate
+          path: candidate.apk
+          retention-days: 1
           if-no-files-found: error
+  sign:
+    needs: [phone, webrtc]
+    if: github.repository == 'artkashin/ai-walking-guide' && github.event_name == 'push' && github.ref == 'refs/heads/experiment/unified-tool-catalog'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # No source checkout from the experiment and no Gradle on the signing runner.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+          sparse-checkout: scripts/sign-apk.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-candidate
+          path: input
+      - name: Check signer, application identity and version before signing
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git hash-object scripts/sign-apk.sh)" = 9561fe2947d92056309ddae642b24ae62bd9ec85
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging input/candidate.apk > badging.txt
+          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='220796729'" badging.txt
+          grep -Fx "application-label:'AI Walking Guide'" badging.txt
+          if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
+          "$tools/zipalign" -c -P 16 4 input/candidate.apk
+      - name: Apply the existing Walking Guide signature
+        env:
+          GUIDE_SIGNING_BUNDLE: ${{ secrets.GUIDE_SIGNING_BUNDLE }}
+        run: bash scripts/sign-apk.sh input/candidate.apk
+      - name: Verify the permanent certificate
+        run: |
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" input/CERTIFICATE.txt
+          mkdir package
+          mv input/candidate.apk package/AI-Walking-Guide-Realtime-220796729.apk
+          cd package
+          sha256sum *.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-update
+          path: package/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          path: package/AI-Walking-Guide-Realtime-220796729.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+  upgrade:
+    needs: sign
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52648259442
+          name: ai-walking-guide-phone-193
+          path: before
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-update
+          path: after
+      - name: Check files and enable emulator
+        run: |
+          (cd before && sha256sum -c SHA256SUMS)
+          (cd after && sha256sum -c SHA256SUMS)
+          mv before/AI-Walking-Guide-*.apk previous.apk
+          mv after/AI-Walking-Guide-*.apk next.apk
+          echo 'c8e1e9116b956543c79cf0aad9eddc5af1f6dd0f761dbb21887decf12b484473  previous.apk' | sha256sum -c
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash scripts/check-apk-update.sh

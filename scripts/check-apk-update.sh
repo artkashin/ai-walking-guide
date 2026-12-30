@@ -26,10 +26,52 @@ launch() {
   test -n "$version"
   grep -F "versionName=$version" installed.txt
 }
+# The registration name is derived from the app-private installation UUID.
+# Test it on an empty emulator. No ChatGPT login, token or account is required.
+registration() {
+  python3 - <<'PY'
+import re, subprocess, time, xml.etree.ElementTree as ET
+def shell(*args):
+    return subprocess.check_output(['adb','shell',*map(str,args)]).decode().strip()
+def screen():
+    for _ in range(5):
+        time.sleep(0.7)
+        if 'dumped to' in shell('uiautomator','dump','/sdcard/guide-settings.xml'):
+            return ET.fromstring(shell('cat','/sdcard/guide-settings.xml'))
+    raise RuntimeError('No UI hierarchy')
+def tap(text):
+    for _ in range(4):
+        for node in screen().iter('node'):
+            if text in (node.get('text'),node.get('content-desc')):
+                x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                shell('input','tap',(x+r)//2,(y+b)//2)
+                return
+    raise RuntimeError('Missing control '+text)
+tap('Ещё')
+tap('Настройки')
+w,h=map(int,re.findall(r'(\d+)x(\d+)',shell('wm','size'))[-1])
+for _ in range(9):
+    for node in screen().iter('node'):
+        match=re.search(r'AI Walking Guide - [A-F0-9]{8}',node.get('text',''))
+        if match:
+            print(match.group())
+            raise SystemExit
+    shell('input','swipe',w//2,3*h//4,w//2,h//3,450)
+raise RuntimeError('Missing ChatGPT installation label')
+PY
+}
 adb install --no-streaming previous.apk
 launch previous.apk
+before_id=$(registration)
+test -n "$before_id"
+grep -F "firstInstallTime=" installed.txt > first.txt
+adb shell am force-stop "$pkg"
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
 adb install --no-streaming -r next.apk
 launch next.apk
+diff first.txt <(grep -F "firstInstallTime=" installed.txt)
+after_id=$(registration)
+test "$before_id" = "$after_id"
+echo "PASS: ChatGPT installation identifier preserved"
 grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' installed.txt
 echo 'PASS: signed upgrade and launch with notification permission preserved'
