@@ -18,6 +18,9 @@ class LiveWalkActivity : ComponentActivity() {
     internal val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         runtime.locationPermission(this)
     }
+    internal val glassesPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        runtime.glassesPermission(this, it.isNotEmpty() && it.values.all { granted -> granted })
+    }
     internal val mic = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         runtime.micPermission(this, it)
     }

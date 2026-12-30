@@ -32,11 +32,11 @@ jobs:
       github.event.workflow_run.path == '.github/workflows/android.yml' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.head_sha == github.sha &&
-      (github.event.workflow_run.head_commit.message == 'Release AI Walking Guide 0.5.3' ||
-       startsWith(github.event.workflow_run.head_commit.message, format('Release AI Walking Guide 0.5.3{0}', fromJSON('"\n"'))))
+      (github.event.workflow_run.head_commit.message == 'Release AI Walking Guide 0.5.4' ||
+       startsWith(github.event.workflow_run.head_commit.message, format('Release AI Walking Guide 0.5.4{0}', fromJSON('"\n"'))))
     uses: ./.github/workflows/android-ui.yml
     with:
-      previous_run: '52636156546'
+      previous_run: '52643272891'
       next_run: ${{ format('{0}', github.event.workflow_run.id) }}
   publish:
     needs: signed-update
@@ -51,7 +51,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RELEASE_VERSION: ${{ github.event_name == 'workflow_run' && '0.5.3' || inputs.version }}
+      RELEASE_VERSION: ${{ github.event_name == 'workflow_run' && '0.5.4' || inputs.version }}
       RELEASE_BUILD_RUN: ${{ github.event.workflow_run.id || inputs.build_run }}
       RELEASE_TEST_RUN: ${{ inputs.test_run }}
     steps:
@@ -84,7 +84,7 @@ jobs:
               assert t['head_sha']==b['head_sha']
           else:
               assert b['head_sha']==os.environ['GITHUB_SHA'] and b['event']=='push'
-              assert b['head_commit']['message'].splitlines()[0]=='Release AI Walking Guide 0.5.3'
+              assert b['head_commit']['message'].splitlines()[0]=='Release AI Walking Guide 0.5.4'
           with open(os.environ['GITHUB_ENV'],'a') as f: f.write('RELEASE_TARGET_SHA='+b['head_sha']+'\n')
           PY
       - name: Download and verify tested APK
