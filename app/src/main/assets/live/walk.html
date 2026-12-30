@@ -30,16 +30,17 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 #groupStop{color:#8c3022}#groupControls:not([hidden]){border-left:4px solid #104c40;padding-left:12px}
 #planBox{background:#e5f1e7;border-radius:20px;padding:14px;margin-bottom:20px}
 #planBox button,#turns button{width:100%;margin:5px 0}
-#planPhoto,#planVoice{background:#104c40;color:#fff}
+#rtCatalog,#planPhoto,#planVoice{background:#104c40;color:#fff}
+#planBox strong{display:block;margin-top:12px}
 #planBox b{font: bold 22px Georgia,serif}
 #planBox details{border-top:1px solid #bfd2c5;margin-top:12px}
 #planBox details button{background:#fff}
 #turnStop{background:#8c3022;color:white}
-#turnImage{max-height:28vh;max-width:100%;border-radius:14px}
+#rtImage,#turnImage{max-height:28vh;max-width:100%;border-radius:14px}
 #turns{overflow-wrap:anywhere}
 </style></head>
 <body><main>
-<header><button id="back">‹ К гиду</button><span>GPT-Live 1.2</span></header>
+<header><button id="back">‹ К гиду</button><span>Realtime 2.1 · Live 1.2</span></header>
 <h1>Окей, Лайв</h1>
 <p role="status" id="status">Нажмите для разговора или включите голосовой запуск.</p>
 <div id="recovery" hidden>
@@ -59,6 +60,12 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <section id="planBox">
 <b>Подписка ChatGPT</b>
 <small>Войдите в настройках гида и разрешите использование подписки. Ключ API не используется.</small>
+<strong>GPT Realtime 2.1 · эксперимент</strong>
+<small>Доступ и тарификация через OAuth не подтверждены. Сначала проверьте микрофон без очков.</small>
+<button id="rtVoice" disabled>Realtime · голос · 30 с</button>
+<button id="rtCatalog" disabled>Realtime · M02S + карта</button>
+<small>До 3 минут. С очками модель может запросить снимок, GPS, местную карточку и ориентиры © OpenStreetMap contributors. Очки могут сохранять фото. Только при открытом экране.</small>
+<strong>Вопросы по очереди</strong>
 <button id="planVoice" disabled>Спросить голосом</button>
 <button id="planPhoto" disabled>Снимок M02S + карта</button>
 <small>До 3 минут. Телефон распознаёт речь и читает ответ. В ChatGPT уходят текст, предыдущая реплика и, с очками, одно фото за вопрос, карточка и ориентиры © OpenStreetMap contributors. Очки могут сохранять фото. Расходуется лимит подписки.</small>
@@ -140,11 +147,12 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <div class="line"><span id="meter">00:00</span><strong id="cost">≈ $0,00</strong></div>
 <small id="addressState" role="status"></small><strong id="landmark"></strong><small id="gpsStatus"></small><small id="webStatus"></small><small id="source">Микрофон · без видео</small>
 <small id="scene" role="status" hidden></small>
+<img id="rtImage" alt="Отправлено с M02S" hidden>
 <video id="preview" hidden autoplay muted playsinline></video><audio id="audio" autoplay></audio>
 <button id="camera" disabled>Включить камеру · +$0,02/мин</button>
 <button id="stopSearch" hidden>Остановить поиск</button>
 <button id="stop">Завершить</button>
-<small>«Сделай достопримечательность» откроет голосовой черновик. «Добавь…», «Замени на…», «Сохрани» или «Отмени».</small><p id="mode"></p><small>Стоимость ориентировочная.</small>
+<small id="editorHint">«Сделай достопримечательность» откроет голосовой черновик. «Добавь…», «Замени на…», «Сохрани» или «Отмени».</small><p id="mode"></p><small>Стоимость ориентировочная.</small>
 </div>
 <section id="results" hidden>
 <p id="question"></p><p id="reply"></p>
@@ -349,6 +357,8 @@ function planStart(mode,glasses) {
   }
   Walk.requestStart(false,glasses,false,glasses,false,true,mode);
 }
+by('rtVoice').onclick=()=>planStart('realtime',false);
+by('rtCatalog').onclick=()=>planStart('realtime_camera',true);
 by('planVoice').onclick=()=>planStart('plan_speech',false);
 by('planPhoto').onclick=()=>planStart('plan_photo',true);
 by('tryLive').onclick=()=>planStart('plan_voice',false);
@@ -648,11 +658,11 @@ function returnToStandby(reason) {
   endWalk(reason);
 }
 function validate() {
-  for(const id of ['planVoice','planPhoto','tryLive','tryCamera']) by(id).disabled=!keyReady || !!current || !!turnId;
+  for(const id of ['planVoice','planPhoto','tryLive','tryCamera','rtVoice','rtCatalog']) by(id).disabled=!keyReady || !!current || !!turnId;
   by('catalog').disabled = by('smart').disabled = by('wake').disabled = by('auto').disabled = by('start').disabled = !keyReady || !!current;
 }
 function send(s, type, content, delegation_id = null) {
-  if(current!==s || s.dc.readyState !== 'open' || (s.lostAt!=null && type!=='session.close')) return false;
+  if(s.realtime || current!==s || s.dc.readyState !== 'open' || (s.lostAt!=null && type!=='session.close')) return false;
   try {
     s.dc.send(JSON.stringify(content == null ? {type} : {type,content,delegation_id,event_id:'guide_'+(++seq)}));
     return true;
@@ -770,7 +780,7 @@ function setHidden(value) {
 function transportLost(s) {
   if(!same(s)) return;
   s.closing=true;
-  if(s.started) send(s,'session.close');
+  if(s.started && !s.realtime) send(s,'session.close');
   finish(s,'Связь потеряна.',true);
 }
 // Keep a working peer through a route change. Never renegotiate SDP or
@@ -783,6 +793,7 @@ const stability = {
     if(['failed','closed'].includes(state) || ['failed','closed'].includes(ice)) return transportLost(s);
     if(state==='disconnected' || ice==='disconnected' || s.online===false) {
       if(s.lostAt==null) {
+        if(s.realtime) return endWalk('Realtime · связь потеряна');
         if(s.smart) return endWalk('Связь потеряна · прогулка с M02S завершена');
         s.lostAt=performance.now();
         inputState(s,false);
@@ -832,7 +843,7 @@ function haltLive(reason) {
   const s=current;
   if(!s) return;
   s.rearm=false;
-  if(!s.closing && s.started) { s.closing=true; send(s,'session.close') }
+  if(!s.realtime && !s.closing && s.started) { s.closing=true; send(s,'session.close') }
   finish(s,reason);
 }
 function estimate(s, elapsed) {
@@ -842,6 +853,7 @@ function estimate(s, elapsed) {
 }
 function finish(s, message, lost=false, transport=true) {
   if(current !== s) return;
+  if(s.realtime) clearRealtime(s);
   if(s.smart || s.oauth) { lost=false; s.rearm=false }
   current = null;
   by('group').hidden=false;
@@ -881,6 +893,7 @@ function endWalk(reason='Разговор завершён') {
   if(!s || s.closing) return;
   s.closing = true;
   if(s.smart) Walk.stopGlasses?.(s.id);
+  if(s.realtime) return finish(s,reason);
   clearInterval(s.timer); clearTimeout(s.watch);
   disableCamera(s);
   detachGroup();
@@ -904,7 +917,7 @@ function tick(s) {
   const seconds = Math.floor((performance.now()-s.startMs)/1000);
   const parts = [Math.floor(seconds/60)%60,seconds%60];
   if(seconds>=3600) parts.unshift(Math.floor(seconds/3600));
-  if(s.oauth && !s.smart && s.started && performance.now()-s.began>=30000) return endWalk('Проверка GPT Live завершена');
+  if(s.oauth && !s.smart && s.started && performance.now()-s.began>=30000) return endWalk(s.realtime?'Проверка Realtime завершена':'Проверка GPT Live завершена');
   if(s.smart && s.started) {
     if(performance.now()-s.began>=180000) return endWalk('Три минуты с M02S завершены');
     if(s.glass && performance.now()-s.glass.waiting>30000) return endWalk('Нет свежего фото M02S');
@@ -1012,6 +1025,114 @@ function delegateTurn(s,token) {
   send(s,'session.thinking.append','Приложение получило запрос и готовит ответ.',token);
   Walk.delegate(s.id,token);
 }
+// Realtime has a different event protocol from Live. The native side owns both credentials.
+function rtSend(s,event) {
+  if(!same(s) || s.dc.readyState!=='open' || s.lostAt!=null) return false;
+  try {
+    const json=JSON.stringify(event);
+    const limit=s.pc.sctp?.maxMessageSize || 65536;
+    if(new TextEncoder().encode(json).length>limit) throw Error();
+    s.dc.send(json);
+    return true;
+  } catch {
+    endWalk('Realtime · не удалось передать данные каталога');
+    return false;
+  }
+}
+function rtOutput(s,id,output) {
+  return rtSend(s,{type:'conversation.item.create',item:{
+    type:'function_call_output',call_id:id,output:JSON.stringify(output)}});
+}
+function clearRealtime(s) {
+  clearTimeout(s.toolTimeout);
+  s.pendingCalls.clear();
+  by('rtImage').hidden=true;
+  by('rtImage').removeAttribute('src');
+  by('scene').textContent='';
+}
+function realtimeResult(id,raw) {
+  const s=current;
+  if(!s?.realtime || !same(s) || s.id!==id || !s.catalog || hidden || warm) return;
+  const {callId,output,jpeg}=JSON.parse(raw);
+  if(!s.pendingCalls.delete(callId)) return;
+  if(!rtOutput(s,callId,output)) return;
+  if(jpeg) {
+    const content=[{type:'input_image',image_url:'data:image/jpeg;base64,'+jpeg}];
+    if(!rtSend(s,{type:'conversation.item.create',item:{type:'message',role:'user',content}})) return;
+    by('rtImage').src=content[0].image_url;
+    by('rtImage').hidden=false;
+    by('source').textContent='M02S · отправлен снимок №'+(++s.photoCount);
+  }
+  if(output.error) by('source').textContent='Инструмент недоступен · '+output.error;
+  if('gps' in output) by('gpsStatus').textContent=output.gps?'GPS · ±'+output.gps.accuracy_m+' м':'Нет свежего GPS';
+  if('local' in output) by('landmark').textContent=output.local?.title || 'Нет местной карточки рядом';
+  if(output.osm) by('scene').textContent=mapSummary(output);
+  if(!s.pendingCalls.size) {
+    clearTimeout(s.toolTimeout);
+    statusText('Realtime · данные переданы');
+    rtSend(s,{type:'response.create'});
+  }
+}
+function realtimeEvent(s,e) {
+  if(!same(s) || hidden) return;
+  if(e.type==='error') {
+    if(e.error?.code==='conversation_already_has_active_response') return;
+    return endWalk('Realtime · ошибка сервиса или формата запроса');
+  }
+  if(e.type==='session.created' && !s.started) {
+    const model=e.session?.model;
+    if(model && model!=='gpt-realtime-2.1') return endWalk('Realtime · сервер выбрал другую модель');
+    clearTimeout(s.watch);
+    s.started=true; s.began=performance.now();
+    Walk.connected(s.id);
+    inputState(s,true);
+    statusText('GPT Realtime 2.1 · говорите');
+    return;
+  }
+  if(!s.started) return;
+  if(e.type==='input_audio_buffer.speech_started') {
+    // A new turn supersedes any photo still crossing BLE. Never pair it with the next question.
+    for(const id of s.pendingCalls) rtOutput(s,id,{error:'interrupted'});
+    clearRealtime(s);
+    s.mayShoot=true;
+    s.rounds=0;
+    by('reply').textContent=by('landmark').textContent='';
+    by('webStatus').textContent='ChatGPT OAuth · без ключа API';
+    by('source').textContent=s.smart?'M02S · по запросу':'Только микрофон';
+    by('gpsStatus').textContent='';
+    statusText('Слушаю…');
+  } else if(e.type==='response.output_audio_transcript.delta' && typeof e.delta==='string') {
+    by('results').hidden=false;
+    by('reply').textContent=(by('reply').textContent+e.delta).slice(-1800);
+  } else if(e.type==='response.done') {
+    const r=e.response;
+    if(r?.status==='failed') return endWalk('Realtime · сервер не смог подготовить ответ');
+    if(r?.status!=='completed' || !Array.isArray(r.output)) return;
+    const calls=r.output.filter(x=>x.type==='function_call' && x.status!=='cancelled');
+    if(!calls.length) return statusText('GPT Realtime 2.1 · говорите');
+    if(!s.catalog || calls.length>8) return endWalk('Realtime · неожиданный вызов каталога');
+    const fresh=[];
+    for(const call of calls) {
+      if(!/^[A-Za-z0-9_-]{1,160}$/.test(call.call_id||'')) return endWalk('Realtime · неверный номер вызова');
+      if(!s.seen.has(call.call_id)) { s.seen.add(call.call_id); fresh.push(call) }
+    }
+    if(!fresh.length) return;
+    if(++s.rounds>5 || s.seen.size>80) return endWalk('Realtime · достигнут предел вызовов каталога');
+    for(const {call_id} of fresh) s.pendingCalls.add(call_id);
+    clearTimeout(s.toolTimeout);
+    s.toolTimeout=setTimeout(()=>{if(same(s)) endWalk('Realtime · каталог не ответил вовремя')},18000);
+    by('webStatus').textContent='Каталог · '+fresh.map(c=>String(c.name).slice(0,32)).join(', ');
+    for(const {call_id,name,arguments:args} of fresh) {
+      if(typeof name!=='string' || name.length>40 || typeof args!=='string' || args.length>128 ||
+         (name==='take_photo' && !s.mayShoot)) {
+        realtimeResult(s.id,JSON.stringify({callId:call_id,output:{error:'request_not_allowed'}}));
+        continue;
+      }
+      if(name==='take_photo') { s.mayShoot=false; statusText('Запрашиваю снимок M02S…') }
+      Walk.realtimeTool(s.id,call_id,name,args);
+    }
+  }
+}
 function onEvent(s, e) {
   if(s!==current) return;
   if(e.type==='session.closed') {
@@ -1113,7 +1234,7 @@ function requestWalk(auto,immediate=false) {
   tourHint('');
   Walk.requestStart(enabled('pocket'),enabled('places'),enabled('web'),enabled('gps'),auto,immediate,by('address').value);
 }
-async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0,smart=false,catalog=false,oauth=false) {
+async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0,smart=false,catalog=false,oauth=false,realtime=false) {
   if(current) return Walk.done(id,false);
   clearRecovery();
   by('standby').hidden=true;
@@ -1131,7 +1252,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
   }
   by('addressState').textContent='';
   by('landmark').textContent=arrivalTitle;
-  const s = current = {pc,id,address,arrivalTitle,ticket,smart,oauth,catalog:smart && catalog,legacy:sfuEnabled && supportsSFU && legacyTransform,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
+  const s = current = {pc,id,address,arrivalTitle,ticket,smart,oauth,realtime,catalog:smart && catalog,legacy:sfuEnabled && supportsSFU && legacyTransform,pocket:backgroundAvailable && enabled('pocket'),lastSpeech:0,lastCue:0,share:enabled('places'),seen:new Set(),next:8,videoMs:0,dc};
   by('webStatus').textContent=enabled('web')?'Веб-поиск через ChatGPT включён':'Веб-поиск выключен';
   by('gpsStatus').textContent=gpsLabel();
   const stopPhrase=address==='free'?'Стоп Лайв':'Гид, стоп Лайв';
@@ -1154,6 +1275,16 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
       by('gpsStatus').textContent='';
     }
   }
+  by('editorHint').hidden=realtime;
+  if(realtime) {
+    s.pendingCalls=new Set(); s.rounds=s.photoCount=0;
+    by('gpsStatus').textContent='';
+    by('mode').textContent=smart?'До 3 минут · спросите «Посмотри, что за здание передо мной?»':'Проверка Realtime · до 30 секунд · только микрофон';
+    by('source').textContent=smart?'M02S · снимок по запросу':'Только микрофон';
+    by('scene').textContent=smart?'Карта Оденсе · © OpenStreetMap contributors':'';
+    by('stop').textContent='Завершить Realtime';
+    by('status').scrollIntoView();
+  }
   by('meter').textContent='00:00'; by('cost').textContent=oauth?'ChatGPT OAuth':'≈ $0,00';
   statusText('Ожидаю разрешение на микрофон…');
   pc.ontrack = ev => {
@@ -1168,7 +1299,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
     if(s.closing) finish(s,s.reason+' · закрытие не подтверждено');
     else transportLost(s);
   };
-  s.dc.onmessage = ev => { try { onEvent(s,JSON.parse(ev.data)) } catch { if(same(s)) endWalk('Ошибка протокола') } };
+  s.dc.onmessage = ev => { try { (s.realtime ? realtimeEvent : onEvent)(s,JSON.parse(ev.data)) } catch { if(same(s)) endWalk('Ошибка протокола') } };
   try {
     const mic = await navigator.mediaDevices.getUserMedia({audio:true});
     if(!same(s)) return mic.getTracks().forEach(stopTrack);
@@ -1183,7 +1314,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
       t.onended=()=>{if(same(s)) endWalk('Микрофон отключён')};
     }
     const codecs = window.RTCRtpSender?.getCapabilities?.('video')?.codecs;
-    if ((!oauth || smart) && (!codecs || codecs.some(c=>c.mimeType.toLowerCase()==='video/h264')))
+    if (!realtime && (!oauth || smart) && (!codecs || codecs.some(c=>c.mimeType.toLowerCase()==='video/h264')))
       s.video = pc.addTransceiver('video',{direction:'sendonly'});
     // Legacy insertable streams require every sender to be drained. Keep
     // video on the Live connection only, with no copy or relay worker.
@@ -1191,17 +1322,17 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
       const {readable,writable}=s.video.sender.createEncodedStreams();
       readable.pipeTo(writable).catch(()=>{});
     }
-    if(smart) {
+    if(smart && !realtime) {
       if(!s.video || hidden || warm) return endWalk('Канал M02S недоступен');
       prepareGlasses(s);
     }
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     if(!same(s)) return;
-    statusText('Подключаюсь к GPT-Live…');
+    statusText(realtime?'Подключаюсь к GPT Realtime 2.1…':'Подключаюсь к GPT-Live…');
     s.sent = true; s.startMs=performance.now();
     if(!hidden) s.timer=setInterval(()=>tick(s),1000);
-    s.watch=setTimeout(()=>transportLost(s),30000);
+    s.watch=setTimeout(()=>transportLost(s),realtime?39000:30000);
     Walk.offer(s.id,offer.sdp);
   } catch (error) {
     const msg = {NotAllowedError:'Разрешите микрофон в настройках приложения.',

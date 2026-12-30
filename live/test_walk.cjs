@@ -34,6 +34,13 @@ const path = require('node:path');
         transcript(id,user,delta){window.received=[id,user,delta]},
         checkWeb(){webCheckDone('test-model · 2 с · Поиск работает · odensezoo.dk')},
         delegate(id,token){window.guideResult(id,JSON.stringify({token,place:{title:'Музей',facts:'из базы гида',source:'https://example.org'}}))},
+        realtimeTool(id,callId,name,args) {
+          window.calls.push(callId);
+          if(name==='take_photo' && window.holdPhoto) return;
+          const values={get_location:{gps:{accuracy_m:7}},search_local:{local:{title:'Andersens Hus'}},
+            find_nearby:{osm:{places:[{name:'Museum',distance_m:15}]}},take_photo:{m02s:{age_s:1}}};
+          window.realtimeResult(id,JSON.stringify({callId,output:values[name],jpeg:name==='take_photo'?window.jpg:null}));
+        },
         async offer(id, sdp) {
           if(arguments.length!==2 || !sdp.startsWith('v=0')) throw Error('Unexpected bridge arguments');
           window.offers++;
@@ -46,7 +53,7 @@ const path = require('node:path');
               const msg = JSON.parse(data); window.events.push(msg);
               if(msg.type==='session.close') channel.send(JSON.stringify({type:'session.closed', usage:{seconds:18}}));
             };
-            channel.send(JSON.stringify({type:'session.started'}));
+            channel.send(JSON.stringify(id>=10?{type:'session.created',session:{model:'gpt-realtime-2.1'}}:{type:'session.started'}));
           };
           await other.setRemoteDescription({type:'offer',sdp});
           await other.setLocalDescription(await other.createAnswer());
@@ -366,6 +373,54 @@ const path = require('node:path');
     await page.waitForFunction(()=>!current);
     assert.equal(await page.evaluate(()=>offers),offersBeforePlan+2);
     console.log('PASS: plan speech and photo without WebRTC, OAuth rejection without retry, 30s voice-only success.');
+    await page.click('#rtVoice');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,false,false,false,false,true,'realtime']);
+    await page.evaluate(()=>beginWalk(10,'','free',0,false,false,true,true));
+    await page.waitForFunction(()=>window.connectedId===10);
+    assert.match(await page.innerText('#status'),/Realtime 2.1/);
+    await page.evaluate(()=>{current.began=performance.now()-31000;tick(current)});
+    await page.waitForFunction(()=>!current);
+    await page.click('#rtCatalog');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,true,false,true,false,true,'realtime_camera']);
+    await page.evaluate(()=>beginWalk(11,'','free',0,true,true,true,true));
+    await page.waitForFunction(()=>window.connectedId===11);
+    assert.equal(await page.evaluate(()=>current.pc.getTransceivers().some(x=>x.receiver.track.kind==='video')),false);
+    await page.evaluate(()=>{
+      window.events=[]; window.calls=[];
+      window.requestTools=names=>{
+        const output=names.map(name=>({type:'function_call',name,arguments:'{}',call_id:'call_'+name}));
+        remoteEvents.send(JSON.stringify({type:'response.done',response:{status:'completed',output}}));
+      };
+      remoteEvents.send(JSON.stringify({type:'input_audio_buffer.speech_started'}));
+      requestTools(['get_location','search_local','find_nearby','take_photo']);
+      requestTools(['take_photo']);
+    });
+    await page.waitForFunction(()=>events.some(e=>e.type==='response.create'));
+    assert.equal(await page.evaluate(()=>calls.length),4);
+    assert.equal(await page.evaluate(()=>events.filter(e=>e.type==='response.create').length),1);
+    assert.deepEqual(await page.evaluate(()=>events.filter(e=>e.item?.type==='function_call_output')
+      .map(e=>e.item.call_id).sort()),['call_find_nearby','call_get_location','call_search_local','call_take_photo']);
+    assert(await page.evaluate(()=>events.some(e=>e.item?.content?.[0]?.image_url==='data:image/jpeg;base64,'+jpg)));
+    assert.match(await page.innerText('#landmark'),/Hus/);
+    assert.match(await page.innerText('#scene'),/Museum/);
+    assert(await page.isVisible('#rtImage'));
+    await page.evaluate(()=>{
+      remoteEvents.send(JSON.stringify({type:'input_audio_buffer.speech_started'}));
+      window.holdPhoto=true;
+      remoteEvents.send(JSON.stringify({type:'response.done',response:{status:'completed',
+        output:[{type:'function_call',name:'take_photo',arguments:'{}',call_id:'pending'}]}}));
+    });
+    await page.waitForFunction(()=>calls.includes('pending'));
+    await page.evaluate(()=>remoteEvents.send(JSON.stringify({type:'input_audio_buffer.speech_started'})));
+    await page.waitForFunction(()=>events.some(e=>e.item?.call_id==='pending' && e.item.output.includes('interrupted')));
+    await page.evaluate(()=>realtimeResult(11,JSON.stringify({callId:'pending',output:{},jpeg:jpg})));
+    assert(await page.isHidden('#rtImage'));
+    await page.evaluate(()=>setHidden(true));
+    await page.waitForFunction(()=>!current);
+    assert.equal(await page.evaluate(()=>window.stoppedGlasses),11);
+    assert.equal(await page.getAttribute('#rtImage','src'),null);
+    await page.evaluate(()=>setHidden(false));
+    console.log('PASS: Realtime audio peer, 4 tools, one JPEG, deduplication, interruption and camera cleanup.');
     await page.click('#forget');
     assert.equal(await page.innerText('#start'),'Ввести ключ и начать');
     assert(await page.isHidden('#forget'));

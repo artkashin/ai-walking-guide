@@ -111,6 +111,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     }
     private var allowMapRequest = false
     private var catalog: LiveToolCatalog? = null
+    private var realtimeCatalog: RealtimeCatalog? = null
     private var mapRequest: LiveMapRequest? = null
     private var lastFrameAt: Long? = null
     private var glasses: LiveGlasses? = null
@@ -198,6 +199,10 @@ internal class LiveRuntime(private val app: GuideApp) {
     }
 
     private fun gpsUpdate(force: Boolean = false) {
+        if (plan?.realtime == true) {
+            if (glassesMode) freshPosition()?.let(::loadNearby)
+            return
+        }
         if (turns != null || readyAt == 0L || activeId == 0 || ending) return
         val point = freshPosition()
         val stamp = point?.fixElapsedRealtimeMs
@@ -297,6 +302,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         mapRequest = null
         lastFrameAt = null
         catalog = null
+        realtimeCatalog = null
         glasses?.close()
         glasses = null
         glassesDeadline = 0L
@@ -489,13 +495,13 @@ internal class LiveRuntime(private val app: GuideApp) {
         thermalLevel() < 2 && readyAt != 0L && activeId != 0 && now() < glassesDeadline
 
     // Called at shutter time. The BLE transfer never changes this position or its candidates.
-    private fun shutterContext(): JSONObject? {
+    private fun shutterContext(selection: Set<LiveToolCatalog.Tool> = LiveToolCatalog.Tool.entries.toSet()): JSONObject? {
         val point = freshPosition()
         if (point != null) loadNearby(point)
-        val local = contextFor("",cached)
+        val local = if (LiveToolCatalog.Tool.LOCAL in selection) contextFor("",cached) else JSONObject()
         val tools = catalog ?: return LiveGuide.nearby(local)
         val input = LiveToolCatalog.Input(point,local,now())
-        val result = tools.read(input)
+        val result = tools.read(input,selection)
         if (allowMapRequest && point != null && glassesAllowed() &&
             result.getJSONObject("osm").optString("status") == "outside") {
             allowMapRequest = false
@@ -524,7 +530,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                 else stopLive("Запуск M02S отменён")
             },
             canCapture = { glassesAllowed() },
-            nearby = ::shutterContext,
+            nearby = { shutterContext() },
             deliver = { image, takenAt, card ->
                 if (glassesAllowed()) {
                     val stamp = now()
@@ -537,13 +543,17 @@ internal class LiveRuntime(private val app: GuideApp) {
                         card.put("m02s",frame.get("m02s"))
                         packet.put("scene",card).put("card",card.opt("local") ?: JSONObject.NULL)
                     } else packet.put("card",card ?: JSONObject.NULL)
-                    if (plan == PlanMode.PHOTO) {
+                    if (plan == PlanMode.REALTIME_CAMERA) {
+                        if (samePlan() && card != null) realtimeCatalog?.frame(card,image)
+                        else stopLive("Realtime · снимок отменён")
+                    } else if (plan == PlanMode.PHOTO) {
                         if (card != null) turns?.frame(PlanTurns.Shot(image,takenAt,card))
                     } else page.evaluateJavascript("glassesFrame($activeId,'$image'," + JSONObject.quote(packet.toString()) + ")",null)
                 }
             },
             error = { stopLive("M02S · " + it) },
-            singleShot = plan == PlanMode.PHOTO
+            singleShot = plan == PlanMode.PHOTO || plan == PlanMode.REALTIME_CAMERA,
+            compact = plan == PlanMode.REALTIME_CAMERA
         )
         glasses?.choose(host)
     }
@@ -710,7 +720,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                 lastSpeech=now()
                 if (route?.turns == true) return@launch startTurns(model)
                 val title=JSONObject.quote(place?.title?.take(120).orEmpty())
-                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket,$glassesMode,$catalogMode,${route != null})",null)
+                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket,$glassesMode,$catalogMode,${route != null},${route?.realtime == true})",null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1177,6 +1187,12 @@ internal class LiveRuntime(private val app: GuideApp) {
             }
         }
 
+        @JavascriptInterface fun realtimeTool(id: Int, callId: String, name: String, args: String) = runOnUiThread {
+            if (activeId != id || id == 0 || plan != PlanMode.REALTIME_CAMERA || !glassesAllowed() || !samePlan())
+                return@runOnUiThread
+            realtimeCatalog?.invoke(callId,name,args)
+        }
+
         @JavascriptInterface fun offer(id: Int, sdp: String) {
             runOnUiThread {
                 if (!armed || stopped || activeId != id || request != null || ending || pendingKey == null) return@runOnUiThread
@@ -1185,14 +1201,25 @@ internal class LiveRuntime(private val app: GuideApp) {
         }
 
         @JavascriptInterface fun connected(id: Int) = runOnUiThread {
-            if (activeId==id && id!=0 && !ending) {
+            if (activeId==id && id!=0 && !ending && readyAt == 0L) {
                 group.attach(id)
                 readyAt=now()
                 lastSpeech=readyAt
                 if (glassesMode) {
                     glassesDeadline = readyAt + 180000L
                     screen?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    if (glassesAllowed()) glasses?.start() else stopLive("Камера M02S недоступна")
+                    if (!glassesAllowed()) return@runOnUiThread stopLive("Камера M02S недоступна")
+                    if (plan == PlanMode.REALTIME_CAMERA) {
+                        realtimeCatalog = RealtimeCatalog(::now,
+                            read = { tool -> shutterContext(setOf(tool)) ?: JSONObject().put("error","no_catalog") },
+                            capture = { glasses?.start() },
+                            result = { callId, data, image ->
+                                if (activeId == id && glassesAllowed() && samePlan()) {
+                                    val json = JSONObject().put("callId",callId).put("output",data).put("jpeg",image)
+                                    page.evaluateJavascript("realtimeResult($id," + JSONObject.quote(json.toString()) + ")",null)
+                                }
+                            })
+                    } else glasses?.start()
                 }
                 if (sendGps || share) gpsUpdate(true)
             }
@@ -1245,8 +1272,8 @@ internal class LiveRuntime(private val app: GuideApp) {
                 }
                 if (plan != null && !ending) {
                     if (!samePlan() || group.enabled || !visible) return@launch stopLive("Проверка ChatGPT завершена.")
-                    if (readyAt != 0L && plan == PlanMode.VOICE && now() - readyAt >= 30000L)
-                        return@launch stopLive("Проверка GPT Live · 30 секунд завершены")
+                    if (readyAt != 0L && !glassesMode && turns == null && now() - readyAt >= 30000L)
+                        return@launch stopLive("Проверка голоса · 30 секунд завершены")
                     if (turns != null && (now() >= glassesDeadline || turns?.model != guide.state.value.model))
                         return@launch stopLive("Сеанс по подписке завершён.")
                 }
@@ -1637,6 +1664,10 @@ internal class LiveRuntime(private val app: GuideApp) {
             key.fill('\u0000')
             return stopLive("Проверка ChatGPT отменена.")
         }
+        if (plan?.realtime == true) {
+            try { connectRealtime(id,String(key),sdp) } finally { key.fill('\u0000') }
+            return
+        }
         val call = try {
             LiveSession.create(http, String(key), sdp, if (oauth) "{}" else contextFor("").toString(),
                 arrivalCard, internet, group.enabled, recovery.replacement, address, catalogMode, plan=oauth)
@@ -1659,6 +1690,32 @@ internal class LiveRuntime(private val app: GuideApp) {
                 if (isActive) result(id, "", if (oauth) "Нет подтверждения ChatGPT OAuth." else "Нет ответа OpenAI. Проверьте расход перед повтором.")
             } finally {
                 if (request === call) request = null
+            }
+        }
+    }
+
+    private fun connectRealtime(id: Int, access: String, offer: String) {
+        val mode = plan
+        fun valid() = id == activeId && plan == mode && samePlan() && armed && visible &&
+            !group.enabled && !stopped && !ending
+        scope.launch {
+            var stage = "доступ"
+            try {
+                if (!valid()) return@launch
+                val mint = RealtimeSession.mint(http,access,mode == PlanMode.REALTIME_CAMERA,guide.account.preferenceIdentity())
+                request = mint
+                val call = withContext(Dispatchers.IO) { RealtimeSession.negotiate(http,mint,offer) }
+                if (!valid() || request !== mint) return@launch
+                stage = "WebRTC"
+                request = call
+                val sdp = withContext(Dispatchers.IO) { RealtimeSession.answer(call) }
+                if (valid() && request === call) result(id,sdp,"")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (valid()) result(id,"",(e as? LiveFailure)?.message ?: "Realtime · $stage · нет подтверждения соединения.")
+            } finally {
+                if (id == activeId) request = null
             }
         }
     }

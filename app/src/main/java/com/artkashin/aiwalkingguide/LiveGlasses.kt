@@ -16,7 +16,8 @@ internal class LiveGlasses(
     private val nearby: () -> JSONObject?,
     private val deliver: (String, Long, JSONObject?) -> Unit,
     private val error: (String) -> Unit,
-    private val singleShot: Boolean = false
+    private val singleShot: Boolean = false,
+    private val compact: Boolean = false
 ) : WalkCamera.Host {
     private val camera = WalkCamera(this)
     private var running = false
@@ -72,12 +73,19 @@ internal class LiveGlasses(
     }
 
     private fun encode(image: Bitmap): String {
-        val scale = 640.0 / maxOf(image.width, image.height)
+        // A JPEG plus base64 and the JSON event must fit a 64 KiB SCTP message.
+        val scale = (if (compact) 480.0 else 640.0) / maxOf(image.width, image.height)
         val copy = if (scale >= 1) image else Bitmap.createScaledBitmap(image,
             (image.width * scale).toInt().coerceAtLeast(1), (image.height * scale).toInt().coerceAtLeast(1), true)
         return try {
             val bytes = ByteArrayOutputStream()
-            check(copy.compress(Bitmap.CompressFormat.JPEG, 82, bytes) && bytes.size() in 1..262144)
+            val limit = if (compact) 46000 else 262144
+            for (quality in intArrayOf(82,65,48,30,18)) {
+                bytes.reset()
+                check(copy.compress(Bitmap.CompressFormat.JPEG, quality, bytes))
+                if (bytes.size() <= limit) break
+            }
+            check(bytes.size() in 1..limit)
             Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
         } finally { if (copy !== image) copy.recycle() }
     }

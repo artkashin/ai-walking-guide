@@ -4,10 +4,14 @@ import org.json.JSONObject
 
 /** A plan attempt never looks up a project key, retries, or changes transport. */
 internal enum class PlanMode(val wire: String, val glasses: Boolean, val turns: Boolean) {
+    REALTIME("realtime", false, false),
+    REALTIME_CAMERA("realtime_camera", true, false),
     VOICE("plan_voice", false, false),
     LIVE_CAMERA("plan_camera", true, false),
     PHOTO("plan_photo", true, true),
     SPEECH("plan_speech", false, true);
+
+    val realtime get() = this == REALTIME || this == REALTIME_CAMERA
 
     fun accepts(group: Boolean, background: Boolean, auto: Boolean, immediate: Boolean,
                 gps: Boolean, share: Boolean, web: Boolean) =
