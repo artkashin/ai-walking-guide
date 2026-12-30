@@ -759,6 +759,7 @@ function endWalk(reason='Разговор завершён') {
   const s = current;
   if(!s || s.closing) return;
   s.closing = true;
+  if(s.smart) Walk.stopGlasses?.(s.id);
   clearInterval(s.timer); clearTimeout(s.watch);
   disableCamera(s);
   detachGroup();

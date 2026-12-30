@@ -972,6 +972,11 @@ internal class LiveRuntime(private val app: GuideApp) {
             if (activeId == id && id != 0 && !ending) receive(user, delta.take(1600))
         }
 
+        // Stop new shutters immediately, without waiting for the server to confirm session.close.
+        @JavascriptInterface fun stopGlasses(id: Int) = runOnUiThread {
+            if (glassesMode && id != 0 && id == activeId) closeGlasses()
+        }
+
         @JavascriptInterface fun stopSearch(id: Int) = runOnUiThread {
             if (activeId == id && id != 0 && !ending && search.attempted && lookup?.isActive == true)
                 cancelResearch()

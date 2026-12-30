@@ -22,6 +22,7 @@ const path = require('node:path');
       window.Walk = {
         history(){window.viewed=true}, forgetKey(){window.keyState(false)}, savePlace(){window.saved=true},
         back(){}, done(){window.stopped++},
+        stopGlasses(id){window.stoppedGlasses=id},
         nearby(){return 'Odense Slot'},
         connected(id){window.connectedId=id},
         lost(id,transport){window.dropped=[id,transport]},
@@ -288,7 +289,7 @@ const path = require('node:path');
     await page.evaluate(()=>glassesFrame(6,jpg,JSON.stringify({age:3,card:null})));
     assert.match(await page.innerText('#source'),/нет карточки/);
     assert.deepEqual(await page.evaluate(()=>[usedPhoneCamera,glassMic.readyState,glassTrack.readyState]),[false,'live','live']);
-    await page.evaluate(()=>setHidden(true));
+    assert.equal(await page.evaluate(()=>{ setHidden(true); return window.stoppedGlasses }),6);
     await page.waitForFunction(()=>!current);
     assert.deepEqual(await page.evaluate(()=>[glassMic.readyState,glassTrack.readyState]),['ended','ended']);
     await page.evaluate(async()=>{setHidden(false);await glassesFrame(6,jpg,card)});
