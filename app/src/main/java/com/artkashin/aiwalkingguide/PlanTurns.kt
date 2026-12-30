@@ -16,7 +16,9 @@ internal class PlanTurns(
     private val allowed: () -> Boolean,
     private val listen: suspend (suspend () -> Unit) -> String,
     private val take: (() -> Unit)?,
-    private val update: (String, Boolean, String, String, Shot?) -> Unit
+    private val update: (String, Boolean, String, String, Shot?) -> Unit,
+    private val surroundings: (() -> Shot?)? = null,
+    private val context: (() -> JSONObject)? = null
 ) {
     class Shot(val jpeg: String, val takenAt: Long, val scene: JSONObject)
     private var waiting: CompletableDeferred<Shot>? = null
@@ -41,7 +43,7 @@ internal class PlanTurns(
                     else "Что интересного видно на этом снимке?"
                 if (question.isBlank()) return@launch show("Не расслышал. Повторите вопрос.",true)
                 if (!allowed()) return@launch
-                val shot = take?.let { shutter ->
+                val shot = surroundings?.invoke() ?: take?.let { shutter ->
                     show("Снимаю на M02S…")
                     val next = CompletableDeferred<Shot>()
                     waiting = next
@@ -58,7 +60,7 @@ internal class PlanTurns(
                 if (!allowed()) return@launch
                 if (shot != null && android.os.SystemClock.elapsedRealtime() - shot.takenAt !in 0L..12000L)
                     return@launch show("Кадр устарел. Сделайте новый.",true)
-                val call = LiveWeb.turnRequest(client,token,model,question,previous,shot?.scene,shot?.jpeg)
+                val call = LiveWeb.turnRequest(client,token,model,question,previous,shot?.scene ?: context?.invoke(),shot?.jpeg,hub=context!=null)
                 answer = PlanSearch.execute(call,plain=true).getString("text")
                 if (!allowed()) return@launch
                 previous = question + " — " + answer

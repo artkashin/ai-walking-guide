@@ -1,0 +1,109 @@
+package com.artkashin.aiwalkingguide
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import okio.Buffer
+
+class GuideHubTest {
+    @Test fun cameraLossDoesNotCloseVoiceAndOldEventsCannotReconnect() {
+        val camera=HubLink()
+        val voice=HubLink()
+        val first=camera.start(0)!!
+        val call=voice.start(0)!!
+        assertTrue(voice.connected(call,100))
+        assertTrue(camera.connected(first,200))
+        assertTrue(camera.lost(first,500))
+        assertFalse(camera.ready)
+        assertTrue(voice.ready)
+        assertNull(camera.start(3499))
+        val next=camera.start(3500)!!
+        assertNull(camera.start(4000))
+        assertFalse(camera.connected(first,4000))
+        assertTrue(camera.connected(next,4100))
+        assertFalse(camera.lost(first,4300))
+        assertTrue(voice.lost(call,4800))
+        assertTrue(camera.ready)
+        camera.reset()
+        assertFalse(camera.connected(next,5100))
+    }
+
+    @Test fun retriesAreBoundedAndRefusalsStayStopped() {
+        val link=HubLink()
+        var t=0L
+        for (gap in listOf(3000,6000,12000,24000,48000,48000)) {
+            link.lost(link.start(t)!!,t)
+            assertEquals(t+gap,link.next)
+            t=link.next
+        }
+        val id=link.start(t)!!
+        link.connected(id,t)
+        link.lost(id,t+30000)
+        assertEquals(t+33000,link.next)
+        link.lost(link.start(link.next)!!,t+35000,false)
+        assertNull(link.start(t+9999999))
+        link.reset()
+        assertNotNull(link.start(t+9999999))
+    }
+
+    @Test fun dynamicListWithImmediateRevocationAndNoCoordinateInjection() {
+        var scene=JSONObject()
+        val tools=GuideTools(GuideMcp { scene })
+        fun list():Set<String> {
+            val a=tools.functions(false)!!
+            return (0 until a.length()).map { a.getJSONObject(it).getString("name") }.toSet()
+        }
+        assertEquals(setOf("guide_status"),list())
+        assertNull(tools.functions(false))
+        scene=JSONObject("""{"gps":{"accuracy_m":9},"database":true,"local":{"title":"Дом"},"osm":{"status":"ok"}}""")
+        assertEquals(setOf("get_location","guide_status","search_local","find_nearby"),list())
+        assertEquals("Дом",tools.call("search_local").getString("title"))
+        assertEquals("invalid_request",tools.call("get_location","{ \"latitude\": 0 }").getString("error"))
+        assertEquals("invalid_request",tools.call("shell").getString("error"))
+        assertFalse(tools.call("get_location").has("local"))
+        scene.put("frame",JSONObject().put("age_ms",200)).put("jpeg","aGVsbG8=")
+        assertTrue(list().contains("get_view"))
+        assertEquals("aGVsbG8=",tools.call("get_view").getString("jpeg"))
+        scene.remove("jpeg")
+        // A pending model call must fail even before the next list refresh.
+        assertEquals("unavailable",tools.call("get_view").getString("error"))
+        assertFalse(list().contains("get_view"))
+        scene.remove("gps")
+        assertEquals(setOf("guide_status"),list())
+        assertEquals("unavailable",tools.call("search_local").getString("error"))
+        scene.put("gps",JSONObject()).put("osm",JSONObject().put("status","outside"))
+        assertFalse(list().contains("find_nearby"))
+        assertEquals("unavailable",tools.call("find_nearby").getString("error"))
+    }
+
+    @Test fun initializeAndChangeNotification() {
+        val data=JSONObject()
+        val server=GuideMcp { data }
+        fun rpc(method:String)=server.handle(JSONObject().put("jsonrpc","2.0").put("method",method).put("id",1))
+        assertTrue(rpc("initialize")!!.getJSONObject("result").getJSONObject("capabilities")
+            .getJSONObject("tools").getBoolean("listChanged"))
+        assertNull(rpc("notifications/initialized"))
+        rpc("tools/list")
+        assertNull(server.changes())
+        data.put("gps",JSONObject())
+        assertEquals("notifications/tools/list_changed",server.changes()!!.getString("method"))
+        assertTrue(rpc("resources/list")!!.has("error"))
+    }
+
+    @Test fun subscriptionOnlyAndNoStaticCameraAtStartup() {
+        val policy=VoicePolicy(GuideVoice.AUTO)
+        assertEquals(GuideVoice.REALTIME,policy.selected)
+        for(code in listOf(401,429,500)) assertFalse(policy.rejected(code))
+        assertTrue(policy.rejected(403))
+        assertEquals(GuideVoice.LIVE,policy.selected)
+        assertTrue(policy.rejected(404))
+        assertEquals(GuideVoice.TURNS,policy.selected)
+        assertFalse(policy.rejected(403))
+        assertFalse(VoicePolicy(GuideVoice.LIVE).rejected(403))
+        val request=RealtimeSession.mint(LiveSession.client(),"test-token",false,null,hub=true).request()
+        val json=JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).getJSONObject("session")
+        assertFalse(json.has("tools"))
+        assertTrue(json.getString("instructions").contains("get_view"))
+    }
+}

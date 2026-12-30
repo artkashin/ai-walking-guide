@@ -125,12 +125,13 @@ internal object LiveWeb {
     }
 
     fun turnRequest(factory: Call.Factory, access: String, model: String, question: String,
-                    previous: String, scene: JSONObject?, jpeg: String?): Call {
+                    previous: String, scene: JSONObject?, jpeg: String?, hub: Boolean = false): Call {
         require(PlanMode.validAccess(access) && model.isNotBlank() && question.isNotBlank())
-        require((jpeg == null) == (scene == null) && (jpeg == null || jpeg.length in 1..350000))
+        require(((hub && jpeg==null) || (jpeg == null) == (scene == null)) && (jpeg == null || jpeg.length in 1..350000))
         val data = JSONObject().put("question",question.take(500)).put("previous",previous.take(900))
         if (scene != null) data.put("scene",JSONObject().put("local",scene.optJSONObject("local"))
             .put("osm",scene.optJSONObject("osm")).put("m02s",scene.optJSONObject("m02s")))
+        if (hub && scene != null) data.put("gps",scene.optJSONObject("gps"))
         val content = JSONArray().put(JSONObject().put("type","input_text").put("text",data.toString()))
         if (jpeg != null) content.put(JSONObject().put("type","input_image").put("image_url","data:image/jpeg;base64,$jpeg"))
         val body = JSONObject().put("model",model).put("store",false).put("stream",true)

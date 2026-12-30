@@ -29,7 +29,8 @@ launch() {
 # The registration name is derived from the app-private installation UUID.
 # Test it on an empty emulator. No ChatGPT login, token or account is required.
 registration() {
-  python3 - <<'PY'
+  python3 - "${1:-registration}" <<'PY'
+import sys
 import re, subprocess, time, xml.etree.ElementTree as ET
 def shell(*args):
     return subprocess.check_output(['adb','shell',*map(str,args)]).decode().strip()
@@ -47,6 +48,9 @@ def tap(text):
                 shell('input','tap',(x+r)//2,(y+b)//2)
                 return
     raise RuntimeError('Missing control '+text)
+if sys.argv[1]=='walk':
+    tap('Начать прогулку')
+    raise SystemExit
 tap('Ещё')
 tap('Настройки')
 w,h=map(int,re.findall(r'(\d+)x(\d+)',shell('wm','size'))[-1])
@@ -75,3 +79,44 @@ test "$before_id" = "$after_id"
 echo "PASS: ChatGPT installation identifier preserved"
 grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' installed.txt
 echo 'PASS: signed upgrade and launch with notification permission preserved'
+
+# Exercise the release entry point, service handoff and hidden WebView without cloud credentials.
+adb shell am force-stop "$pkg"
+for permission in RECORD_AUDIO ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION BLUETOOTH_CONNECT BLUETOOTH_SCAN; do
+  adb shell pm grant "$pkg" "android.permission.$permission"
+done
+launch next.apk
+registration walk
+service="$pkg/.GuideHubService"
+pulse() {
+  adb shell dumpsys activity service "$service" > hub-dump.txt
+  sed -n 's/.*guideWebPulses=\([0-9][0-9]*\) wakeHeld=true.*/\1/p' hub-dump.txt
+}
+for _ in {1..15}; do
+  first=$(pulse)
+  if [[ -n "$first" && "$first" -gt 0 ]]; then break; fi
+  sleep 1
+done
+if [[ -z "$first" || "$first" -le 0 ]]; then
+  cat hub-dump.txt
+  adb logcat -d -b crash | tail -60
+  exit 1
+fi
+adb shell input keyevent KEYCODE_SLEEP
+sleep 3
+adb shell dumpsys power > power.txt
+grep -E 'mWakefulness=(Asleep|Dozing)' power.txt
+hidden=$(pulse)
+sleep 12
+second=$(pulse)
+test -n "$hidden"
+test "$second" -gt "$hidden"
+echo "PASS: WebView responds during screen lock ($hidden -> $second)"
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+sleep 2
+test "$(pulse)" -ge "$second"
+adb shell input keyevent KEYCODE_BACK
+sleep 3
+test -z "$(pulse)"
+echo 'PASS: resumed same walk and released service on exit'

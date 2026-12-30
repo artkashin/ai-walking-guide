@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-internal class LiveFailure(message: String, val retryable: Boolean = false) : Exception(message)
+internal class LiveFailure(message: String, val retryable: Boolean = false, val httpCode: Int = 0) : Exception(message)
 
 /** Only this native client sees the personal key. The destination cannot come from a view or intent. */
 internal object LiveSession {
@@ -66,7 +66,7 @@ internal object LiveSession {
 
     fun exchange(call: Call, plan: Boolean = false): String = call.execute().use { response ->
         if (plan && response.code != 201)
-            throw LiveFailure(PlanMode.rejection(response.code,response.peekBody(16384L).string()))
+            throw LiveFailure(PlanMode.rejection(response.code,response.peekBody(16384L).string()),httpCode=response.code)
         // Never forward raw server errors, request metadata or the key to the WebView.
         if (response.code != 201) throw LiveFailure(when (response.code) {
             401 -> "OpenAI не принял ключ. Проверьте ключ проекта и срок действия."

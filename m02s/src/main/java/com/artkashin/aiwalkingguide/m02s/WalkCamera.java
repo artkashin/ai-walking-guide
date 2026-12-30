@@ -2,6 +2,7 @@ package com.artkashin.aiwalkingguide.m02s;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Context;
 import android.app.AlertDialog;
 import android.bluetooth.*;
 import android.bluetooth.le.*;
@@ -28,11 +29,61 @@ public final class WalkCamera implements Ble.Listener, PhotoProbe.Listener, Auto
     private Ble ble;
     private PhotoProbe photo;
     private boolean closed, linked;
+    private String target;
+    private Context watching;
+    private BluetoothDevice selected;
+    private boolean remember;
+    private static final String STORE="hub-m02s";
+    private static final String DEVICE="address";
+
+    public static boolean remembered(Context screen) {
+        return screen.getSharedPreferences(STORE,0).contains(DEVICE);
+    }
+
+    /** Only dial a device actually seen now, with a previously selected address or a
+     * unique Android bond. A matching advertised name alone is not consent. */
+    public void watch(Context screen) {
+        try {
+            BluetoothManager bm=screen.getSystemService(BluetoothManager.class);
+            BluetoothAdapter adapter=bm==null?null:bm.getAdapter();
+            if(adapter==null || !adapter.isEnabled()) { fail("Bluetooth выключен"); return; }
+            target=screen.getSharedPreferences(STORE,0).getString(DEVICE,null);
+            if(target==null) {
+                for(BluetoothDevice d:adapter.getBondedDevices()) {
+                    String name=d.getName();
+                    if(name==null || !name.toUpperCase(Locale.ROOT).matches(".*(M02S|YJ02).*")) continue;
+                    if(target!=null) { fail("Выберите свои очки в настройках"); return; }
+                    target=d.getAddress();
+                }
+            }
+            if(target==null) { fail("Очки не выбраны"); return; }
+            watching=screen;
+            for(BluetoothDevice d:bm.getConnectedDevices(BluetoothProfile.GATT)) {
+                if(target.equals(d.getAddress())) { connect(screen,d); return; }
+            }
+            scanner=adapter.getBluetoothLeScanner();
+            if(scanner==null) { fail("Поиск недоступен"); return; }
+            scanner.startScan(Collections.singletonList(new ScanFilter.Builder().setDeviceAddress(target).build()),
+                new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(),callback);
+            timer.postDelayed(()->fail("Нет сигнала"),9000);
+        } catch(RuntimeException e) { fail("Bluetooth недоступен"); }
+    }
+
+    public void bind(Activity screen) {
+        remember=true;
+        watching=screen;
+        choose(screen);
+    }
+
     private long shotAt;
     private final ScanCallback callback=new ScanCallback() {
         @Override public void onScanResult(int type,ScanResult result) {
             if(closed || scanner==null) return;
             try {
+                if(target!=null) {
+                    if(target.equals(result.getDevice().getAddress())) connect(watching,result.getDevice());
+                    return;
+                }
                 String name=result.getScanRecord()==null?null:result.getScanRecord().getDeviceName();
                 offer(result.getDevice(),name!=null?name:result.getDevice().getName());
             } catch(SecurityException e) { fail("Нет доступа к Bluetooth"); }
@@ -75,13 +126,14 @@ public final class WalkCamera implements Ble.Listener, PhotoProbe.Listener, Auto
         scanner=null;
         if(old!=null) try { old.stopScan(callback); } catch(RuntimeException ignored) {}
     }
-    private void connect(Activity screen,BluetoothDevice d) {
-        if(closed || ble!=null || screen.isFinishing()) return;
+    private void connect(Context screen,BluetoothDevice d) {
+        if(closed || ble!=null || screen==null || (screen instanceof Activity && ((Activity)screen).isFinishing())) return;
         timer.removeCallbacksAndMessages(null);
         stopScan();
         dialog=null;
         rows=null;
         devices.clear();
+        selected=d;
         ble=new Ble(this);
         timer.postDelayed(()->fail("Очки не ответили. Закройте другие приложения очков."),17000);
         try { ble.open(screen.getApplicationContext(),d); }
@@ -91,6 +143,9 @@ public final class WalkCamera implements Ble.Listener, PhotoProbe.Listener, Auto
         if(closed || linked) return;
         timer.removeCallbacksAndMessages(null);
         linked=true;
+        if(remember && watching!=null && selected!=null)
+            watching.getSharedPreferences(STORE,0).edit().putString(DEVICE,selected.getAddress()).apply();
+        watching=null; selected=null;
         host.linked();
     }
     public void take() {
@@ -123,7 +178,7 @@ public final class WalkCamera implements Ble.Listener, PhotoProbe.Listener, Auto
     }
     @Override public void close() {
         if(closed) return;
-        closed=true;
+        closed=true; watching=null; selected=null;
         timer.removeCallbacksAndMessages(null);
         stopScan();
         if(dialog!=null) dialog.dismiss();

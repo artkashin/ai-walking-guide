@@ -45,6 +45,14 @@ internal fun WalkHome(
                     }) { Text("⋮", style = MaterialTheme.typography.headlineMedium) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Истории") }, onClick = { menu = false; onHistory() })
+                        DropdownMenuItem(text = { Text("Настройки гида") }, onClick = {
+                            menu = false
+                            host.startActivity(android.content.Intent(host, GuideHubActivity::class.java).putExtra("setup",true))
+                        })
+                        DropdownMenuItem(text = { Text("Мои очки") }, onClick = {
+                            menu = false
+                            host.startActivity(android.content.Intent(host, GuideHubActivity::class.java).putExtra("glasses",true))
+                        })
                         DropdownMenuItem(text = { Text("GPT-Live · эксперимент") }, onClick = {
                             menu = false
                             host.startActivity(android.content.Intent(host, LiveWalkActivity::class.java))
@@ -61,11 +69,11 @@ internal fun WalkHome(
             val shape = RoundedCornerShape(22.dp)
             val target = Modifier.fillMaxWidth().heightIn(min = 80.dp)
             Button(onClick = {
-                host.startActivity(android.content.Intent(host, LiveWalkActivity::class.java))
+                host.startActivity(android.content.Intent(host, GuideHubActivity::class.java))
             }, modifier = target, shape = shape) {
                 Column(Modifier.fillMaxWidth()) {
-                    Text("Окей, Лайв", style = MaterialTheme.typography.titleLarge)
-                    Text("Голосовой гид по команде", style = MaterialTheme.typography.bodyMedium)
+                    Text("Начать прогулку", style = MaterialTheme.typography.titleLarge)
+                    Text("В фоне · голос, GPS и автофото с моих M02S", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             OutlinedButton(onClick = onNearby, modifier = target, shape = shape) {

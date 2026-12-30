@@ -27,6 +27,8 @@ internal class LiveGlasses(
     private var shot = 0L
 
     fun choose(screen: LiveWalkActivity) = camera.choose(screen)
+    fun watch(screen: android.content.Context) = camera.watch(screen)
+    fun bind(screen: android.app.Activity) = camera.bind(screen)
     override fun linked() { if (!closed) ready() }
 
     // The owner starts a Live stream after session.started or explicitly requests one photo.
