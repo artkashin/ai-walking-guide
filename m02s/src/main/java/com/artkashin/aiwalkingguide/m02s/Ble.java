@@ -15,6 +15,7 @@ final class Ble extends BluetoothGattCallback {
         void lost(String problem);
         void event(int kind,byte[] data);
         void thumbnail(byte[] packet);
+        void speechFrame(byte[] packet);
     }
     private static UUID serial(int n) { return UUID.fromString("de5bf72"+Integer.toHexString(n)+"-d711-4e47-af26-65e3012a5dc7"); }
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -101,6 +102,10 @@ final class Ble extends BluetoothGattCallback {
     void requestBlock(Thumbnail photo) { send(photo.request()); }
     void cancelPhoto() { writes.clear(); }
     void start() { send(Wire.stream(true)); }
+    void requestCameraIp() { send(Wire.cameraIp()); }
+    void startSpeech() { send(Wire.speech(true)); }
+    void keepSpeech() { send(Wire.speechHeartbeat()); }
+    void stopSpeech() { writes.clear(); send(Wire.speech(false)); }
     void beat() { send(Wire.encode(0x45,4,1)); }
     void stop() { writes.clear(); send(Wire.stream(false)); }
     private void send(byte[] b) {
@@ -152,6 +157,7 @@ final class Ble extends BluetoothGattCallback {
                 pos+=n;
             }
         } else if(id==0xfd) listener.thumbnail(p);
+        else if(id==0x59) listener.speechFrame(p);
         else if(id==0x73 && (p.length>1 || (p.length==1 && p[0]==2))) {
             if(p[0]==5) battery(p[1]); else listener.event(p[0]&255,p);
         } else if(id==0x41) {

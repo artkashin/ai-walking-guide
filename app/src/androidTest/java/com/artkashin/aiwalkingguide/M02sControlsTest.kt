@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothManager
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,7 +15,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class M02sControlsTest {
-    private val checks = listOf("Живое видео с очков", "Видео и микрофон очков",
+    private val checks = listOf("Живое видео с очков", "Микрофон очков напрямую", "Видео и микрофон очков",
         "Только микрофон очков", "Фото и микрофон очков", "Фото с очков и микрофон телефона")
 
     private fun View.controls(): List<TextView> = when (this) {
@@ -39,6 +40,21 @@ class M02sControlsTest {
                 assertFalse(activity.window.decorView.controls().any {
                     it.isShown && Regex("RTSP|HFP|SCO|BLE|P2P").containsMatchIn(it.text)
                 })
+            }
+        }
+    }
+
+    @Test fun microphoneRateIsOptionalAndSwitchableWithoutCapture() {
+        ActivityScenario.launch(PreviewActivity::class.java).use { screen ->
+            screen.onActivity { activity ->
+                val option = activity.button("Микрофон очков · 8 кГц вместо 16") as CheckBox
+                assertTrue(option.isShown)
+                assertFalse(option.isChecked)
+                option.performClick()
+                assertTrue(option.isChecked)
+                option.performClick()
+                assertFalse(option.isChecked)
+                assertFalse(activity.button("Стоп").isEnabled)
             }
         }
     }

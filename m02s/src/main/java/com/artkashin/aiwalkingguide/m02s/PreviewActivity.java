@@ -32,10 +32,11 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
     private Direct video;
     private PhotoProbe photo;
     private MicProbe mic;
+    private SpeechProbe speech;
     private ImageView snapshot;
     private TextView level;
     private ScrollView scroll;
-    private Button hfpPhoto, phonePhoto, hfpVideo, micOnly;
+    private Button hfpPhoto, phonePhoto, hfpVideo, micOnly, directMic;
     private CheckBox narrow;
     private final Runnable stopMic=()->{
         if(this.mode==Mode.HFP_ONLY) finishVideo("Проверка микрофона завершена · сравните сигнал при речи");
@@ -44,6 +45,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         RTSP("Живое видео с очков"),
         HFP_RTSP("Видео и микрофон очков"),
         HFP_ONLY("Только микрофон очков"),
+        DIRECT_MIC("Микрофон очков напрямую"),
         HFP_PHOTO("Фото и микрофон очков"),
         PHONE_PHOTO("Фото с очков и микрофон телефона");
 
@@ -109,20 +111,27 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         line(box,"2. Выберите одну проверку",18,WHITE).setTypeface(Typeface.DEFAULT_BOLD);
         line(box,"Сначала попробуйте видео без звука. Для видео включите Wi-Fi и геолокацию.",14,GREY);
         play=testButton(box,Mode.RTSP,MINT);
-        line(box,"С микрофоном очков",16,WHITE);
+        directMic=testButton(box,Mode.DIRECT_MIC,WHITE);
+        line(box,"Отдельный тест звука по Bluetooth. После сигнала говорите 9 секунд. Камера выключена.",14,GREY);
+        line(box,"Микрофон очков в режиме гарнитуры",16,WHITE);
         line(box,"Говорите вслух. Индикатор покажет громкость. Звук не воспроизводится, GPT не подключается.",14,GREY);
+        narrow=new CheckBox(this);
+        narrow.setText("Микрофон очков · 8 кГц вместо 16");
+        narrow.setTextColor(WHITE);
+        narrow.setButtonTintList(android.content.res.ColorStateList.valueOf(MINT));
+        narrow.setTextSize(15);
+        narrow.setMinHeight(dp(48));
+        narrow.setBackgroundColor(0xff18333b);
+        box.addView(narrow,-1,-2);
+        line(box,"По умолчанию 16 кГц. В динамики очков подаётся тишина для проверки двусторонней связи.",13,GREY);
         hfpVideo=testButton(box,Mode.HFP_RTSP,WHITE);
         micOnly=testButton(box,Mode.HFP_ONLY,WHITE);
         hfpPhoto=testButton(box,Mode.HFP_PHOTO,WHITE);
-        narrow=new CheckBox(this);
-        narrow.setText("Если звука нет, попробовать 8 кГц вместо 16");
-        narrow.setTextColor(GREY);
-        box.addView(narrow,-1,-2);
         line(box,"С микрофоном телефона",16,WHITE);
         phonePhoto=testButton(box,Mode.PHONE_PHOTO,WHITE);
         stop=button(row(box),"Стоп",0xffffaa8b,()->finishVideo("Остановлено вручную"));
         level=line(box,"Микрофон выключен",15,MINT);
-        line(box,"Для видео подтвердите запрос Android и ждите до 30 с. Говорите во время теста микрофона. Гид не сохраняет звук и кадры на диск. Очки могут сохранить фото.",13,GREY);
+        line(box,"Для видео ждите до 30 с. Подтвердите запрос Android, только если он появится. Говорите во время теста микрофона. Гид не сохраняет звук и кадры на диск. Очки могут сохранить фото.",13,GREY);
         FrameLayout screen=new FrameLayout(this) {
             @Override protected void onMeasure(int w,int height) {
                 super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*3/4,MeasureSpec.EXACTLY));
@@ -147,7 +156,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         counter.setPadding(dp(6),dp(6),dp(6),dp(6)); box.addView(screen,-1,-2);
         line(box,"При нагреве остановите тест. Если камера осталась включённой, выключите очки.",13,GREY);
         button(row(box),"Скопировать журнал",GREY,()->{
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("M02S","Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL+" · M02S 0.3\n"+String.join("\n",records)));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("M02S","Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL+" · M02S 0.4\n"+String.join("\n",records)));
             Toast.makeText(this,"Журнал скопирован",Toast.LENGTH_SHORT).show();
         });
         details=button(row(box),"Показать технический журнал",GREY,()->{});
@@ -155,7 +164,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         log.setVisibility(View.GONE);
         details.setOnClickListener(v->showDetails(log.getVisibility()!=View.VISIBLE));
         setContentView(scroll);
-        note("Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL+" · M02S 0.3");
+        note("Android "+Build.VERSION.RELEASE+" · "+Build.MANUFACTURER+" "+Build.MODEL+" · M02S 0.4");
         refresh();
     }
     private void showDetails(boolean show) {
@@ -173,6 +182,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         enable(find,idle && scan==null && (ble==null || ready));
         enable(info,connected);
         enable(micOnly,connected);
+        enable(directMic,connected);
         narrow.setEnabled(idle);
         enable(hfpPhoto,connected);
         enable(phonePhoto,connected);
@@ -186,7 +196,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         records.addLast((SystemClock.elapsedRealtime()-created)/1000+" с  "+s);
         List<String> copy=new ArrayList<>(records); Collections.reverse(copy);
         log.setText(String.join("\n",copy));
-        if(!s.startsWith("Датчик") && !s.startsWith("Android ") && !s.startsWith("BLE") &&
+        if(!s.startsWith("Адрес ·") && !s.startsWith("Датчик") && !s.startsWith("Android ") && !s.startsWith("BLE") &&
             !s.startsWith("Прошивка") && !s.startsWith("Плата") && !s.startsWith("Заряд") &&
             !s.contains("PCM") && !s.startsWith("RTSP")) status.setText(s);
     }
@@ -295,9 +305,11 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         h.removeCallbacks(infoTimeout);
         ble=null; ready=false; pending=null;
         boolean camera=video!=null || photo!=null;
+        boolean externalMic=speech!=null;
         if(mode!=null) finishVideo("Связь с очками прервалась");
         note(reason);
         String message=camera?"Связь потеряна. Проверьте, выключилась ли камера.":
+            externalMic?"Связь потеряна. Проверьте, выключился ли микрофон очков.":
             "Нет связи с очками. Повторите подключение или выберите «Найти очки».";
         status.setText(message);
         counter.setText(message);
@@ -313,6 +325,9 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
             if(raw>=70) finishVideo("Стоп · показание датчика ≥ 70");
         } else if(kind==9 && data.length>1) note("Очки · ошибка "+(data[1]&255));
         else if(kind==2 && photo!=null) photo.ready();
+    }
+    @Override public void speechFrame(byte[] packet) {
+        if(speech!=null && mode==Mode.DIRECT_MIC) speech.receive(packet);
     }
     @Override public void thumbnail(byte[] packet) { if(photo!=null) photo.receive(packet); }
     @Override public void progress(String text) { counter.setText(text); }
@@ -355,8 +370,13 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         scroll.post(()->{ if(mode==requested) scroll.smoothScrollTo(0,Math.max(0,stop.getTop()+((View)stop.getParent()).getTop()-dp(8))); });
         refresh();
         if(mode==Mode.RTSP) { startVideo(); return; }
-        progress("Говорите вслух · проверяю микрофон до 9 с");
+        progress("Говорите вслух · проверяю микрофон");
         meter("Подключаю звук…");
+        if(mode==Mode.DIRECT_MIC) {
+            speech=new SpeechProbe(ble,this);
+            try { speech.start(); } catch(RuntimeException e) { finishVideo("Не удалось запустить прямой микрофон"); }
+            return;
+        }
         boolean hfp=mode!=Mode.PHONE_PHOTO;
         int rate=hfp && narrow.isChecked()?8000:16000;
         note((hfp?"Микрофон очков":"Микрофон телефона")+" · запрос "+rate/1000+" кГц · говорите вслух");
@@ -399,6 +419,13 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
         if(mode==null) return;
         Mode ending=mode; mode=null;
         h.removeCallbacks(stopMic);
+        if(speech!=null) {
+            SpeechProbe current=speech;
+            speech=null;
+            try { current.close(); }
+            finally { CaptureGate.device.release(captureToken); }
+            level.setText("Прямая проверка завершена");
+        }
         if(mic!=null) {
             try { mic.close(); mic.report(); }
             finally { mic=null; CaptureGate.device.release(captureToken); }
@@ -417,7 +444,7 @@ public final class PreviewActivity extends Activity implements Ble.Listener, Dir
     }
     private void disconnect() {
         haltScan(); h.removeCallbacks(infoTimeout);
-        boolean stopping=video!=null;
+        boolean stopping=video!=null || speech!=null;
         if(mode!=null) finishVideo("Сворачивание · стоп");
         snapshot.setImageDrawable(null); snapshot.setVisibility(View.GONE);
         counter.setText("Нет активной проверки");

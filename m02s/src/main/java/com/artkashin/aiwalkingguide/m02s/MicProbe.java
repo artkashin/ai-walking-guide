@@ -111,6 +111,7 @@ final class MicProbe {
         long now=SystemClock.elapsedRealtime();
         if(!confirmed && now-started>9000) {
             if(!routed) listener.failed("Нет звука с выбранного микрофона за 9 с");
+            else if(stats.sparseZeros()) listener.failed("Микрофон передаёт редкие пустые блоки · "+rate/1000+" кГц");
             else if(now-lastRead>1400) listener.failed("Звук с выбранного микрофона перестал поступать");
             else if(!stats.hasSignal()) listener.failed("Нет сигнала выше −60 dBFS за 9 с · говорите во время теста");
             else listener.failed("Звук с микрофона прерывается");
@@ -133,10 +134,21 @@ final class MicProbe {
     private void post(Runnable action) { ui.post(()->{ if(!closed) action.run(); }); }
     private void read() {
         AudioRecord recorder=null;
+        AudioTrack output=null;
         try {
             int channel=AudioFormat.CHANNEL_IN_MONO, pcm=AudioFormat.ENCODING_PCM_16BIT;
             int min=AudioRecord.getMinBufferSize(rate,channel,pcm);
             if(min<=0) throw new IllegalStateException("PCM "+rate);
+            if(closed) return;
+            if(hfp && Build.VERSION.SDK_INT>=31) {
+                try {
+                    output=CallOutput.start(target,rate);
+                    post(()->listener.note("Звуковой канал · микрофон и беззвучный выход"));
+                } catch(RuntimeException e) {
+                    post(()->listener.note("Беззвучный выход недоступен · проверяю только вход"));
+                }
+            }
+            if(closed) return;
             recorder=new AudioRecord(hfp?MediaRecorder.AudioSource.VOICE_COMMUNICATION:MediaRecorder.AudioSource.MIC,
                     rate,channel,pcm,Math.max(min*2,rate*2/5));
             if(!hfp && !recorder.setPreferredDevice(target)) throw new IllegalStateException("built-in");
@@ -148,12 +160,13 @@ final class MicProbe {
             String previousInfo="";
             int route=-1, lastType=-1, high=-96;
             String name=hfp?"Микрофон очков":"Микрофон телефона";
+            int kHz=rate/1000;
             while(!closed) {
                 int n=recorder.read(buf,0,buf.length,AudioRecord.READ_NON_BLOCKING);
                 if(n<0) { post(()->listener.failed("Ошибка чтения PCM · "+n)); return; }
                 if(Build.VERSION.SDK_INT>=29 && SystemClock.elapsedRealtime()>=nextInfo) {
                     nextInfo=SystemClock.elapsedRealtime()+500;
-                    String info=recordingInfo(recorder);
+                    String info=recordingInfo(recorder)+(output==null?"":CallOutput.route(output,target));
                     if(!previousInfo.equals(info)) {
                         previousInfo=info;
                         post(()->listener.note(info));
@@ -179,7 +192,7 @@ final class MicProbe {
                 if(part!=null) part.add(buf,n,now);
                 if(now>=nextUpdate) {
                     int db=high; high=-96; nextUpdate=now+250;
-                    post(()->listener.meter(name+"   ·   "+db+" dBFS"));
+                    post(()->listener.meter(name+" · "+kHz+" кГц · "+db+" dBFS"));
                 }
                 if(!confirmed && stats.ready(now)) {
                     post(()->{
@@ -192,7 +205,8 @@ final class MicProbe {
         } catch(RuntimeException e) {
             post(()->listener.failed("Микрофон · "+e.getClass().getSimpleName()));
         } finally {
-            if(recorder!=null) recorder.release();
+            try { if(recorder!=null) recorder.release(); }
+            finally { if(output!=null) output.release(); }
         }
     }
     @android.annotation.TargetApi(29)

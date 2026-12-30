@@ -27,6 +27,17 @@ final class Wire {
         return b;
     }
     static byte[] stream(boolean start) { return encode(0x41, 2, 1, start ? 0x14 : 0x15, 1); }
+    static byte[] cameraIp() { return encode(0x41,2,3); }
+    static byte[] speech(boolean on) { return encode(0x41,2,1,on?7:11); }
+    static byte[] speechHeartbeat() { return encode(0x45,7,1); }
+
+    // The transport header has already been consumed. Some firmware also
+    // prefixes a batch with a separate six-byte frame header.
+    static int speechOffset(int size) {
+        if(size<40) return -1;
+        int prefix=size%40;
+        return prefix==0 || prefix==6 ? prefix : -1;
+    }
     private final byte[] pending = new byte[8192];
     private int count;
     private int word(int pos) { return (pending[pos]&255) | ((pending[pos+1]&255)<<8); }

@@ -11,7 +11,7 @@ final class MicStats {
 
     MicStats() { this(16000); }
     MicStats(int rate) {
-        if(rate!=8000 && rate!=16000) throw new IllegalArgumentException("PCM rate");
+        if(rate<8000 || rate>48000 || rate%1000!=0) throw new IllegalArgumentException("PCM rate");
         perMs=rate/1000;
     }
     // A selected SCO input can deliver sparse zero buffers. Require both a
@@ -20,6 +20,11 @@ final class MicStats {
         return samples>0 && now>=last && now-last<=120 && last-runStart>=1200
                 && runSamples>=1200L*perMs && runActive>=100L*perMs
                 && runSamples>=(last-runStart-120)*perMs;
+    }
+    // Separate stalled delivery from ordinary silence. With the latter, Android
+    // keeps supplying buffers on schedule even in a quiet room.
+    synchronized boolean sparseZeros() {
+        return samples>0 && samples<=200L*perMs && maxZeros==samples && worst>1400;
     }
     synchronized boolean hasSignal() { return active>=100L*perMs; }
     synchronized int add(short[] buf,int n,long now) {

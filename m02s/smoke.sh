@@ -72,11 +72,12 @@ for i in 1 2 3; do
   adb shell uiautomator dump /sdcard/m02s.xml
   adb exec-out cat /sdcard/m02s.xml >> labels.xml
 done
+grep -Fq 'Микрофон очков напрямую' labels.xml
 grep -Fq 'Видео и микрофон очков' labels.xml
 grep -Fq 'Фото и микрофон очков' labels.xml
 grep -Fq 'Только микрофон очков' labels.xml
 grep -Fq 'Фото с очков и микрофон телефона' labels.xml
-echo 'M02S opened from the main menu with all five checks'
+echo 'M02S opened from the main menu with all six checks'
 adb shell input keyevent BACK
 sleep 1
 adb shell uiautomator dump /sdcard/home.xml
