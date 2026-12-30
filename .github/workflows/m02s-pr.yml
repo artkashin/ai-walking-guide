@@ -5,6 +5,8 @@ on:
       - 'm02s/**'
       - 'app/src/androidTest/**/M02sControlsTest.kt'
       - 'app/src/androidTest/**/M02sAudioTest.kt'
+      - 'app/src/androidTest/**/LiveGlassesTest.kt'
+      - 'app/src/main/**/LiveGlasses.kt'
       - '.github/workflows/m02s-pr.yml'
 permissions:
   contents: read
@@ -36,7 +38,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.artkashin.aiwalkingguide.M02sControlsTest,com.artkashin.aiwalkingguide.m02s.M02sAudioTest
+          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.artkashin.aiwalkingguide.M02sControlsTest,com.artkashin.aiwalkingguide.m02s.M02sAudioTest,com.artkashin.aiwalkingguide.LiveGlassesTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:

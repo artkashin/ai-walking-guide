@@ -54,7 +54,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     private val group by lazy {
         com.artkashin.aiwalkingguide.group.GroupHost(app, scope, { screen },
             evaluate = { if (!disposed && !rendererGone) page.evaluateJavascript(it,null) },
-            allowed = { visible && !stopped && !ending && !closingWindow && !keyBusy && prompt == null &&
+            allowed = { !(glassesMode && (armed || askingGlasses || deferredGlasses)) && visible && !stopped && !ending && !closingWindow && !keyBusy && prompt == null &&
                 starting?.isActive != true && (activeId == 0 || readyAt != 0L) },
             hot = { thermalLevel() >= 3 },
             prepareGroup = {
@@ -99,6 +99,11 @@ internal class LiveRuntime(private val app: GuideApp) {
     private var prompt: AlertDialog? = null
     private var pendingKey: CharArray? = null
     private val recovery = LiveRecovery()
+    private var glassesMode = false
+    private var glasses: LiveGlasses? = null
+    private var askingGlasses = false
+    private var deferredGlasses = false
+    private var glassesDeadline = 0L
     private var immediate = false
     private var address = LiveAddress.LIVE
     private var addressJob: Job? = null
@@ -274,7 +279,15 @@ internal class LiveRuntime(private val app: GuideApp) {
         addressJob = null
     }
 
+    private fun closeGlasses() {
+        glasses?.close()
+        glasses = null
+        glassesDeadline = 0L
+        screen?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun endTurn() {
+        if (glassesMode) closeGlasses()
         closeAddress()
         group.attach(0)
         archiveTurn()
@@ -320,6 +333,8 @@ internal class LiveRuntime(private val app: GuideApp) {
     private fun clearAttempt() {
         if (disposed) return
         recovery.reset()
+        deferredGlasses = false
+        askingGlasses = false
         network.stop()
         group.stop()
         armed = false
@@ -335,6 +350,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         recorder?.cancel()
         wakeJob = null
         endTurn()
+        glassesMode = false
         memory = WalkMemory()
         monitor?.cancel()
         monitor = null
@@ -399,6 +415,23 @@ internal class LiveRuntime(private val app: GuideApp) {
                 sendGps = false
             }
         }
+        if (glassesMode) {
+            val host = screen ?: return
+            if (group.enabled || !share || !sendGps || thermalLevel() >= 2) {
+                page.evaluateJavascript("statusText('Нужны точный GPS, данные прогулки и личный режим. При нагреве дайте телефону остыть.')", null)
+                return
+            }
+            if (!visible) { deferredGlasses = true; return }
+            if (Build.VERSION.SDK_INT >= 31) {
+                val missing = listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+                    .filter { app.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                if (missing.isNotEmpty()) {
+                    askingGlasses = true
+                    host.glassesPermission.launch(missing.toTypedArray())
+                    return
+                }
+            }
+        }
         page.evaluateJavascript("activeOptions($sendGps,$background)",null)
         val token = Any()
         if(!CaptureGate.device.acquire(token)) {
@@ -417,6 +450,42 @@ internal class LiveRuntime(private val app: GuideApp) {
         } catch (_: Exception) {
             stopLive("Проверьте разрешения микрофона и уведомлений.")
         }
+    }
+
+    internal fun glassesPermission(host: LiveWalkActivity, allowed: Boolean) {
+        if (host !== screen || !askingGlasses) return
+        askingGlasses = false
+        if (allowed && !stopped && glassesMode) arm(false)
+        else page.evaluateJavascript("statusText('Для M02S нужен доступ к устройствам поблизости.')",null)
+    }
+
+    private fun glassesAllowed() = glassesMode && armed && !ending && !stopped && visible &&
+        !closingWindow && !interrupted && !group.enabled && share && sendGps && hasLocation() &&
+        thermalLevel() < 2 && readyAt != 0L && activeId != 0 && now() < glassesDeadline
+
+    private fun chooseGlasses() {
+        val host = screen ?: return stopLive("Откройте Live")
+        page.evaluateJavascript("waiting('Подключаю M02S. Платный разговор ещё не начат.',false)",null)
+        glasses = LiveGlasses(scope,
+            ready = {
+                if (armed && visible && !ending && !stopped && !group.enabled && thermalLevel() < 2) openTurn(null)
+                else stopLive("Запуск M02S отменён")
+            },
+            canCapture = { glassesAllowed() },
+            nearby = {
+                val point = freshPosition()
+                if (point != null) loadNearby(point)
+                LiveGuide.nearby(contextFor("",cached))
+            },
+            deliver = { image, age, card ->
+                if (glassesAllowed()) {
+                    val packet = JSONObject().put("age",age).put("card",card ?: JSONObject.NULL)
+                    page.evaluateJavascript("glassesFrame($activeId,'$image'," + JSONObject.quote(packet.toString()) + ")",null)
+                }
+            },
+            error = { stopLive("M02S · " + it) }
+        )
+        glasses?.choose(host)
     }
 
     private fun waitForWake() {
@@ -446,7 +515,7 @@ internal class LiveRuntime(private val app: GuideApp) {
 
     private fun lostConnection(id: Int, transport: Boolean) {
         if (id == 0 || id != activeId) return
-        if (!armed || ending || stopped || closingWindow) {
+        if (glassesMode || !armed || ending || stopped || closingWindow) {
             clearAttempt()
             if (!disposed) page.evaluateJavascript("disarmed('Разговор завершён')",null)
             return
@@ -540,7 +609,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                 app.live.refresh(this@LiveRuntime)
                 lastSpeech=now()
                 val title=JSONObject.quote(place?.title?.take(120).orEmpty())
-                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket)",null)
+                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket,$glassesMode)",null)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -588,6 +657,15 @@ internal class LiveRuntime(private val app: GuideApp) {
         }
     }
 
+    private fun loadNearby(point: Position) {
+        if (share && cacheJob?.isActive!=true && (cachedAround?.distance(point) ?: 9999.0)>500) {
+            cachedAround=point
+            cacheJob=scope.launch {
+                cached=withContext(Dispatchers.IO) { runCatching { guide.cachedLivePlaces(point) }.getOrDefault(emptyList()) }
+            }
+        }
+    }
+
     private fun detectArrival() {
         val state=guide.state.value
         if (trackingWalk && (!state.active || guide.sessionKey()!=linkedWalk) || state.replay || !hasLocation()) {
@@ -602,12 +680,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         }
         val point=freshPosition()
         val usable=point!=null && point.accuracy<=20 && now()-(point.fixElapsedRealtimeMs ?: 0L)<=15000
-        if (share && usable && point!=null && cacheJob?.isActive!=true && (cachedAround?.distance(point) ?: 9999.0)>500) {
-            cachedAround=point
-            cacheJob=scope.launch {
-                cached=withContext(Dispatchers.IO) { runCatching { guide.cachedLivePlaces(point) }.getOrDefault(emptyList()) }
-            }
-        }
+        if (share && usable && point != null) loadNearby(point)
         val personal = if (share) state.cards.mapNotNull { it.walkPlace() } else emptyList()
         val catalogue = guide.liveCatalogue().map { it.first } +
             (if (!share) emptyList() else if (state.active) cached+state.pois else cached)
@@ -702,7 +775,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         val pad = (24 * app.resources.displayMetrics.density).toInt()
         val dialog = AlertDialog.Builder(host).setTitle("Ключ проекта OpenAI")
             .setMessage("Ключ сохранится на телефоне в зашифрованном виде. На разблокированном телефоне его можно использовать без повторного ввода. " +
-                if (immediate) "Платный разговор начнётся сразу." else "Ожидание работает локально. Разговор Live оплачивается отдельно.")
+                if (glassesMode) "Платный разговор начнётся после подключения выбранных очков." else if (immediate) "Платный разговор начнётся сразу." else "Ожидание работает локально. Разговор Live оплачивается отдельно.")
             .setView(android.widget.FrameLayout(host).apply {
                 setPadding(pad, 0, pad, 0)
                 addView(field)
@@ -899,6 +972,11 @@ internal class LiveRuntime(private val app: GuideApp) {
             if (activeId == id && id != 0 && !ending) receive(user, delta.take(1600))
         }
 
+        // Stop new shutters immediately, without waiting for the server to confirm session.close.
+        @JavascriptInterface fun stopGlasses(id: Int) = runOnUiThread {
+            if (glassesMode && id != 0 && id == activeId) closeGlasses()
+        }
+
         @JavascriptInterface fun stopSearch(id: Int) = runOnUiThread {
             if (activeId == id && id != 0 && !ending && search.attempted && lookup?.isActive == true)
                 cancelResearch()
@@ -931,15 +1009,20 @@ internal class LiveRuntime(private val app: GuideApp) {
         @JavascriptInterface fun forgetKey() = runOnUiThread { confirmForget() }
 
         @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean, now: Boolean, mode: String) = runOnUiThread {
-            if (armed || !visible || stopped || activeId != 0 || keyBusy || prompt != null || askingMic || askingNotifications || askingLocation) return@runOnUiThread
+            if (armed || !visible || stopped || activeId != 0 || keyBusy || prompt != null || askingMic || askingNotifications || askingLocation || askingGlasses || deferredGlasses) return@runOnUiThread
             if (thermalLevel() >= 3) {
                 page.evaluateJavascript("statusText('Сильный нагрев. Дайте телефону остыть перед запуском.')", null)
                 return@runOnUiThread
             }
             cancelProbe()
-            address = LiveAddress.from(mode)
+            glassesMode = mode == "m02s"
+            if (glassesMode && (group.enabled || !places || !location || !now || auto || pocket)) {
+                page.evaluateJavascript("statusText('Остановите группу и включите GPS и данные прогулки в настройках Live.')",null)
+                return@runOnUiThread
+            }
+            address = if (glassesMode) LiveAddress.FREE else LiveAddress.from(mode)
             val host = screen ?: return@runOnUiThread
-            host.getPreferences(android.content.Context.MODE_PRIVATE).edit().putString("address",address.mode).apply()
+            if (!glassesMode) host.getPreferences(android.content.Context.MODE_PRIVATE).edit().putString("address",address.mode).apply()
             immediate = now && !auto
             autoTour = auto
             sendGps = location && !group.enabled
@@ -964,7 +1047,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         }
 
         @JavascriptInterface fun talkNow() = runOnUiThread {
-            if (visible && armed && !recovering && monitor?.isActive == true) openTurn(null)
+            if (!glassesMode && visible && armed && !recovering && monitor?.isActive == true) openTurn(null)
         }
 
         @JavascriptInterface fun interrupted(id: Int, value: Boolean) = runOnUiThread {
@@ -986,6 +1069,11 @@ internal class LiveRuntime(private val app: GuideApp) {
                 group.attach(id)
                 readyAt=now()
                 lastSpeech=readyAt
+                if (glassesMode) {
+                    glassesDeadline = readyAt + 180000L
+                    screen?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (glassesAllowed()) glasses?.start() else stopLive("Камера M02S недоступна")
+                }
                 if (sendGps || share) gpsUpdate(true)
             }
         }
@@ -998,7 +1086,7 @@ internal class LiveRuntime(private val app: GuideApp) {
 
         @JavascriptInterface fun done(id: Int, resume: Boolean) = runOnUiThread {
             if (id == activeId && id != 0) {
-                if (armed && !ending && resume && !stopped) {
+                if (armed && !ending && resume && !stopped && !glassesMode) {
                     endTurn()
                     waitForWake()
                 } else clearAttempt()
@@ -1022,7 +1110,8 @@ internal class LiveRuntime(private val app: GuideApp) {
         if (autoTour) guide.liveTour(true)
         if (needsLocation) tracker.start()
         network.start()
-        if (immediate) openTurn(null) else waitForWake()
+        if (glassesMode) chooseGlasses() else if (immediate) openTurn(null) else waitForWake()
+        if (!armed) return
         monitor = scope.launch {
             while (isActive) {
                 val level=thermalLevel()
@@ -1034,11 +1123,17 @@ internal class LiveRuntime(private val app: GuideApp) {
                     delay(1000L)
                     continue
                 }
+                if (glassesMode && !ending) {
+                    if (level >= 2 || interrupted || !visible || !hasLocation() || group.enabled)
+                        return@launch stopLive("Проверка M02S остановлена · проверьте связь, GPS и нагрев")
+                    if (glassesDeadline != 0L && now() >= glassesDeadline)
+                        return@launch stopLive("Три минуты с M02S завершены")
+                }
                 checkLink(level)
                 if (autoTour && !interrupted) detectArrival()
                 if (activeId != 0 && !ending && !interrupted) {
                     if (sendGps || share) gpsUpdate()
-                    if (readyAt!=0L && now()-lastSpeech >= 30000 && lookup?.isActive != true) standby("Пауза 30 секунд")
+                    if (!glassesMode && readyAt!=0L && now()-lastSpeech >= 30000 && lookup?.isActive != true) standby("Пауза 30 секунд")
                 }
                 delay(if (activeId == 0) 3500L else 1500L)
             }
@@ -1431,6 +1526,7 @@ internal class LiveRuntime(private val app: GuideApp) {
 
     internal fun stopLive(message: String) {
         if (disposed) return
+        if (glassesMode) closeGlasses()
         selection.reset()
         group.stop()
         if (activeId == 0) {
@@ -1462,6 +1558,10 @@ internal class LiveRuntime(private val app: GuideApp) {
         if (screen !== host || disposed) return
         stopped = false
         visible = true
+        if (deferredGlasses) {
+            deferredGlasses = false
+            if (glassesMode) arm(false)
+        }
         group.hostResumed()
         recoveryHint = ""
         resumeHistory()
@@ -1471,6 +1571,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     internal fun pause(host: LiveWalkActivity) {
         if (screen !== host || disposed) return
         visible = false
+        if (glassesMode && armed) stopLive("Экран закрыт · M02S и Live отключены")
         group.hostPaused()
         page.evaluateJavascript("window.setHidden && setHidden(true)", null)
     }
@@ -1489,6 +1590,8 @@ internal class LiveRuntime(private val app: GuideApp) {
     }
 
     private fun cancelPermissions() {
+        askingGlasses = false
+        deferredGlasses = false
         askingLocation = false
         askingNotifications = false
         askingMic = false

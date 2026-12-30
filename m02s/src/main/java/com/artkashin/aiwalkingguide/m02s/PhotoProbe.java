@@ -75,6 +75,7 @@ final class PhotoProbe {
             done=true;
             timer.removeCallbacksAndMessages(null);
             listener.image(bitmap);
+            if(closed) return;
             listener.note("JPEG · "+width+"×"+height+" · "+jpeg.length+" Б · "+photo.total()+" блоков · "+elapsed()+" мс");
             listener.progress("Фото получено · говорите ещё 2 с");
             timer.postDelayed(()->listener.finishVideo("Фото получено · проверьте сигнал в журнале"),2000);

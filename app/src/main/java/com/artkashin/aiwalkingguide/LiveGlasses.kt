@@ -1,0 +1,94 @@
+package com.artkashin.aiwalkingguide
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.util.Base64
+import com.artkashin.aiwalkingguide.m02s.WalkCamera
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
+/** A single foreground session. One in-flight JPEG, no queue, no disk or second audio owner. */
+internal class LiveGlasses(
+    private val scope: CoroutineScope,
+    private val ready: () -> Unit,
+    private val canCapture: () -> Boolean,
+    private val nearby: () -> JSONObject?,
+    private val deliver: (String, Int, JSONObject?) -> Unit,
+    private val error: (String) -> Unit
+) : WalkCamera.Host {
+    private val camera = WalkCamera(this)
+    private var running = false
+    private var closed = false
+    private var next: Job? = null
+    private var card: JSONObject? = null
+    private var shot = 0L
+
+    fun choose(screen: LiveWalkActivity) = camera.choose(screen)
+    override fun linked() { if (!closed) ready() }
+
+    // Only session.started can authorize the first shot.
+    fun start() {
+        if (closed || running) return
+        running = true
+        capture()
+    }
+
+    private fun capture() {
+        if (closed) return
+        if (!canCapture()) return failed("Съёмка остановлена")
+        // Bind the card to the view at shutter time, not the position after the BLE transfer.
+        card = nearby()
+        shot = SystemClock.elapsedRealtime()
+        camera.take()
+    }
+
+    override fun frame(image: Bitmap, takenAt: Long) {
+        if (closed || !running || !canCapture()) {
+            image.recycle()
+            if (!closed) failed("Кадр отклонён")
+            return
+        }
+        next = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val encoded = try {
+                withContext(Dispatchers.Default) { encode(image) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@launch failed("Не удалось подготовить кадр M02S")
+            } finally { image.recycle() }
+            val age = SystemClock.elapsedRealtime() - takenAt
+            if (closed) return@launch
+            if (age !in 0L..12000L || !canCapture()) return@launch failed("Нет свежего кадра M02S")
+            deliver(encoded, (age / 1000).toInt(), card)
+            card = null
+            delay((shot + 15000L - SystemClock.elapsedRealtime()).coerceAtLeast(3000L))
+            capture()
+        }
+    }
+
+    private fun encode(image: Bitmap): String {
+        val scale = 640.0 / maxOf(image.width, image.height)
+        val copy = if (scale >= 1) image else Bitmap.createScaledBitmap(image,
+            (image.width * scale).toInt().coerceAtLeast(1), (image.height * scale).toInt().coerceAtLeast(1), true)
+        return try {
+            val bytes = ByteArrayOutputStream()
+            check(copy.compress(Bitmap.CompressFormat.JPEG, 82, bytes) && bytes.size() in 1..262144)
+            Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        } finally { if (copy !== image) copy.recycle() }
+    }
+
+    override fun failed(reason: String) {
+        if (closed) return
+        close()
+        error(reason)
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        next?.cancel()
+        card = null
+        camera.close()
+    }
+}
