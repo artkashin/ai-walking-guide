@@ -1,0 +1,45 @@
+name: Live catalog test APK
+on:
+  push:
+    branches: [experiment/unified-tool-catalog]
+    paths: ['app/**', 'live/**']
+permissions:
+  contents: read
+concurrency:
+  group: live-catalog-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;35.0.0'
+      - run: bash live/prepare_voice.sh
+      - name: Test and assemble isolated phone build
+        run: |
+          ./gradlew --no-daemon -PcatalogTest -PguideCommitTime="$(git log -1 --format=%ct)" -PphoneBuild="$GITHUB_RUN_NUMBER" testDebugUnitTest :app:assembleDebug
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=AI-Walking-Guide-Catalog.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.artkashin.aiwalkingguide.catalog'" badging.txt
+          if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
+          unzip -p "$apk" assets/live/walk.html | cmp - app/src/main/assets/live/walk.html
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Walking-Guide-Catalog
+          path: AI-Walking-Guide-Catalog.apk
+          retention-days: 14
+          if-no-files-found: error
