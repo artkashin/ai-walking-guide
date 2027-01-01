@@ -6,7 +6,7 @@ on:
 # Deliberate opt-in only. A new review must pin the next source commit here.
 # Never sign the moving branch tip or an APK supplied by a PR.
 env:
-  SOURCE: 570f73e5966c7d4d6a285a483dd1a4336385bceb
+  SOURCE: c1175eee9994d2ee573a1212701b95875680d28c
   BASE: e733fa4b4d8c3469b1236c2ab14e9212a1ab276c
   CERT: 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116
 permissions:
@@ -30,7 +30,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    if: github.event.before == '570f73e5966c7d4d6a285a483dd1a4336385bceb'
+    if: github.event.before == 'c1175eee9994d2ee573a1212701b95875680d28c'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -60,13 +60,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52754691351
+          run-id: 52787174081
           name: signed-update
           path: reference
       - name: Reuse the pinned offline speech model from the previous release
         run: |
-          echo '55dea8f38b44688c77d430a0566c7a17ed93c4343987cb58f824afa7b1e109f9  reference/AI-Walking-Guide-Realtime-220796729.apk' | sha256sum -c
-          unzip -p reference/AI-Walking-Guide-Realtime-220796729.apk assets/live-ru.zip > app/src/main/assets/live-ru.zip
+          echo '28fbb2630bf31d91b9700a2c055979afdced2a246caedf2120671926d8695099  reference/AI-Walking-Guide-Hub-220809755.apk' | sha256sum -c
+          unzip -p reference/AI-Walking-Guide-Hub-220809755.apk assets/live-ru.zip > app/src/main/assets/live-ru.zip
           bash live/prepare_voice.sh
       - name: Build the normal release from the reviewed revision
         run: |
@@ -78,6 +78,13 @@ jobs:
           unzip -p "$apk" assets/live/hub.html | cmp - app/src/main/assets/live/hub.html
           unzip -p "$apk" assets/live/walk.html | cmp - app/src/main/assets/live/walk.html
           unzip -p "$apk" assets/places/osm-odense.json | cmp - app/src/main/assets/places/osm-odense.json
+          unzip -p "$apk" assets/places/odense.json | cmp - app/src/main/assets/places/odense.json
+          python3 - <<'PY'
+          import glob,xml.etree.ElementTree as ET
+          suites=[ET.parse(f).getroot() for f in glob.glob('*/build/test-results/testReleaseUnitTest/TEST*.xml')]
+          assert any(r.get("name","").endswith(".HubTourTest") and int(r.get("tests"))>=5 for r in suites)
+          print("Unit test totals", {key:sum(int(r.get(key)) for r in suites) for key in ["tests","errors","failures","skipped"]})
+          PY
           cp "$apk" candidate.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -108,7 +115,7 @@ jobs:
           test "$(git hash-object scripts/sign-apk.sh)" = 9561fe2947d92056309ddae642b24ae62bd9ec85
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging input/candidate.apk > badging.txt
-          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='220809755'" badging.txt
+          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='220978146'" badging.txt
           grep -Fx "application-label:'AI Walking Guide'" badging.txt
           if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
           "$tools/zipalign" -c -P 16 4 input/candidate.apk
@@ -120,7 +127,7 @@ jobs:
         run: |
           grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" input/CERTIFICATE.txt
           mkdir package
-          mv input/candidate.apk package/AI-Walking-Guide-Hub-220809755.apk
+          mv input/candidate.apk package/AI-Walking-Guide-Hub-220978146.apk
           cd package
           sha256sum *.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -131,7 +138,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
-          path: package/AI-Walking-Guide-Hub-220809755.apk
+          path: package/AI-Walking-Guide-Hub-220978146.apk
           archive: false
           if-no-files-found: error
           retention-days: 90
@@ -149,7 +156,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52754691351
+          run-id: 52787174081
           name: signed-update
           path: before
       - uses: actions/download-artifact@v4
@@ -162,7 +169,7 @@ jobs:
           (cd after && sha256sum -c SHA256SUMS)
           mv before/AI-Walking-Guide-*.apk previous.apk
           mv after/AI-Walking-Guide-*.apk next.apk
-          echo '55dea8f38b44688c77d430a0566c7a17ed93c4343987cb58f824afa7b1e109f9  previous.apk' | sha256sum -c
+          echo '28fbb2630bf31d91b9700a2c055979afdced2a246caedf2120671926d8695099  previous.apk' | sha256sum -c
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
