@@ -68,7 +68,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             }
         }
     }) }
-    private val voice: HubVoice by lazy { HubVoice(app,scope,guide,model,camera,scene::snapshot,mcp,::send) }
+    private val voice: HubVoice by lazy { HubVoice(app,scope,guide,model,camera,scene,mcp,::send) }
     private lateinit var page: WebView
     private val token=Any()
     private var acquired=false
@@ -92,6 +92,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
     }
     private val blePermissions get()=if(Build.VERSION.SDK_INT>=31) listOf(BLUETOOTH_SCAN,BLUETOOTH_CONNECT)
         else listOf(ACCESS_FINE_LOCATION)
+    val narrationEnabled get()=model!=GuideVoice.LOCAL && option("stories") && option("gps") && (option("local") || option("map"))
     val micEnabled get()=model!=GuideVoice.LOCAL && granted(RECORD_AUDIO)
     val gpsEnabled get()=option("gps") && (granted(ACCESS_FINE_LOCATION)||granted(ACCESS_COARSE_LOCATION)) &&
         LocationManagerCompat.isLocationEnabled(app.getSystemService(android.location.LocationManager::class.java))
@@ -134,7 +135,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
                 if(ended || loaded || url!="$origin/hub.html") return
                 loaded=true
                 send("init",JSONObject().put("setup",setup).put("devices",devices).put("model",model.name)
-                    .put("photos",photos).put("gps",option("gps")).put("map",option("map")).put("local",option("local")))
+                    .put("stories",option("stories")).put("photos",photos).put("gps",option("gps")).put("map",option("map")).put("local",option("local")))
                 startIfReady()
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -223,6 +224,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             if(gps!=locating) { locating=gps; scene.locate(gps) }
             if(hot>=3) voice.stop("Пауза · телефон нагрелся")
             else voice.tick(online,granted(RECORD_AUDIO))
+            voice.guideTick(narrationEnabled,hot>=3)
         }
         when {
             !devices && (!photos || model==GuideVoice.LOCAL) -> camera.stop("Выключены")
@@ -243,7 +245,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             ).joinToString(" · ").ifEmpty { "Локальный гид" })
             val data=scene.snapshot()
             status.put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
-                .put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
+                .put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
                 .put("online",online).put("hasFrame",camera.fresh()!=null)
         }
         if(status.toString()!=lastState) { lastState=status.toString(); send("state",status) }
@@ -256,7 +258,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
         @JavascriptInterface fun stop() = ui { end() }
         @JavascriptInterface fun save(key: String,value: String) = ui {
             if(setup && key=="model" && GuideVoice.entries.any { it.name==value }) prefs.edit().putString(key,value).apply()
-            if(setup && key in setOf("photos","gps","local","map")) prefs.edit().putBoolean(key,value=="true").apply()
+            if(setup && key in setOf("stories","photos","gps","local","map")) prefs.edit().putBoolean(key,value=="true").apply()
         }
         @JavascriptInterface fun pair() = ui { if(running && devices) { bind=true; tick() } }
         @JavascriptInterface fun offer(id: Int,sdp: String)=ui { if(running && !devices) voice.offer(id,sdp) }
@@ -267,6 +269,9 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
                 "rejected" -> "Модель отклонила сеанс"
                 else -> "Связь потеряна"
             },permanent=code=="rejected")
+        }
+        @JavascriptInterface fun story(id:Int,ticket:Int,result:String)=ui {
+            if(running && !devices) voice.storyResult(id,ticket,result)
         }
         @JavascriptInterface fun remember(id: Int,text: String)=ui { if(running && !devices) voice.remember(id,text) }
         @JavascriptInterface fun tool(id: Int,call: String,name: String,args: String)=ui {

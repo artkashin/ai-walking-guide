@@ -75,6 +75,14 @@ internal class OsmPoints private constructor(val date: String, private val cente
                                               private val points: List<Point>) {
     private data class Point(val location: Position, val name: String, val kind: String, val id: String)
     fun covers(p: Position) = p.distance(center) <= radius - 90
+    // Rank cultural destinations before truncating the generic "nearby" list to four rows.
+    fun sights(p: Position): List<HubSight> {
+        if (!covers(p)) return emptyList()
+        return points.asSequence().filter { kotlin.math.abs(it.location.lat-p.lat)<.001 }
+            .filter { it.kind in HubSight.kinds && p.distance(it.location)<=90 }
+            .map { HubSight(it.id,it.name,it.kind,it.location) }.toList()
+    }
+
     fun near(p: Position): JSONArray {
         val candidates = points.asSequence().filter { kotlin.math.abs(it.location.lat - p.lat) < .001 }
             .map { it to p.distance(it.location) }.filter { it.second <= 90 }

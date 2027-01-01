@@ -82,8 +82,9 @@ class GuideHubService : Service() {
                 if(Build.VERSION.SDK_INT>=29) {
                     if(session.gpsEnabled) types=types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
                     if(session.bluetoothEnabled) types=types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-                    if(session.micEnabled) {
+                    if(session.micEnabled || session.narrationEnabled)
                         types=types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    if(session.micEnabled) {
                         if(Build.VERSION.SDK_INT>=30) types=types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                     }
                     check(types!=0)

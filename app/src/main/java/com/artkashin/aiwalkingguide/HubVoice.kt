@@ -10,9 +10,17 @@ import org.json.JSONObject
 /** The walk owns the voice link. A new peer can recover context but never replays audio. */
 internal class HubVoice(
     private val context: Context, private val scope: CoroutineScope, private val guide: TourController,
-    preference: GuideVoice, private val camera: HubCamera, private val scene: () -> JSONObject,
+    preference: GuideVoice, private val camera: HubCamera, private val surroundings: HubScene,
     private val tools: GuideTools, private val send: (String,JSONObject) -> Unit
 ) {
+    private val tour=HubTour()
+    private var narration: Job?=null
+    private var waitingForWake=false
+    private var remoteTicket:Int?=null
+    private var localTicket:Int?=null
+    private val startedAt=SystemClock.elapsedRealtime()
+    var tourStatus=""
+        private set
     private val policy=VoicePolicy(preference)
     private val link=HubLink()
     private val http=LiveSession.client()
@@ -53,6 +61,9 @@ internal class HubVoice(
     private fun post(event: String,data: JSONObject=JSONObject())=send(event,data.put("id",id))
 
     private fun closePeer() {
+        waitingForWake=false
+        remoteTicket?.let { tour.finish(it,now(),false,null,"Восстанавливаю связь") }
+        remoteTicket=null
         request?.cancel()
         request=null
         work?.cancel()
@@ -81,6 +92,7 @@ internal class HubVoice(
         ticket==id && link.busy && rejected(code)
 
     fun tick(online: Boolean, mic: Boolean) {
+        if(narration?.isActive==true && !link.busy) return
         if (voice==GuideVoice.LOCAL) return stop("Только карта и база")
         if (account!=guide.account.accountVersion) {
             stop("Проверяю вход")
@@ -128,7 +140,7 @@ internal class HubVoice(
                 label=state
                 if(answer.isNotEmpty()) post("reply",JSONObject().put("text",answer))
                 if(done && valid(ticket)) listen(ticket)
-            },surroundings=camera::fresh,context=scene)
+            },surroundings=camera::fresh,context=surroundings::snapshot)
         turns=session
         link.connected(ticket,now())
         listen(ticket)
@@ -137,11 +149,117 @@ internal class HubVoice(
         work=scope.launch {
             try {
                 delay(400)
-                wake.listen { if(valid(ticket)) label="ChatGPT · скажите «Окей, Лайв»" }
+                wake.listen { if(valid(ticket)) {
+                    waitingForWake=true
+                    label="ChatGPT · скажите «Окей, Лайв»"
+                } }
+                waitingForWake=false
                 if(valid(ticket)) turns?.ask(true)
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) { lost(ticket,"Распознавание голоса недоступно") }
             catch(_:LinkageError) { lost(ticket,"Нет голосовой модели",permanent=true) }
+        }
+    }
+
+    fun guideTick(enabled:Boolean, hot:Boolean) {
+        val time=now()
+        val state=guide.state.value
+        val fix=surroundings.position(time)
+        val paused=!enabled || hot || state.replay || state.questionBusy || state.voice.enabled ||
+            voice==GuideVoice.LOCAL
+        val pending=tour.pending
+        if(pending!=null && (paused || !tour.near(fix,time) || time-pending.started>20000)) {
+            if(remoteTicket!=null) post("withdraw",JSONObject().put("ticket",pending.ticket))
+            remoteTicket=null
+            tour.finish(pending.ticket,time,false,null,"Проверяю место заново")
+            narration?.cancel()
+        }
+        if(paused) {
+            narration?.cancel()
+            tourStatus=if(!enabled || voice==GuideVoice.LOCAL) "Авторассказы выключены" else "Пауза"
+            return
+        }
+        tourStatus=tour.status
+        remoteTicket?.let { post("storyPulse",JSONObject().put("ticket",it)) }
+        if(narration?.isActive==true || tour.pending!=null) return
+        if(!streaming && (link.busy && !waitingForWake || time-startedAt<8000)) return
+        val request=tour.poll(fix,time,state.excluded,surroundings::stories) ?: run {
+            tourStatus=tour.status
+            return
+        }
+        tourStatus=tour.status
+        if(streaming) {
+            remoteTicket=request.ticket
+            post("arrive",JSONObject().put("ticket",request.ticket).put("place",request.story.card())
+                .put("freshFrame",camera.fresh()!=null))
+        } else playLocal(request)
+    }
+
+    fun storyResult(peer:Int,ticket:Int,result:String) {
+        if(id!=peer || !streaming) return
+        if(result=="interrupt" && localTicket==ticket) {
+            narration?.cancel()
+            return
+        }
+        if(remoteTicket!=ticket) return
+        val req=tour.pending?.takeIf { it.ticket==ticket } ?: return
+        val time=now()
+        val fix=surroundings.position(time)
+        remoteTicket=null
+        if(result=="silent" && tour.near(fix,time)) {
+            playLocal(req)
+        } else tour.finish(ticket,time,result=="heard",fix)
+    }
+
+    private fun playLocal(request:HubTour.Request) {
+        val ticket=request.ticket
+        val peer=id
+        val waiting=waitingForWake
+        val listener=if(waiting) work else null
+        waitingForWake=false
+        localTicket=ticket
+        val text=request.story.spoken()
+        narration=scope.launch {
+            var started=false
+            try {
+                listener?.cancelAndJoin()
+                val files=guide.preparePlanSpeech(text)
+                ensureActive()
+                for(file in files) {
+                    ensureActive()
+                    if(!started && !tour.near(surroundings.position(now()),now())) break
+                    val player=android.media.MediaPlayer()
+                    try {
+                        val done=CompletableDeferred<Unit>()
+                        player.setDataSource(file.absolutePath)
+                        player.setOnErrorListener { _,_,_ -> done.completeExceptionally(IllegalStateException()); true }
+                        player.setOnPreparedListener {
+                            if(!isActive || !started && !tour.near(surroundings.position(now()),now())) {
+                                done.complete(Unit)
+                            } else try {
+                                player.start()
+                                if(!started) {
+                                    started=true
+                                    tour.finish(ticket,now(),true,surroundings.position(now()))
+                                    post("reply",JSONObject().put("text",text))
+                                    if(streaming) post("memory",JSONObject().put("text",text))
+                                }
+                            } catch(e:Exception) { done.completeExceptionally(e) }
+                        }
+                        player.setOnCompletionListener { done.complete(Unit) }
+                        player.prepareAsync()
+                        done.await()
+                    } finally { player.release() }
+                }
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { notice="Не удалось озвучить карточку на телефоне" }
+            catch(_:LinkageError) { notice="Недоступен голос телефона" }
+            finally {
+                localTicket=null
+                if(!started) tour.finish(ticket,now(),false,null,"Повторю после уточнения позиции")
+                if(waiting && valid(peer) && scope.isActive) listen(peer)
+                if(peer==id && streaming) post("localEnd",JSONObject().put("ticket",ticket))
+            }
         }
     }
 
@@ -152,7 +270,7 @@ internal class HubVoice(
                 val access=guide.account.access()
                 if(!valid(ticket)) return@launch
                 val answer=if(voice==GuideVoice.LIVE) {
-                    val call=LiveSession.create(http,access,sdp,context=scene().toString(),catalog=true,plan=true)
+                    val call=LiveSession.create(http,access,sdp,context=surroundings.snapshot().toString(),catalog=true,plan=true,hub=true)
                     request=call
                     withContext(Dispatchers.IO) { LiveSession.exchange(call,plan=true) }
                 } else {
@@ -184,7 +302,7 @@ internal class HubVoice(
     private fun publish(force: Boolean) {
         val available=tools.functions(force)
         if(available!=null) post("tools",JSONObject().put("list",available))
-        val data=scene()
+        val data=surroundings.snapshot()
         val key=listOf(data.has("gps"),data.optJSONObject("local")?.optString("title"),
             data.optJSONObject("osm")?.optString("status"),camera.ready).joinToString()
         if(force || lastState!=key || now()-lastScene>=15000) {

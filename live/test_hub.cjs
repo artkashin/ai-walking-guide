@@ -3,7 +3,7 @@ const {chromium}=require('playwright');
 // Synthetic media only. No account, external requests or Bluetooth.
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM,
-   args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
+   args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  try{
   const p=await browser.newPage({viewport:{width:360,height:740}});
   const failures=[];p.setDefaultTimeout(11000);
@@ -16,7 +16,7 @@ const {chromium}=require('playwright');
     window.Walk={
       save(k,v){window.saved=[k,v]},stop(){},pair(){window.paired=true},
       connected(id){window.connectedId=id},
-      remember(){},lost(id,reason){drops.push([id,reason])},
+      story(id,ticket,result){window.ack=[id,ticket,result]},remember(){},lost(id,reason){drops.push([id,reason])},
       tool(id,call,name){window.called=name;emit('result',{id,call,output:{title:'Museum'}})},
       async offer(id,sdp){
         const created={type:id===3?'session.started':'session.created'};
@@ -35,6 +35,14 @@ const {chromium}=require('playwright');
           deliver(created);
         };
         await pc.setRemoteDescription({sdp,type:'offer'});
+        if(id===3){
+          const ctx=window.testAudio=new AudioContext();
+          await ctx.resume();
+          const source=ctx.createOscillator(),gain=window.testGain=ctx.createGain(),sink=ctx.createMediaStreamDestination();
+          gain.gain.value=0;
+          source.connect(gain);gain.connect(sink);source.start();
+          pc.addTrack(sink.stream.getAudioTracks()[0],sink.stream);
+        }
         await pc.setLocalDescription(await pc.createAnswer());
         if(pc.iceGatheringState!=='complete')await new Promise(r=>pc.onicegatheringstatechange=()=>{
           if(pc.iceGatheringState==='complete')r();
@@ -77,6 +85,34 @@ const {chromium}=require('playwright');
   assert(await p.isHidden('#preview'));
   assert.equal(await p.evaluate(()=>active.id),1);
   assert.equal(await p.evaluate(()=>messages.filter(m=>m.item?.content?.some(c=>c.type==='input_image')).length),1);
+  // GPS alone must initiate a story, even with no image, and must yield to speech.
+  await p.evaluate(()=>{
+    window.arrival={ticket:10,id:1,place:{title:'Музей Карла Нильсена',facts:'В музее есть музыкальный коллаж.'}};
+    emit('arrive',arrival);
+  });
+  await p.waitForFunction(()=>messages.some(m=>m.response?.instructions?.includes('Автоэкскурсия')));
+  assert(await p.evaluate(()=>messages.some(m=>JSON.stringify(m).includes('Нильсена'))));
+  assert.equal(await p.evaluate(()=>window.ack),undefined);
+  await p.evaluate(()=>{
+    deliver({type:'input_audio_buffer.speech_started'});
+  });
+  await p.waitForFunction(()=>window.ack?.[2]==='busy');
+  assert.deepEqual(await p.evaluate(()=>ack),[1,10,'busy']);
+  await p.evaluate(()=>{
+    emit('arrive',{...arrival,ticket:11});
+  });
+  assert.deepEqual(await p.evaluate(()=>ack),[1,11,'busy']);
+  await p.evaluate(()=>{
+    active.speaking=false;active.quietAfter=0;
+    emit('arrive',{...arrival,ticket:12});
+  });
+  await p.waitForFunction(()=>active.story?.baseline!==undefined);
+  await p.evaluate(()=>{
+    active.story.at-=13000;
+    emit('storyPulse',{id:1,ticket:12});
+  });
+  await p.waitForFunction(()=>window.ack?.[2]==='silent');
+  assert.deepEqual(await p.evaluate(()=>ack),[1,12,'silent']);
   await p.evaluate(()=>{window.old=active;lost(old,'network');emit('open',{id:2,live:false})});
   await p.waitForFunction(()=>window.connectedId===2);
   await p.evaluate(()=>{
@@ -90,6 +126,14 @@ const {chromium}=require('playwright');
   if(!process.env.HUB_FAKE){
     await p.evaluate(()=>emit('open',{id:3,live:true}));
     await p.waitForFunction(()=>window.connectedId===3);
+    await p.evaluate(()=>emit('arrive',{...arrival,id:3,ticket:13}));
+    await p.waitForFunction(()=>messages.some(m=>m.type==='session.commentary.append' && m.content?.includes('Автоэкскурсия')));
+    await p.evaluate(()=>{testGain.gain.value=0.15});
+    await p.waitForFunction(()=>{
+      emit('storyPulse',{id:3,ticket:13});
+      return window.ack?.[1]===13 && window.ack[2]==='heard';
+    },null,{polling:200});
+    await p.evaluate(()=>{testGain.gain.value=0});
     await p.evaluate(()=>emit('frame',{id:3,age:20,jpeg,scene:{}}));
     await p.waitForFunction(()=>!!active.track);
     await p.evaluate(()=>emit('clear',{id:3}));
@@ -106,6 +150,6 @@ const {chromium}=require('playwright');
   await p.click('#pair');
   assert(await p.evaluate(()=>window.paired));
   assert.deepEqual(failures,[]);
-  console.log('PASS: hub membership, tools, image invalidation, new generation, preferences and device page.');
+  console.log('PASS: GPS-only narration, speech priority, silent response fallback, audio confirmation, hub membership, tools, image invalidation, new generation, preferences and device page.');
  } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

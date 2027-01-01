@@ -15,6 +15,7 @@ internal class HubScene(private val app: Context, private val guide: TourControl
     private var places = emptyList<Poi>()
     private var loaded: Position? = null
     private var loading: Job? = null
+    private var layer: OsmPoints? = null
     private var catalog = LiveToolCatalog(null)
     private var mapStatus = if (map) "Загрузка" else "Выключена"
     private var dbReady = false
@@ -46,6 +47,7 @@ internal class HubScene(private val app: Context, private val guide: TourControl
                 val layer = withContext(Dispatchers.IO) { runCatching {
                     app.assets.open("places/osm-odense.json").bufferedReader().use { OsmPoints.odense(it.readText()) }
                 }.getOrNull() }
+                this@HubScene.layer = layer
                 catalog = LiveToolCatalog(layer)
                 mapStatus = if (layer==null) "Нет карты" else "Готова"
                 revision++
@@ -59,9 +61,17 @@ internal class HubScene(private val app: Context, private val guide: TourControl
     }
     fun stop() { runCatching { tracker.stop() }; fix=null }
 
+    fun position(now: Long) = fix?.takeIf { it.isFresh(now) && it.accuracy in 0.1f..25f }
+    fun stories(point: Position): List<HubStory> {
+        val state = guide.state.value
+        val entries = if (dbReady) guide.liveCatalogue() else emptyList()
+        val extras = if (local) state.cards.mapNotNull { it.walkPlace() } + places else emptyList()
+        return HubStory.near(point,entries,extras,layer?.sights(point).orEmpty())
+    }
+
     fun snapshot(): JSONObject {
         val now = now()
-        val p = fix?.takeIf { it.isFresh(now) && it.accuracy in 0.1f..25f }
+        val p = position(now)
         if (p==null && fix!=null) gpsMessage="Жду точный GPS"
         val mark = p?.fixElapsedRealtimeMs ?: -1
         if (mark != stamp || savedRevision != revision) {
