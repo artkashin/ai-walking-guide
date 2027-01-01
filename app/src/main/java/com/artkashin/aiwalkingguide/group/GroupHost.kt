@@ -63,8 +63,9 @@ internal class GroupHost(
 
     private val discovery = HotspotDiscovery(app)
     private var selecting: Job? = null
+    private var automatic: Job? = null
     private var resumeSetup = false
-    private fun snapshot() = interfaces?.let { HotspotSnapshot(it()) } ?: discovery.read()
+    private fun snapshot() = interfaces?.let { HotspotSnapshot(it(),confirmed=true) } ?: discovery.read()
 
     // Returning from Quick Settings must never start a broadcast without confirmation.
     fun hostPaused() {
@@ -87,6 +88,8 @@ internal class GroupHost(
 
     private fun cancelSelection() {
         attempt++
+        automatic?.cancel()
+        automatic=null
         selecting?.cancel()
         selecting = null
         dialog?.dismiss()
@@ -95,10 +98,11 @@ internal class GroupHost(
         status("")
     }
 
-    private fun status(text: String) {
+    private fun status(text: String, waiting:Boolean=false) {
         if (previous == text) return
         previous = text
-        evaluate("groupStatus('$mode',${JSONObject.quote(text)})")
+        val flag=if(walk) ",$waiting" else ""
+        evaluate("groupStatus('$mode',${JSONObject.quote(text)}$flag)")
     }
 
     private fun refresh() {
@@ -126,11 +130,44 @@ internal class GroupHost(
         }
     }
 
+    /** The persisted group checkbox authorizes guide audio on a single Android-reported
+     * hotspot. Inferred interfaces still need the existing manual picker. */
+    fun startWithWalk() {
+        if (!walk || enabled || automatic!=null || selecting!=null) return
+        val ticket=++attempt
+        useSfu=false
+        if(interfaces==null) discovery.begin()
+        automatic=scope.launch {
+            while(isActive && ticket==attempt && !enabled) {
+                if(allowed() && !hot()) {
+                    val result=withContext(Dispatchers.IO) { snapshot() }
+                    if(ticket!=attempt) break
+                    if(allowed() && !hot()) {
+                        val single=result.choices.singleOrNull()
+                        if(single!=null && result.confirmed) {
+                            status("Включаю эфир…",true)
+                            start(single,ticket,false,automaticStart=true)
+                            return@launch
+                        }
+                        if(result.choices.isNotEmpty()) {
+                            status("Подтвердите точку доступа для группы")
+                            return@launch
+                        }
+                        status("Группа ждёт точку доступа Wi-Fi",true)
+                    }
+                }
+                delay(2000)
+            }
+        }
+    }
+
     fun action(action: String) {
         val host = screen() ?: return
         when {
             action == "Stop" -> stop()
             (action == "Start" || action == "StartSfu") && !enabled && selecting == null -> {
+                automatic?.cancel()
+                automatic=null
                 useSfu = action == "StartSfu"
                 choose()
             }
@@ -220,12 +257,14 @@ internal class GroupHost(
         }
     }
 
-    private fun start(network: Hotspot, ticket: Int, sfu: Boolean) {
+    private fun start(network: Hotspot, ticket: Int, sfu: Boolean, automaticStart:Boolean=false) {
         scope.launch {
             var pending: GroupSession? = null
             try {
                 withContext(Dispatchers.IO) {
-                    check(network in snapshot().choices) { "Hotspot changed" }
+                    val current=snapshot()
+                    check(network in current.choices && (!automaticStart ||
+                        current.confirmed && current.choices.singleOrNull()==network)) { "Hotspot changed" }
                     val bytes = app.assets.open("group/listen.html").bufferedReader().use {
                         it.readText().replace("const sfu=false;", "const sfu=$sfu;").toByteArray()
                     }
@@ -490,6 +529,8 @@ internal class GroupHost(
 
     fun stop(text: String = "Трансляция завершена") {
         attempt++
+        automatic?.cancel()
+        automatic=null
         selecting?.cancel()
         selecting = null
         discovery.close()

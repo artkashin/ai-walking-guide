@@ -26,16 +26,15 @@ class GuideHubActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as GuideApp
-        val setup=intent.getBooleanExtra("setup",false)
         val devices=intent.getBooleanExtra("glasses",false)
-        val existing=if(setup || devices) null else app.walk
+        val existing=if(devices) null else app.walk
         val resume=intent.getStringExtra("resume")
         if((resume!=null && existing?.ticket!=resume) ||
-            (!setup && !devices && savedInstanceState!=null && existing==null)) {
+            (!devices && savedInstanceState!=null && existing==null)) {
             finish()
             return
         }
-        runtime=(existing ?: HubRuntime(app,setup,devices)).also { it.attach(this) }
+        runtime=(existing ?: HubRuntime(app,devices)).also { it.attach(this) }
     }
     override fun onResume() { super.onResume(); runtime?.resume(this) }
     override fun onPause() { runtime?.pause(this); super.onPause() }
@@ -44,7 +43,7 @@ class GuideHubActivity : ComponentActivity() {
 }
 
 /** Service-owned while walking. The window can disappear without closing the peer. */
-internal class HubRuntime(private val app: GuideApp, private val setup: Boolean, private val devices: Boolean) {
+internal class HubRuntime(private val app: GuideApp, private val devices: Boolean) {
     val ticket=java.util.UUID.randomUUID().toString()
     private var screen: GuideHubActivity?=null
     private var service: GuideHubService?=null
@@ -52,13 +51,12 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
     private var rendererGone=false
     private val main=Handler(Looper.getMainLooper())
     private val guide get()=app.guide
-    private val prefs by lazy { app.getSharedPreferences("walk-hub",0) }
+    private val options=WalkOptions.read(WalkOptions.store(app))
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val origin="https://appassets.androidplatform.net"
     private val network by lazy { LiveNetwork(app) { if(running) tick() } }
-    private val model by lazy { GuideVoice.valueOf(prefs.getString("model","AUTO")!!) }
-    private val photos get()=prefs.getBoolean("photos",true)
-    private val scene by lazy { HubScene(app,guide,scope,option("local"),option("map")) }
+    private val model=options.model
+    private val scene by lazy { HubScene(app,guide,scope,options.local,options.map) }
     private val camera by lazy { HubCamera(if(devices) requireNotNull(screen) else app,scope,scene::snapshot) { if(running && !devices) voice.shot(it) } }
     private val mcp by lazy { GuideTools(GuideMcp {
         scene.snapshot().put("glasses",camera.label).apply {
@@ -72,7 +70,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
     private val group: com.artkashin.aiwalkingguide.group.GroupHost by lazy {
         com.artkashin.aiwalkingguide.group.GroupHost(app,scope,{screen},
             evaluate={ if(loaded && !ended && !rendererGone) page.evaluateJavascript(it,null) },
-            allowed={ running && visible && !ended && !devices && !setup && model!=GuideVoice.LOCAL },
+            allowed={ running && visible && !ended && !devices && options.share },
             hot={thermal()>=3},prepareGroup={voice.freshConversation()},
             endPrivateCall={voice.freshConversation()},notifyChange={ if(running) updateNotification() },walk=true)
     }
@@ -102,7 +100,6 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
     var webPulses=0L
         private set
     private var bind=false
-    private fun option(name: String)=prefs.getBoolean(name,true)
     private fun granted(name: String)=app.checkSelfPermission(name)==PackageManager.PERMISSION_GRANTED
     fun answered() {
         asking=false
@@ -110,11 +107,11 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
     }
     private val blePermissions get()=if(Build.VERSION.SDK_INT>=31) listOf(BLUETOOTH_SCAN,BLUETOOTH_CONNECT)
         else listOf(ACCESS_FINE_LOCATION)
-    val narrationEnabled get()=model!=GuideVoice.LOCAL && option("stories") && option("gps") && (option("local") || option("map"))
+    val narrationEnabled get()=model!=GuideVoice.LOCAL && options.stories && options.gps && (options.local || options.map)
     val micEnabled get()=model!=GuideVoice.LOCAL && granted(RECORD_AUDIO)
-    val gpsEnabled get()=option("gps") && (granted(ACCESS_FINE_LOCATION)||granted(ACCESS_COARSE_LOCATION)) &&
+    val gpsEnabled get()=options.gps && (granted(ACCESS_FINE_LOCATION)||granted(ACCESS_COARSE_LOCATION)) &&
         LocationManagerCompat.isLocationEnabled(app.getSystemService(android.location.LocationManager::class.java))
-    val bluetoothEnabled get()=photos && model!=GuideVoice.LOCAL && blePermissions.all(::granted)
+    val bluetoothEnabled get()=options.useGlasses && blePermissions.all(::granted)
     private fun send(name: String,data: JSONObject=JSONObject()) {
         if(loaded && !ended && !rendererGone) page.evaluateJavascript("hub("+JSONObject.quote(name)+","+JSONObject.quote(data.toString())+")",null)
     }
@@ -154,8 +151,8 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             override fun onPageFinished(view: WebView,url: String) {
                 if(ended || loaded || url!="$origin/hub.html") return
                 loaded=true
-                send("init",JSONObject().put("setup",setup).put("devices",devices).put("model",model.name)
-                    .put("stories",option("stories")).put("photos",photos).put("gps",option("gps")).put("map",option("map")).put("local",option("local")))
+                send("init",JSONObject().put("devices",devices).put("model",model.name)
+                    .put("photos",options.useGlasses).put("group",options.share))
                 startIfReady()
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -176,14 +173,14 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
         page.loadUrl("$origin/hub.html")
     }
     private fun startIfReady() {
-        if(!visible || !loaded || setup || ended || asking || running || acquired) return
+        if(!visible || !loaded || ended || asking || running || acquired) return
         if(!asked) {
             asked=true
             val wanted=mutableSetOf<String>()
             if(!devices && Build.VERSION.SDK_INT>=33) wanted.add(POST_NOTIFICATIONS)
             if(!devices && model!=GuideVoice.LOCAL) wanted.add(RECORD_AUDIO)
-            if(!devices && option("gps")) wanted.addAll(listOf(ACCESS_COARSE_LOCATION,ACCESS_FINE_LOCATION))
-            if(devices || photos && model!=GuideVoice.LOCAL) wanted.addAll(blePermissions)
+            if(!devices && options.gps) wanted.addAll(listOf(ACCESS_COARSE_LOCATION,ACCESS_FINE_LOCATION))
+            if(devices || options.useGlasses) wanted.addAll(blePermissions)
             if(wanted.any { !granted(it) }) {
                 asking=true
                 screen?.permissions?.launch(wanted.toTypedArray())
@@ -223,6 +220,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             guide.liveAudio(true)
             scene.start()
             network.start()
+            if(options.share) group.startWithWalk()
         }
         scope.launch { while(isActive && running) { tick(); delay(1000) } }
     }
@@ -247,7 +245,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             voice.guideTick(narrationEnabled,hot>=3)
         }
         when {
-            !devices && (!photos || model==GuideVoice.LOCAL) -> camera.stop("Выключены")
+            !devices && !options.useGlasses -> camera.stop("Выключены")
             !blePermissions.all(::granted) -> camera.stop("Нет разрешения Bluetooth")
             hot>=2 -> camera.stop("Пауза · нагрев")
             !runCatching { app.getSystemService(BluetoothManager::class.java).adapter?.isEnabled==true }.getOrDefault(false) ->
@@ -272,10 +270,6 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
     }
     private inner class Bridge {
         @JavascriptInterface fun stop() = ui { end() }
-        @JavascriptInterface fun save(key: String,value: String) = ui {
-            if(setup && key=="model" && GuideVoice.entries.any { it.name==value }) prefs.edit().putString(key,value).apply()
-            if(setup && key in setOf("stories","photos","gps","local","map")) prefs.edit().putBoolean(key,value=="true").apply()
-        }
         @JavascriptInterface fun pair() = ui { if(running && devices) { bind=true; tick() } }
         @JavascriptInterface fun offer(id: Int,sdp: String)=ui { if(running && !devices) voice.offer(id,sdp) }
         @JavascriptInterface fun connected(id: Int, images: Boolean)=ui { if(running && !devices) voice.connected(id,images) }
@@ -287,7 +281,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             },permanent=code=="rejected")
         }
         @JavascriptInterface fun groupAction(action:String)=ui {
-            if(visible && running && !devices && action in setOf("Start","Invite","Voice","Pause","Stop"))
+            if(options.share && visible && running && !devices && action in setOf("Start","Invite","Voice","Pause","Stop"))
                 group.action(action)
         }
         @JavascriptInterface fun groupFrame(id:Int,epoch:Int,data:String)=group.frame(id,epoch,data)

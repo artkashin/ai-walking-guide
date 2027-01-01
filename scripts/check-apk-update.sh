@@ -48,11 +48,25 @@ def tap(text):
                 shell('input','tap',(x+r)//2,(y+b)//2)
                 return
     raise RuntimeError('Missing control '+text)
+def capture(name):
+    with open(name+'.png','wb') as out:
+        subprocess.run(['adb','exec-out','screencap','-p'],stdout=out,check=True)
 if sys.argv[1]=='walk':
     tap('Начать прогулку')
     raise SystemExit
-tap('Ещё')
-tap('Настройки')
+home=screen()
+if any(node.get('content-desc')=='Ещё' for node in home.iter('node')):
+    tap('Ещё')
+    tap('Настройки')
+else:
+    labels={node.get('text') for node in home.iter('node')}
+    assert 'Начать прогулку' in labels and not labels.intersection({'Что рядом?','По маршруту','Что на фото?','Музей'})
+    capture('home')
+    tap('Настройки')
+    settings=screen()
+    assert not any(n.get('text') in ('Музей','Что на фото?') for n in settings.iter('node'))
+    capture('settings')
+    tap('ChatGPT')
 w,h=map(int,re.findall(r'(\d+)x(\d+)',shell('wm','size'))[-1])
 for _ in range(9):
     for node in screen().iter('node'):

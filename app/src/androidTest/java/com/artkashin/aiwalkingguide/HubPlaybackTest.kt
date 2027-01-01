@@ -7,7 +7,6 @@ import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
 import com.artkashin.aiwalkingguide.group.*
-import android.app.AlertDialog
 import java.net.*
 import java.io.DataInputStream
 
@@ -47,11 +46,7 @@ class HubPlaybackTest {
                 val loop=Hotspot("loop",InetAddress.getByName("127.0.0.1") as Inet4Address,24)
                 val group=GroupHost(app,this,{host},{},{true},{false},{},{},{},{listOf(loop)},walk=true)
                 try {
-                    group.action("Start")
-                    val field=GroupHost::class.java.getDeclaredField("dialog").apply { isAccessible=true }
-                    val button=(field.get(group) as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE)
-                    withTimeout(10000) { while(!button.isEnabled) delay(50) }
-                    button.performClick()
+                    group.startWithWalk()
                     withTimeout(10000) { while(!group.enabled) delay(50) }
                     val server=GroupHost::class.java.getDeclaredField("session").apply { isAccessible=true }.get(group) as GroupSession
                     val files=app.guide.preparePlanSpeech("Мы подошли к музею. Здесь можно услышать музыку композитора.")

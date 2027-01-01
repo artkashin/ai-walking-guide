@@ -11,7 +11,7 @@ import androidx.annotation.RequiresApi
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
-internal data class HotspotSnapshot(val choices: List<Hotspot>, val message: String = "")
+internal data class HotspotSnapshot(val choices: List<Hotspot>, val message: String = "", val confirmed:Boolean=false)
 
 /** A system-reported Wi-Fi downstream may also appear in ConnectivityManager on vendor builds. */
 internal object HotspotPolicy {
@@ -94,7 +94,7 @@ internal class HotspotDiscovery(private val context: Context) {
             }
             val candidates = HotspotPolicy.select(names,addresses,managed,upstream)
             when {
-                candidates.isNotEmpty() -> HotspotSnapshot(candidates)
+                candidates.isNotEmpty() -> HotspotSnapshot(candidates,confirmed=names!=null)
                 names != null -> waiting("Android видит Portable hotspot, но безопасный локальный адрес IPv4 пока недоступен. Подключите слушателя к этой точке.")
                 else -> waiting("Android не передал данные о раздаче. Проверяю локальные адреса Wi-Fi. Проверьте Portable hotspot на телефоне ведущего.")
             }

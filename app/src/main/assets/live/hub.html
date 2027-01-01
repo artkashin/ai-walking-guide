@@ -15,8 +15,9 @@ header{font-weight:650;font-size:14px}button,select{font:inherit;color:inherit}b
 #stop.walk{background:#843425}#pair{margin:18px 0}#banner{padding:18px;border-radius:20px;background:#eee8d8;margin-bottom:12px}
 #banner[data-on=yes]{background:#dfefdf}#headline{display:block;font-size:19px;line-height:1.28;margin-bottom:6px;overflow-wrap:anywhere}
 #preview{max-width:100%;max-height:24vh;border-radius:14px;margin-top:12px}#places p{display:flex;justify-content:space-between;gap:12px}
-#places span{white-space:nowrap}#last{overflow-wrap:anywhere}input{width:24px;height:24px;accent-color:#104c40}
-select{margin:8px 0;width:100%;padding:12px;border-radius:12px;background:#fffdf6;border:1px solid #aebaae}
+#places span{white-space:nowrap}#last{overflow-wrap:anywhere}
+summary{cursor:pointer;padding:15px 0;font-weight:600}
+details>div{display:flex;justify-content:space-between;padding:7px 0;gap:12px}
 #share{margin:10px 0 2px}#share button{padding:7px 12px;border-radius:14px;background:#e6ede1;font-weight:600}
 #share button#groupStop{color:#843425;background:#f8e4d8}
 #groupControls{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
@@ -30,8 +31,8 @@ select{margin:8px 0;width:100%;padding:12px;border-radius:12px;background:#fffdf
 <section id="walk" hidden>
 <div><strong>Автогид</strong><span id="tour"></span></div>
 <button id="skipLocal" hidden onclick="Walk.skipLocal()">Пропустить рассказ и включить микрофон</button>
-<aside id="share">
-<button id="groupStart" onclick="Walk.groupAction('Start')">Слушать группой</button>
+<aside id="share" hidden>
+<button id="groupStart" hidden onclick="Walk.groupAction('Start')">Слушать группой</button>
 <small id="groupHint" role="status"></small>
 <div id="groupControls" hidden>
 <button onclick="Walk.groupAction('Invite')">QR и ссылка</button>
@@ -39,33 +40,22 @@ select{margin:8px 0;width:100%;padding:12px;border-radius:12px;background:#fffdf
 <button id="groupPause" onclick="Walk.groupAction('Pause')">Приватный разговор</button>
 <button id="groupStop" onclick="Walk.groupAction('Stop')">Остановить эфир</button>
 </div></aside>
-<div><strong>Очки M02S</strong><span id="glasses"></span></div>
-<div><strong>GPS</strong><span id="gps"></span></div>
-<div><strong>Интернет</strong><span id="net"></span></div>
-<div><strong>Карточки</strong><span id="db"></span></div>
-<div><strong>OpenStreetMap</strong><span id="map"></span></div>
+<div id="glassesRow" hidden><strong>Очки M02S</strong><span id="glasses"></span></div>
 <img hidden id="preview" alt="Свежий кадр M02S"><small id="age"></small>
 <p id="last"></p><small id="action"></small>
 <h2>Рядом</h2><p id="local"></p><article id="places"></article>
 <small>© OpenStreetMap contributors · карта Оденсе. Место рядом может быть вне кадра.</small>
-<p class="note">Модель может получать звук, координаты, карточки и снимки. Расходуется лимит ChatGPT.</p>
+<details><summary>Подробности</summary>
+<div><strong>GPS</strong><span id="gps"></span></div>
+<div><strong>Интернет</strong><span id="net"></span></div>
+<div><strong>Карточки</strong><span id="db"></span></div>
+<div><strong>OpenStreetMap</strong><span id="map"></span></div>
+<p class="note">Модель может получать звук, координаты, карточки и снимки. Расходуется лимит ChatGPT.</p></details>
 </section>
 <section id="devices" hidden>
 <p>Гид ищет выбранную пару или единственные сопряжённые M02S. Связь проверяется без съёмки.</p>
 <button id="pair" onclick="Walk.pair()">Выбрать мои очки</button>
 <small>Выберите устройство один раз, если оно ещё не сопряжено или у вас несколько пар. При следующей прогулке подключение произойдёт автоматически.</small>
-</section>
-<section id="options" hidden>
-<strong>Голос</strong>
-<select id="model" aria-label="Голос"><option value="AUTO">Автоматически</option><option value="REALTIME">Realtime 2.1</option><option value="LIVE">GPT Live 1.2</option><option value="TURNS">ChatGPT · «Окей, Лайв»</option><option value="LOCAL">Только локальная карта и база</option></select>
-<small>В автоматическом режиме первым запускается Realtime. Если сервис не поддерживает выбранный режим, гид пробует Live и затем вопросы по очереди через ChatGPT. Ключ API не используется.</small>
-<label>Рассказывать о местах без вопроса<input id="stories" type="checkbox"></label>
-<label>GPS телефона<input id="useGps" type="checkbox"></label>
-<label>Местные карточки<input id="useLocal" type="checkbox"></label>
-<label>Карта Оденсе<input id="useMap" type="checkbox"></label>
-<label>Автофото с моих M02S<input id="photos" type="checkbox"></label>
-<p class="note">Кадр примерно раз в 15 секунд при доступном голосовом канале. Очки могут сохранять снимки. Live получает кадры по видеоканалу. Realtime получает отдельные фото.</p>
-<p class="note">Координаты и карточки могут содержать личные данные. Для работы по подписке требуется вход в ChatGPT. Доступность голосовых моделей и их тарификация зависят от сервиса.</p>
 </section>
 <div id="bar"><button id="stop" onclick="leave()">Завершить прогулку</button></div>
 <audio autoplay id="audio"></audio>
@@ -77,24 +67,19 @@ const text=(id,t)=>{if(by(id).textContent!==t)by(id).textContent=t};
 let active=null, closed=false, devices=false, start=Date.now(), photos=0, frameTimer;
 function leave(){closePeer();closed=true;Walk.stop()}
 function init(d){
-  devices=d.devices;
-  by('share').hidden=d.model==='LOCAL';
-  by('options').hidden=!d.setup;
+  devices=!!d.devices;
+  by('share').hidden=!d.group || devices || d.model==='LOCAL';
+  by('glassesRow').hidden=!d.photos || devices || d.model==='LOCAL';
   by('devices').hidden=!devices;
-  by('walk').hidden=d.setup||devices;
-  if(d.setup||devices){
-    text('title',devices?'Мои очки':'Настройки гида');
+  by('walk').hidden=devices;
+  if(devices){
+    text('title','Очки M02S');
     text('stop','Готово');
-    text('headline',devices?'Проверяю связь…':'Выбор сохранится автоматически');
-    text('hint',devices?'':'Настройки применяются со следующей прогулки.');
+    text('headline','Проверяю связь…');
   }else{
     by('stop').className='walk';
     setInterval(()=>{const n=Math.floor((Date.now()-start)/1000);text('time',Math.floor(n/60)+' мин '+n%60+' с')},1000);
   }
-  for(const [id,key] of Object.entries({stories:'stories',useGps:'gps',useLocal:'local',useMap:'map',photos:'photos'})){
-    by(id).checked=d[key];by(id).onchange=()=>Walk.save(key,String(by(id).checked));
-  }
-  by('model').value=d.model;by('model').onchange=()=>Walk.save('model',by('model').value);
 }
 function state(d){
   by('banner').dataset.on=(devices?d.linked:d.ready)?'yes':'no';
@@ -267,9 +252,9 @@ async function storyPulse(s,d){
 }
 // A new reply, peer, private pause or native player changes the server epoch.
 let groupTap=null, groupConfig=null;
-function groupStatus(mode,message){
+function groupStatus(mode,message,waiting=false){
   text('groupHint',message);
-  by('groupStart').hidden=!!mode;
+  by('groupStart').hidden=!!mode || waiting;
   by('groupControls').hidden=!mode;
   text('groupPause',mode==='private'?'Вернуться к группе':'Приватный разговор');
   by('groupVoice').hidden=mode==='private';

@@ -20,7 +20,7 @@ const {chromium}=require('playwright');
       groupAction(name){window.lastAction=name},
       groupFailure(){throw Error('audio tap failed')},
       groupFrame(id,epoch,data){audioFrames.push([id,epoch,atob(data).length])},
-      save(k,v){window.saved=[k,v]},stop(){},pair(){window.paired=true},
+      stop(){},pair(){window.paired=true},
       connected(id){window.connectedId=id},
       story(id,ticket,result){window.ack=[id,ticket,result];acks.push(ack)},remember(){},lost(id,reason){drops.push([id,reason])},
       tool(id,call,name){window.called=name;emit('result',{id,call,output:{title:'Museum'}})},
@@ -68,6 +68,14 @@ const {chromium}=require('playwright');
   });
   assert.match(await p.innerText('#places'),/Odense Slot/);
   if(process.env.HUB_FAKE)await p.screenshot({path:'../hub-screen.png'});
+  assert(await p.isHidden('#share'));
+  assert(await p.isHidden('#glassesRow'));
+  assert(await p.isHidden('#gps'));
+  await p.evaluate(()=>{emit('init',{group:true,photos:true});groupStatus('','Жду Wi-Fi',true)});
+  assert(await p.isVisible('#glassesRow'));
+  assert(await p.isVisible('#groupHint'));
+  assert(await p.isHidden('#groupStart'));
+  await p.evaluate(()=>groupStatus('','Подтвердите сеть'));
   await p.click('#groupStart');
   assert.equal(await p.evaluate(()=>lastAction),'Start');
   await p.evaluate(()=>emit('open',{id:1,live:false}));
@@ -196,9 +204,6 @@ const {chromium}=require('playwright');
     await p.waitForFunction(()=>messages.some(m=>m.delegation_id==='x'));
     await p.evaluate(()=>emit('close'));
   }
-  await p.evaluate(()=>emit('init',{setup:true,photos:true,gps:true,model:'AUTO'}));
-  await p.uncheck('#photos');
-  assert.deepEqual(await p.evaluate(()=>saved),['photos','false']);
   await p.evaluate(()=>emit('init',{devices:true}));
   await p.click('#pair');
   assert(await p.evaluate(()=>window.paired));
