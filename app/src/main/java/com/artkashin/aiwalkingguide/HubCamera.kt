@@ -22,7 +22,7 @@ internal class HubCamera(private val host: android.content.Context, private val 
     private fun now() = SystemClock.elapsedRealtime()
     fun fresh() = last?.takeIf { ready && canShoot && now()-it.takenAt in 0..12000L }
 
-    private fun forgetFrame() {
+    fun forgetFrame() {
         if (last!=null) { last=null; frame(null) }
     }
     fun stop(message: String) {

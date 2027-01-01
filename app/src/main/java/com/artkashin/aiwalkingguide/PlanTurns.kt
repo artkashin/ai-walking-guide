@@ -18,7 +18,8 @@ internal class PlanTurns(
     private val take: (() -> Unit)?,
     private val update: (String, Boolean, String, String, Shot?) -> Unit,
     private val surroundings: (() -> Shot?)? = null,
-    private val context: (() -> JSONObject)? = null
+    private val context: (() -> JSONObject)? = null,
+    private val group: com.artkashin.aiwalkingguide.group.GroupHost? = null
 ) {
     class Shot(val jpeg: String, val takenAt: Long, val scene: JSONObject)
     private var waiting: CompletableDeferred<Shot>? = null
@@ -66,7 +67,8 @@ internal class PlanTurns(
                 previous = question + " — " + answer
                 show("Озвучиваю на телефоне…")
                 val files = guide.preparePlanSpeech(answer)
-                for (file in files) {
+                if (group!=null) playHubStory(files,{ !closed && allowed() },{},{},group)
+                else for (file in files) {
                     ensureActive()
                     if (!allowed()) return@launch
                     play(file)

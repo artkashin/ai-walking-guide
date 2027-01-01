@@ -68,7 +68,25 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             }
         }
     }) }
-    private val voice: HubVoice by lazy { HubVoice(app,scope,guide,model,camera,scene,mcp,::send) }
+    private fun thermal()=if(Build.VERSION.SDK_INT>=29) app.getSystemService(PowerManager::class.java).currentThermalStatus else 0
+    private val group: com.artkashin.aiwalkingguide.group.GroupHost by lazy {
+        com.artkashin.aiwalkingguide.group.GroupHost(app,scope,{screen},
+            evaluate={ if(loaded && !ended && !rendererGone) page.evaluateJavascript(it,null) },
+            allowed={ running && visible && !ended && !devices && !setup && model!=GuideVoice.LOCAL },
+            hot={thermal()>=3},prepareGroup={voice.freshConversation()},
+            endPrivateCall={voice.freshConversation()},notifyChange={ if(running) updateNotification() },walk=true)
+    }
+    private val voice: HubVoice by lazy { HubVoice(app,scope,guide,model,camera,scene,mcp,group,::send) }
+    val broadcasting get()=group.enabled
+    fun stopGroup()=group.stop()
+    private fun updateNotification() {
+        service?.update(listOfNotNull(
+            group.notice.takeIf { it.isNotBlank() },
+            if(micEnabled) (if(voice.ready) "Голос" else "Голос ждёт связи") else null,
+            if(locating) "GPS" else null,
+            if(bluetoothEnabled) (if(!camera.ready) "Поиск M02S" else if(voice.canSee && network.online(false)) "Автофото M02S" else "M02S") else null
+        ).joinToString(" · ").ifEmpty { "Локальный гид" })
+    }
     private lateinit var page: WebView
     private val token=Any()
     private var acquired=false
@@ -129,6 +147,8 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             override fun shouldInterceptRequest(view: WebView,request: WebResourceRequest): WebResourceResponse {
                 if(request.isForMainFrame && request.method=="GET" && request.url.toString()=="$origin/hub.html")
                     return WebResourceResponse("text/html","UTF-8",200,"OK",mapOf("Cache-Control" to "no-store"),app.assets.open("live/hub.html"))
+                if(!request.isForMainFrame && request.method=="GET" && request.url.toString()=="$origin/group-processor.js")
+                    return WebResourceResponse("application/javascript","UTF-8",app.assets.open("live/group-processor.js"))
                 return WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),java.io.ByteArrayInputStream(byteArrayOf()))
             }
             override fun onPageFinished(view: WebView,url: String) {
@@ -210,7 +230,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
     @SuppressLint("MissingPermission")
     private fun tick() {
         if(!running || (!visible && service==null)) return
-        val hot=if(Build.VERSION.SDK_INT>=29) app.getSystemService(PowerManager::class.java).currentThermalStatus else 0
+        val hot=thermal()
         val online=!devices && network.online(false)
         if(!devices) {
             val now=SystemClock.elapsedRealtime()
@@ -238,11 +258,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
         val status=JSONObject().put("glasses",camera.label).put("paired",WalkCamera.remembered(app))
             .put("linked",camera.ready)
         if(!devices) {
-            service?.update(listOfNotNull(
-                if(micEnabled) (if(voice.ready) "Голос" else "Голос ждёт связи") else null,
-                if(locating) "GPS" else null,
-                if(bluetoothEnabled) (if(!camera.ready) "Поиск M02S" else if(voice.canSee && online) "Автофото M02S" else "M02S") else null
-            ).joinToString(" · ").ifEmpty { "Локальный гид" })
+            updateNotification()
             val data=scene.snapshot()
             status.put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
                 .put("localPlaying",voice.localPlaying).put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
@@ -270,6 +286,12 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
                 else -> "Связь потеряна"
             },permanent=code=="rejected")
         }
+        @JavascriptInterface fun groupAction(action:String)=ui {
+            if(visible && running && !devices && action in setOf("Start","Invite","Voice","Pause","Stop"))
+                group.action(action)
+        }
+        @JavascriptInterface fun groupFrame(id:Int,epoch:Int,data:String)=group.frame(id,epoch,data)
+        @JavascriptInterface fun groupFailure(epoch:Int)=ui { group.failure(epoch) }
         @JavascriptInterface fun skipLocal()=ui { if(running && !devices) voice.skipLocal() }
         @JavascriptInterface fun story(id:Int,ticket:Int,result:String)=ui {
             if(running && !devices) voice.storyResult(id,ticket,result)
@@ -283,15 +305,17 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
         if(screen!==host || ended) return
         visible=true
         startIfReady()
+        if(running && !devices) group.hostResumed()
         if(running) tick()
     }
     fun pause(host: GuideHubActivity) {
-        if(screen===host) visible=false
+        if(screen===host) { visible=false; if(running && !devices) group.hostPaused() }
     }
     fun stopWindow(host: GuideHubActivity) {
         if(screen===host && (host.isFinishing || (running && app.walk!==this))) end()
     }
     private fun removeWindow() {
+        if(running && !devices) group.windowRemoved()
         (page.parent as? android.view.ViewGroup)?.removeView(page)
         webContext.baseContext=app
         screen=null
@@ -307,6 +331,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
         if(running) {
             running=false
             if(!devices) {
+                group.stop()
                 network.stop()
                 voice.stop("")
                 scene.stop()

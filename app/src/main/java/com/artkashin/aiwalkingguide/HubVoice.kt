@@ -11,7 +11,8 @@ import org.json.JSONObject
 internal class HubVoice(
     private val context: Context, private val scope: CoroutineScope, private val guide: TourController,
     preference: GuideVoice, private val camera: HubCamera, private val surroundings: HubScene,
-    private val tools: GuideTools, private val send: (String,JSONObject) -> Unit
+    private val tools: GuideTools, private val group: com.artkashin.aiwalkingguide.group.GroupHost,
+    private val send: (String,JSONObject) -> Unit
 ) {
     private val tour=HubTour()
     private var narration: Job?=null
@@ -64,7 +65,15 @@ internal class HubVoice(
     private fun valid(ticket: Int)=ticket==id && link.busy && usable && authorized()
     private fun post(event: String,data: JSONObject=JSONObject())=send(event,data.put("id",id))
 
+    fun freshConversation() {
+        lastAnswer=""
+        narration?.cancel()
+        stop("Начинаю новый разговор")
+        camera.forgetFrame()
+    }
+
     private fun closePeer() {
+        group.attach(0)
         waitingForWake=false
         // The next service tick can read the same card locally after a disconnect.
         remoteTicket=null
@@ -144,7 +153,7 @@ internal class HubVoice(
                 label=state
                 if(answer.isNotEmpty()) post("reply",JSONObject().put("text",answer))
                 if(done && valid(ticket)) listen(ticket)
-            },surroundings=camera::fresh,context=surroundings::snapshot)
+            },surroundings=camera::fresh,context=surroundings::snapshot,group=group)
         turns=session
         link.connected(ticket,now())
         listen(ticket)
@@ -245,7 +254,7 @@ internal class HubVoice(
                         started=true
                         tour.finish(ticket,now(),true,surroundings.position(now()))
                         post("reply",JSONObject().put("text",text))
-                    })
+                    },group=group)
             } catch(_:TimeoutCancellationException) { failure=true }
             catch(e:CancellationException) { throw e }
             catch(_:Exception) { failure=true }
@@ -293,6 +302,7 @@ internal class HubVoice(
     }
     fun connected(ticket: Int, video: Boolean) {
         if(!valid(ticket) || !link.connected(ticket,now())) return
+        group.attach(ticket)
         images=video
         label="$name · слушаю"
         publish(true)

@@ -8,12 +8,18 @@ const {chromium}=require('playwright');
   const p=await browser.newPage({viewport:{width:360,height:740}});
   const failures=[];p.setDefaultTimeout(11000);
   p.on('pageerror',e=>failures.push(e.message));
-  await p.route('**/*',r=>r.fulfill({path:'app/src/main/assets/live/hub.html',contentType:'text/html'}));
+  await p.route('**/*',r=>r.request().url().endsWith('/group-processor.js')
+    ?r.fulfill({path:'app/src/main/assets/live/group-processor.js',contentType:'application/javascript'})
+    :r.fulfill({path:'app/src/main/assets/live/hub.html',contentType:'text/html'}));
   await p.addInitScript(fake=>{
     window.messages=[];window.drops=[];window.acks=[];
     window.emit=(name,obj={})=>hub(name,JSON.stringify(obj));
     window.deliver=o=>remote.send(JSON.stringify(o));
+    window.audioFrames=[];
     window.Walk={
+      groupAction(name){window.lastAction=name},
+      groupFailure(){throw Error('audio tap failed')},
+      groupFrame(id,epoch,data){audioFrames.push([id,epoch,atob(data).length])},
       save(k,v){window.saved=[k,v]},stop(){},pair(){window.paired=true},
       connected(id){window.connectedId=id},
       story(id,ticket,result){window.ack=[id,ticket,result];acks.push(ack)},remember(){},lost(id,reason){drops.push([id,reason])},
@@ -62,6 +68,8 @@ const {chromium}=require('playwright');
   });
   assert.match(await p.innerText('#places'),/Odense Slot/);
   if(process.env.HUB_FAKE)await p.screenshot({path:'../hub-screen.png'});
+  await p.click('#groupStart');
+  assert.equal(await p.evaluate(()=>lastAction),'Start');
   await p.evaluate(()=>emit('open',{id:1,live:false}));
   await p.waitForFunction(()=>window.connectedId===1);
   await p.evaluate(()=>{
@@ -133,6 +141,30 @@ const {chromium}=require('playwright');
   await p.waitForFunction(()=>window.ack?.[2]==='silent');
   assert.deepEqual(await p.evaluate(()=>ack),[1,11,'silent']);
   assert.equal(await p.evaluate(()=>messages.filter(m=>m.response?.instructions?.includes('Автоэкскурсия')).length),2);
+  await p.evaluate(async()=>{
+    if(groupTap)throw Error('unexpected solo audio tap');
+    window.ctx=new AudioContext();
+    await ctx.resume();
+    const source=ctx.createOscillator(),sink=ctx.createMediaStreamDestination();
+    source.connect(sink); source.start();
+    by('audio').srcObject=sink.stream;
+    groupStatus('guide','Группа · 2/10');
+    groupMode(1,21,'guide');
+  });
+  await p.waitForFunction(()=>audioFrames.some(([id,e,len])=>id===1 && e===21 && len>52));
+  assert.equal(await p.evaluate(()=>!!groupTap.sources[1]),false);
+  await p.evaluate(()=>groupMode(1,22,'mixed'));
+  await p.waitForFunction(()=>audioFrames.some(([id,e])=>id===1 && e===22));
+  assert.equal(await p.evaluate(()=>!!groupTap.sources[1]),true);
+  await p.evaluate(()=>{
+    groupMode(0,23,'private');groupStatus('private','Приватно');
+    window.countAtPause=audioFrames.length;
+  });
+  await p.waitForTimeout(300);
+  assert(await p.isHidden('#groupVoice'));
+  assert(await p.evaluate(()=>!groupTap && countAtPause===audioFrames.length));
+  await p.evaluate(()=>groupMode(1,24,'guide'));
+  await p.waitForFunction(()=>audioFrames.some(([id,e])=>id===1 && e===24));
   await p.evaluate(()=>{window.old=active;lost(old,'network');emit('open',{id:2,live:false})});
   await p.waitForFunction(()=>window.connectedId===2);
   await p.evaluate(()=>{
@@ -148,12 +180,13 @@ const {chromium}=require('playwright');
     await p.waitForFunction(()=>window.connectedId===3);
     await p.evaluate(()=>emit('arrive',{...arrival,id:3,ticket:13}));
     await p.waitForFunction(()=>messages.some(m=>m.type==='session.commentary.append' && m.content?.includes('Автоэкскурсия')));
-    await p.evaluate(()=>{testGain.gain.value=0.15});
+    await p.evaluate(()=>{groupMode(3,25,'guide'); testGain.gain.value=0.15});
     await p.waitForFunction(()=>{
       emit('storyPulse',{id:3,ticket:13});
       return window.ack?.[1]===13 && window.ack[2]==='heard';
     },null,{polling:200});
-    await p.evaluate(()=>{testGain.gain.value=0});
+    await p.waitForFunction(()=>audioFrames.some(([id,e,len])=>id===3 && e===25 && len>52));
+    await p.evaluate(()=>{groupMode(0,26,'');testGain.gain.value=0});
     await p.evaluate(()=>emit('frame',{id:3,age:20,jpeg,scene:{}}));
     await p.waitForFunction(()=>!!active.track);
     await p.evaluate(()=>emit('clear',{id:3}));
@@ -170,6 +203,6 @@ const {chromium}=require('playwright');
   await p.click('#pair');
   assert(await p.evaluate(()=>window.paired));
   assert.deepEqual(failures,[]);
-  console.log('PASS: GPS-only narration, busy-loop regression, local voice handoff, peer resume, audio confirmation, hub membership, tools, image invalidation, new generation, preferences and device page.');
+  console.log('PASS: group PCM, explicit mic, private pause, fresh peer, GPS-only narration, busy-loop regression, local voice handoff, peer resume, audio confirmation, hub membership, tools, image invalidation, new generation, preferences and device page.');
  } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

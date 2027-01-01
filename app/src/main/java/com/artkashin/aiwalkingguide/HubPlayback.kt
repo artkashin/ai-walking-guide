@@ -11,13 +11,15 @@ internal suspend fun playHubStory(
     files:List<File>,
     canStart:()->Boolean,
     beforeStart:()->Unit,
-    onProgress:()->Unit
+    onProgress:()->Unit,
+    group:com.artkashin.aiwalkingguide.group.GroupHost?=null
 ) {
     check(files.isNotEmpty())
     var confirmed=false
     for(file in files) {
         currentCoroutineContext().ensureActive()
         val player=MediaPlayer()
+        var detach:(()->Unit)?=null
         try {
             val prepared=CompletableDeferred<Unit>()
             val finished=CompletableDeferred<Unit>()
@@ -40,6 +42,7 @@ internal suspend fun playHubStory(
                 beforeStart()
             }
             player.start()
+            detach=group?.startStory(file) { player.currentPosition }
             withTimeout(8000) {
                 while(!finished.isCompleted && player.currentPosition<100) delay(50)
             }
@@ -50,6 +53,7 @@ internal suspend fun playHubStory(
             }
             withTimeout(player.duration.coerceAtLeast(1000).toLong()+8000) { finished.await() }
         } finally {
+            detach?.invoke()
             player.release()
         }
     }

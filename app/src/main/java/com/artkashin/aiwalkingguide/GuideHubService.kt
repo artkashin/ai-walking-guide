@@ -15,6 +15,7 @@ class GuideHubService : Service() {
         private const val CHANNEL="guide-walk"
         private const val ID=57
         private const val START="walk.start"
+        private const val STOP_GROUP="walk.stop.group"
         private const val STOP="walk.stop"
         fun command(ctx: Context, ticket: String, action: String=START) =
             Intent(ctx,GuideHubService::class.java).setAction(action)
@@ -48,6 +49,10 @@ class GuideHubService : Service() {
             .setSmallIcon(R.drawable.ic_guide).setContentIntent(open)
             .setOnlyAlertOnce(true).setOngoing(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .apply {
+                if(session.broadcasting) addAction(0,"Остановить эфир",
+                    PendingIntent.getService(this@GuideHubService,ID,command(this@GuideHubService,session.ticket,STOP_GROUP),flags))
+            }
             .addAction(0,"Завершить прогулку",stop).build()
     }
 
@@ -72,6 +77,7 @@ class GuideHubService : Service() {
             return START_NOT_STICKY
         }
         if(intent?.action==STOP) session.end()
+        else if(intent?.action==STOP_GROUP) session.stopGroup()
         else if(intent?.action==START && walk==null) {
             walk=session
             try {
