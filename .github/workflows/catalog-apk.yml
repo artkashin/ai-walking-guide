@@ -6,7 +6,7 @@ on:
 # Deliberate opt-in only. A new review must pin the next source commit here.
 # Never sign the moving branch tip or an APK supplied by a PR.
 env:
-  SOURCE: 4c4fd57f3fca0c87ce2806c157f00e125a022d74
+  SOURCE: ae9a04503c83f9d4ba73ca9fe4c8ddbdd301d73c
   BASE: e733fa4b4d8c3469b1236c2ab14e9212a1ab276c
   CERT: 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116
 permissions:
@@ -29,7 +29,7 @@ jobs:
   speech:
     permissions:
       contents: read
-    if: github.event.before == '4c4fd57f3fca0c87ce2806c157f00e125a022d74'
+    if: github.event.before == 'ae9a04503c83f9d4ba73ca9fe4c8ddbdd301d73c'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -59,7 +59,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.artkashin.aiwalkingguide.HubPlaybackTest
+          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.artkashin.aiwalkingguide.HubPlaybackTest,com.artkashin.aiwalkingguide.GuideHomeTest#oneStartAndOneSettingsEntry,com.artkashin.aiwalkingguide.GuideHomeTest#groupIsOptInAndGlassesUseSavedChoice
 
       - name: Confirm the player test ran
         run: |
@@ -68,13 +68,16 @@ jobs:
           suites=[ET.parse(f).getroot() for f in glob.glob('app/build/outputs/androidTest-results/connected/**/*.xml',recursive=True)]
           cases=[c for r in suites for c in r.iter('testcase') if c.get('classname','').endswith('.HubPlaybackTest')]
           assert len(cases)>=2 and all(c.find('skipped') is None and c.find('failure') is None and c.find('error') is None for c in cases)
+          home={c.get('name') for r in suites for c in r.iter('testcase') if c.get('classname','').endswith('.GuideHomeTest') and c.find('skipped') is None}
+          assert {'oneStartAndOneSettingsEntry','groupIsOptInAndGlassesUseSavedChoice'} <= home
+          print("PASS: one start button and saved glasses and group settings")
           print("PASS: Android playback after repeated busy events and two group listeners on the native fallback")
           PY
   phone:
     permissions:
       actions: read
       contents: read
-    if: github.event.before == '4c4fd57f3fca0c87ce2806c157f00e125a022d74'
+    if: github.event.before == 'ae9a04503c83f9d4ba73ca9fe4c8ddbdd301d73c'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -104,13 +107,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53159942998
+          run-id: 53190779902
           name: signed-update
           path: reference
       - name: Reuse the pinned offline speech model from the previous release
         run: |
-          echo 'f471abf232b0b96a1ad4288dbc076ac2128f3d25e4dd68b4afee352c84a25ec8  reference/AI-Walking-Guide-Hub-220981017.apk' | sha256sum -c
-          unzip -p reference/AI-Walking-Guide-Hub-220981017.apk assets/live-ru.zip > app/src/main/assets/live-ru.zip
+          echo '04634233f930665bab9be6ff1585a5ca89c1d8edba5c0f80972c2095a3e26476  reference/AI-Walking-Guide-Hub-220996300.apk' | sha256sum -c
+          unzip -p reference/AI-Walking-Guide-Hub-220996300.apk assets/live-ru.zip > app/src/main/assets/live-ru.zip
           bash live/prepare_voice.sh
       - name: Build the normal release from the reviewed revision
         run: |
@@ -162,7 +165,7 @@ jobs:
           test "$(git hash-object scripts/sign-apk.sh)" = 9561fe2947d92056309ddae642b24ae62bd9ec85
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging input/candidate.apk > badging.txt
-          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='220996300'" badging.txt
+          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='221003488'" badging.txt
           grep -Fx "application-label:'AI Walking Guide'" badging.txt
           if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
           "$tools/zipalign" -c -P 16 4 input/candidate.apk
@@ -174,7 +177,7 @@ jobs:
         run: |
           grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" input/CERTIFICATE.txt
           mkdir package
-          mv input/candidate.apk package/AI-Walking-Guide-Hub-220996300.apk
+          mv input/candidate.apk package/AI-Walking-Guide-Hub-221003488.apk
           cd package
           sha256sum *.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -185,7 +188,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
-          path: package/AI-Walking-Guide-Hub-220996300.apk
+          path: package/AI-Walking-Guide-Hub-221003488.apk
           archive: false
           if-no-files-found: error
           retention-days: 90
@@ -203,7 +206,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53159942998
+          run-id: 53190779902
           name: signed-update
           path: before
       - uses: actions/download-artifact@v4
@@ -216,7 +219,7 @@ jobs:
           (cd after && sha256sum -c SHA256SUMS)
           mv before/AI-Walking-Guide-*.apk previous.apk
           mv after/AI-Walking-Guide-*.apk next.apk
-          echo 'f471abf232b0b96a1ad4288dbc076ac2128f3d25e4dd68b4afee352c84a25ec8  previous.apk' | sha256sum -c
+          echo '04634233f930665bab9be6ff1585a5ca89c1d8edba5c0f80972c2095a3e26476  previous.apk' | sha256sum -c
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
@@ -227,3 +230,12 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: bash scripts/check-apk-update.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-ui
+          path: |
+            home.png
+            settings.png
+          retention-days: 2
