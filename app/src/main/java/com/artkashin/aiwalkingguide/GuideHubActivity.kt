@@ -245,7 +245,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
             ).joinToString(" · ").ifEmpty { "Локальный гид" })
             val data=scene.snapshot()
             status.put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
-                .put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
+                .put("localPlaying",voice.localPlaying).put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
                 .put("online",online).put("hasFrame",camera.fresh()!=null)
         }
         if(status.toString()!=lastState) { lastState=status.toString(); send("state",status) }
@@ -270,6 +270,7 @@ internal class HubRuntime(private val app: GuideApp, private val setup: Boolean,
                 else -> "Связь потеряна"
             },permanent=code=="rejected")
         }
+        @JavascriptInterface fun skipLocal()=ui { if(running && !devices) voice.skipLocal() }
         @JavascriptInterface fun story(id:Int,ticket:Int,result:String)=ui {
             if(running && !devices) voice.storyResult(id,ticket,result)
         }

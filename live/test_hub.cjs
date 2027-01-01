@@ -10,13 +10,13 @@ const {chromium}=require('playwright');
   p.on('pageerror',e=>failures.push(e.message));
   await p.route('**/*',r=>r.fulfill({path:'app/src/main/assets/live/hub.html',contentType:'text/html'}));
   await p.addInitScript(fake=>{
-    window.messages=[];window.drops=[];
+    window.messages=[];window.drops=[];window.acks=[];
     window.emit=(name,obj={})=>hub(name,JSON.stringify(obj));
     window.deliver=o=>remote.send(JSON.stringify(o));
     window.Walk={
       save(k,v){window.saved=[k,v]},stop(){},pair(){window.paired=true},
       connected(id){window.connectedId=id},
-      story(id,ticket,result){window.ack=[id,ticket,result]},remember(){},lost(id,reason){drops.push([id,reason])},
+      story(id,ticket,result){window.ack=[id,ticket,result];acks.push(ack)},remember(){},lost(id,reason){drops.push([id,reason])},
       tool(id,call,name){window.called=name;emit('result',{id,call,output:{title:'Museum'}})},
       async offer(id,sdp){
         const created={type:id===3?'session.started':'session.created'};
@@ -98,21 +98,41 @@ const {chromium}=require('playwright');
   });
   await p.waitForFunction(()=>window.ack?.[2]==='busy');
   assert.deepEqual(await p.evaluate(()=>ack),[1,10,'busy']);
-  await p.evaluate(()=>{
+  // Keep the reservation through VAD chatter. Busy isn't a terminal result.
+  await p.evaluate(async()=>{
+    for(let n=0;n<12;n++){
+      peerEvent(active,{type:'input_audio_buffer.speech_started'});
+      await storyPulse(active,{ticket:10});
+    }
+    if(active.story?.ticket!==10 || acks.length!==1)throw Error('arrival was discarded');
+    emit('withdraw',{id:1,ticket:10});
+    emit('localBegin',{id:1,ticket:10});
+    peerEvent(active,{type:'input_audio_buffer.speech_started'});
+    peerEvent(active,{type:'input_audio_buffer.speech_stopped'});
+    peerEvent(active,{type:'output_audio_buffer.started'});
+    emit('localEnd',{id:1,ticket:9});
+    if(active.mic.getAudioTracks()[0].enabled || !by('audio').muted || acks.length!==1)
+      throw Error('fallback interrupted');
+    emit('localEnd',{id:1,ticket:10});
+    if(!active.mic.getAudioTracks()[0].enabled || by('audio').muted)throw Error('peer did not resume');
     emit('arrive',{...arrival,ticket:11});
   });
+  await p.waitForFunction(()=>window.ack?.[1]===11);
   assert.deepEqual(await p.evaluate(()=>ack),[1,11,'busy']);
-  await p.evaluate(()=>{
-    active.speaking=false;active.quietAfter=0;
-    emit('arrive',{...arrival,ticket:12});
-  });
-  await p.waitForFunction(()=>active.story?.baseline!==undefined);
-  await p.evaluate(()=>{
-    active.story.at-=13000;
-    emit('storyPulse',{id:1,ticket:12});
+  await p.evaluate(async()=>{
+    const s=active;
+    for(let n=0;n<14;n++)await storyPulse(s,{ticket:11});
+    if(s.story.ticket!==11 || s.story.sent || acks.length!==2)throw Error('latched playing flag retried');
+    peerEvent(s,{type:'output_audio_buffer.stopped'});
+    s.quietAfter=0;
+    await storyPulse(s,{ticket:11});
+    await storyPulse(s,{ticket:11});
+    if(!s.story.sent)throw Error('same reservation did not resume');
+    deliver({type:'response.done',response:{status:'failed'}});
   });
   await p.waitForFunction(()=>window.ack?.[2]==='silent');
-  assert.deepEqual(await p.evaluate(()=>ack),[1,12,'silent']);
+  assert.deepEqual(await p.evaluate(()=>ack),[1,11,'silent']);
+  assert.equal(await p.evaluate(()=>messages.filter(m=>m.response?.instructions?.includes('Автоэкскурсия')).length),2);
   await p.evaluate(()=>{window.old=active;lost(old,'network');emit('open',{id:2,live:false})});
   await p.waitForFunction(()=>window.connectedId===2);
   await p.evaluate(()=>{
@@ -150,6 +170,6 @@ const {chromium}=require('playwright');
   await p.click('#pair');
   assert(await p.evaluate(()=>window.paired));
   assert.deepEqual(failures,[]);
-  console.log('PASS: GPS-only narration, speech priority, silent response fallback, audio confirmation, hub membership, tools, image invalidation, new generation, preferences and device page.');
+  console.log('PASS: GPS-only narration, busy-loop regression, local voice handoff, peer resume, audio confirmation, hub membership, tools, image invalidation, new generation, preferences and device page.');
  } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

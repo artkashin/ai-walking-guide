@@ -17,7 +17,11 @@ internal class HubVoice(
     private var narration: Job?=null
     private var waitingForWake=false
     private var remoteTicket:Int?=null
-    private var localTicket:Int?=null
+    private var playingLocal=false
+    val localPlaying get()=playingLocal
+    fun skipLocal() {
+        if(playingLocal) narration?.cancel()
+    }
     private val startedAt=SystemClock.elapsedRealtime()
     var tourStatus=""
         private set
@@ -62,7 +66,7 @@ internal class HubVoice(
 
     private fun closePeer() {
         waitingForWake=false
-        remoteTicket?.let { tour.finish(it,now(),false,null,"Восстанавливаю связь") }
+        // The next service tick can read the same card locally after a disconnect.
         remoteTicket=null
         request?.cancel()
         request=null
@@ -168,7 +172,7 @@ internal class HubVoice(
         val paused=!enabled || hot || state.replay || state.questionBusy || state.voice.enabled ||
             voice==GuideVoice.LOCAL
         val pending=tour.pending
-        if(pending!=null && (paused || !tour.near(fix,time) || time-pending.started>20000)) {
+        if(pending!=null && (paused || !tour.near(fix,time))) {
             if(remoteTicket!=null) post("withdraw",JSONObject().put("ticket",pending.ticket))
             remoteTicket=null
             tour.finish(pending.ticket,time,false,null,"Проверяю место заново")
@@ -179,9 +183,13 @@ internal class HubVoice(
             tourStatus=if(!enabled || voice==GuideVoice.LOCAL) "Авторассказы выключены" else "Пауза"
             return
         }
-        tourStatus=tour.status
-        remoteTicket?.let { post("storyPulse",JSONObject().put("ticket",it)) }
-        if(narration?.isActive==true || tour.pending!=null) return
+        tourStatus=if(playingLocal) "Рассказываю с телефона" else tour.status
+        if(narration?.isActive==true) return
+        tour.pending?.let { req ->
+            if(remoteTicket==null || req.due(time)) playLocal(req)
+            else post("storyPulse",JSONObject().put("ticket",req.ticket))
+            return
+        }
         if(!streaming && (link.busy && !waitingForWake || time-startedAt<8000)) return
         val request=tour.poll(fix,time,state.excluded,surroundings::stories) ?: run {
             tourStatus=tour.status
@@ -196,69 +204,63 @@ internal class HubVoice(
     }
 
     fun storyResult(peer:Int,ticket:Int,result:String) {
-        if(id!=peer || !streaming) return
-        if(result=="interrupt" && localTicket==ticket) {
-            narration?.cancel()
-            return
-        }
-        if(remoteTicket!=ticket) return
-        val req=tour.pending?.takeIf { it.ticket==ticket } ?: return
+        if(id!=peer || remoteTicket!=ticket || !streaming) return
+        val req=tour.pending?.takeIf { it.ticket==ticket && !it.local } ?: return
         val time=now()
         val fix=surroundings.position(time)
-        remoteTicket=null
-        if(result=="silent" && tour.near(fix,time)) {
-            playLocal(req)
-        } else tour.finish(ticket,time,result=="heard",fix)
+        when(result) {
+            "busy","conversation" -> tour.waitForPause(ticket,time,result=="conversation")
+            "silent" -> if(tour.near(fix,time)) playLocal(req)
+            "heard" -> {
+                remoteTicket=null
+                tour.finish(ticket,time,true,fix)
+            }
+        }
     }
 
     private fun playLocal(request:HubTour.Request) {
         val ticket=request.ticket
+        if(!tour.beginLocal(ticket)) return
+        if(remoteTicket!=null) post("withdraw",JSONObject().put("ticket",ticket))
+        remoteTicket=null
         val peer=id
         val waiting=waitingForWake
         val listener=if(waiting) work else null
         waitingForWake=false
-        localTicket=ticket
         val text=request.story.spoken()
         narration=scope.launch {
             var started=false
+            var failure=false
             try {
                 listener?.cancelAndJoin()
-                val files=guide.preparePlanSpeech(text)
+                val files=withTimeout(45000) { guide.preparePlanSpeech(text) }
                 ensureActive()
-                for(file in files) {
-                    ensureActive()
-                    if(!started && !tour.near(surroundings.position(now()),now())) break
-                    val player=android.media.MediaPlayer()
-                    try {
-                        val done=CompletableDeferred<Unit>()
-                        player.setDataSource(file.absolutePath)
-                        player.setOnErrorListener { _,_,_ -> done.completeExceptionally(IllegalStateException()); true }
-                        player.setOnPreparedListener {
-                            if(!isActive || !started && !tour.near(surroundings.position(now()),now())) {
-                                done.complete(Unit)
-                            } else try {
-                                player.start()
-                                if(!started) {
-                                    started=true
-                                    tour.finish(ticket,now(),true,surroundings.position(now()))
-                                    post("reply",JSONObject().put("text",text))
-                                    if(streaming) post("memory",JSONObject().put("text",text))
-                                }
-                            } catch(e:Exception) { done.completeExceptionally(e) }
-                        }
-                        player.setOnCompletionListener { done.complete(Unit) }
-                        player.prepareAsync()
-                        done.await()
-                    } finally { player.release() }
-                }
-            } catch(e:CancellationException) { throw e }
-            catch(_:Exception) { notice="Не удалось озвучить карточку на телефоне" }
-            catch(_:LinkageError) { notice="Недоступен голос телефона" }
+                playHubStory(files,
+                    canStart={ tour.pending===request && tour.near(surroundings.position(now()),now()) },
+                    beforeStart={
+                        playingLocal=true
+                        if(peer==id && streaming) post("localBegin",JSONObject().put("ticket",ticket))
+                    },
+                    onProgress={
+                        started=true
+                        tour.finish(ticket,now(),true,surroundings.position(now()))
+                        post("reply",JSONObject().put("text",text))
+                    })
+            } catch(_:TimeoutCancellationException) { failure=true }
+            catch(e:CancellationException) { throw e }
+            catch(_:Exception) { failure=true }
+            catch(_:LinkageError) { failure=true }
             finally {
-                localTicket=null
-                if(!started) tour.finish(ticket,now(),false,null,"Повторю после уточнения позиции")
+                playingLocal=false
+                if(failure) {
+                    notice="Не удалось воспроизвести рассказ на телефоне"
+                    tour.failed(ticket,now(),surroundings.position(now()))
+                } else if(!started) tour.finish(ticket,now(),false,null)
                 if(waiting && valid(peer) && scope.isActive) listen(peer)
-                if(peer==id && streaming) post("localEnd",JSONObject().put("ticket",ticket))
+                if(peer==id && streaming) {
+                    post("localEnd",JSONObject().put("ticket",ticket))
+                    if(started && !failure && isActive) post("memory",JSONObject().put("text",text))
+                }
             }
         }
     }

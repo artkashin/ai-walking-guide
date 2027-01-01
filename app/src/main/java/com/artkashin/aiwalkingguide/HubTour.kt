@@ -66,7 +66,37 @@ internal class HubTour {
     private var lastSpoken:Position?=null
     private var retryAt=0L
     private var next=0
-    data class Request(val ticket:Int,val story:HubStory,val started:Long)
+    // Keep ownership across VAD and transport events. Only measured playback of a
+    // different answer can postpone the deadline, never a repeated "busy" flag.
+    class Request(val ticket:Int,val story:HubStory,val started:Long) {
+        var local=false
+            private set
+        private var playingUntil=0L
+        fun audibleConversation(now:Long) { playingUntil=now+2500L }
+        fun due(now:Long)=!local && now-started>=12000L && now>=playingUntil
+        fun takeLocal():Boolean {
+            if(local) return false
+            local=true
+            return true
+        }
+    }
+    private var failedAt:Position?=null
+    fun waitForPause(ticket:Int,now:Long,conversation:Boolean=false) {
+        val req=pending?.takeIf { it.ticket==ticket && !it.local } ?: return
+        if(conversation) req.audibleConversation(now)
+        status="Жду паузу · ${req.story.place.title}"
+    }
+    fun beginLocal(ticket:Int):Boolean {
+        val req=pending?.takeIf { it.ticket==ticket } ?: return false
+        if(!req.takeLocal()) return false
+        status="Готовлю озвучку на телефоне · ${req.story.place.title}"
+        return true
+    }
+    fun failed(ticket:Int,now:Long,position:Position?) {
+        val req=pending?.takeIf { it.ticket==ticket } ?: return
+        failedAt=position ?: req.story.place.position
+        finish(ticket,now,false,null,"Не удалось воспроизвести рассказ · ${req.story.place.title}")
+    }
     var pending:Request?=null
         private set
     var status="Жду точную позицию"
@@ -82,6 +112,10 @@ internal class HubTour {
             status="Жду точную позицию"
             return null
         }
+        failedAt?.let {
+            if(it.distance(fix)<35) return null
+            failedAt=null
+        }
         if(now<retryAt || stamp==fix.fixElapsedRealtimeMs) return null
         stamp=fix.fixElapsedRealtimeMs
         if(lastSpoken?.distance(fix)?.let { it<25 }==true) return null
@@ -92,7 +126,7 @@ internal class HubTour {
         status="Готовлю рассказ · ${place.title}"
         return Request(++next,stories.getValue(place.id),now).also { pending=it }
     }
-    fun finish(ticket:Int,now:Long,heard:Boolean,position:Position?,message:String="Жду паузу в разговоре") {
+    fun finish(ticket:Int,now:Long,heard:Boolean,position:Position?,message:String="Проверяю место заново") {
         val req=pending?.takeIf { it.ticket==ticket } ?: return
         pending=null
         if(heard) {

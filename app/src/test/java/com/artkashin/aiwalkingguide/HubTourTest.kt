@@ -98,4 +98,57 @@ class HubTourTest {
         assertTrue(visits.zipWithNext().all { (a,b)->b.first-a.first>=60000 })
         assertEquals(visits.size,visits.distinctBy { it.second }.size)
     }
+    @Test fun sixtySecondsOfStuckBusyProducesOneLocalStory() {
+        val p=Position(55.3995899,10.3919345,7f)
+        val tour=HubTour()
+        var arrivals=0
+        var starts=0
+        for(time in 0L..60000L step 1000L) {
+            val current=p.copy(fixElapsedRealtimeMs=time)
+            if(step(tour,current,time)!=null) arrivals++
+            val req=tour.pending ?: continue
+            repeat(3) { tour.waitForPause(req.ticket,time) }
+            if(req.due(time)) {
+                assertEquals(12000L,time-req.started)
+                assertTrue(tour.beginLocal(req.ticket))
+                assertFalse(tour.beginLocal(req.ticket))
+                tour.waitForPause(req.ticket,time)
+                assertTrue(tour.status.contains("на телефоне"))
+                starts++
+                tour.finish(req.ticket,time,true,current)
+            }
+        }
+        assertEquals(1,arrivals)
+        assertEquals(1,starts)
+        assertTrue(tour.status.contains("Рассказ"))
+    }
+
+    @Test fun genuineRemoteSoundDefersFallbackButMissingEventsCannotBlockIt() {
+        val tour=HubTour()
+        val p=Position(55.3995899,10.3919345,7f)
+        step(tour,p,0)
+        val req=step(tour,p,3000)!!
+        assertFalse(req.due(14999))
+        assertTrue(req.due(15000))
+        tour.waitForPause(req.ticket,14900,true)
+        assertFalse(req.due(15000))
+        tour.waitForPause(req.ticket,17000)
+        assertTrue(req.due(17400))
+        assertTrue(tour.beginLocal(req.ticket))
+        assertFalse(req.due(85000))
+    }
+
+    @Test fun localFailureDoesNotLoopOrMarkHeard() {
+        val tour=HubTour()
+        val p=Position(55.3995899,10.3919345,7f)
+        step(tour,p,0)
+        val req=step(tour,p,3000)!!
+        assertTrue(tour.beginLocal(req.ticket))
+        tour.failed(req.ticket,16000,p)
+        for(t in 17000L..120000L step 3000L) assertNull(step(tour,p,t))
+        assertTrue(tour.status.contains("Не удалось"))
+        step(tour,p.copy(lat=p.lat+.001),145000)
+        step(tour,p,180000)
+        assertEquals(req.story.place.id,step(tour,p,183000)!!.story.place.id)
+    }
 }
