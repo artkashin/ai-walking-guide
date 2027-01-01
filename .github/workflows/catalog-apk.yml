@@ -6,7 +6,7 @@ on:
 # Deliberate opt-in only. A new review must pin the next source commit here.
 # Never sign the moving branch tip or an APK supplied by a PR.
 env:
-  SOURCE: 7c9e2290b9b38c7b5a0ca7051fdef7b12079abce
+  SOURCE: 4c4fd57f3fca0c87ce2806c157f00e125a022d74
   BASE: e733fa4b4d8c3469b1236c2ab14e9212a1ab276c
   CERT: 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116
 permissions:
@@ -29,7 +29,7 @@ jobs:
   speech:
     permissions:
       contents: read
-    if: github.event.before == '7c9e2290b9b38c7b5a0ca7051fdef7b12079abce'
+    if: github.event.before == '4c4fd57f3fca0c87ce2806c157f00e125a022d74'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -67,14 +67,14 @@ jobs:
           import glob,xml.etree.ElementTree as ET
           suites=[ET.parse(f).getroot() for f in glob.glob('app/build/outputs/androidTest-results/connected/**/*.xml',recursive=True)]
           cases=[c for r in suites for c in r.iter('testcase') if c.get('classname','').endswith('.HubPlaybackTest')]
-          assert cases and all(c.find('skipped') is None and c.find('failure') is None and c.find('error') is None for c in cases)
-          print("PASS: Russian synthesis and Android playback after repeated busy events")
+          assert len(cases)>=2 and all(c.find('skipped') is None and c.find('failure') is None and c.find('error') is None for c in cases)
+          print("PASS: Android playback after repeated busy events and two group listeners on the native fallback")
           PY
   phone:
     permissions:
       actions: read
       contents: read
-    if: github.event.before == '7c9e2290b9b38c7b5a0ca7051fdef7b12079abce'
+    if: github.event.before == '4c4fd57f3fca0c87ce2806c157f00e125a022d74'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -104,13 +104,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53154349802
+          run-id: 53159942998
           name: signed-update
           path: reference
       - name: Reuse the pinned offline speech model from the previous release
         run: |
-          echo '3e961a97fc9f25f9ace936ed57358348cdbfe3e980dd81f486a9b9ca217c646d  reference/AI-Walking-Guide-Hub-220978146.apk' | sha256sum -c
-          unzip -p reference/AI-Walking-Guide-Hub-220978146.apk assets/live-ru.zip > app/src/main/assets/live-ru.zip
+          echo 'f471abf232b0b96a1ad4288dbc076ac2128f3d25e4dd68b4afee352c84a25ec8  reference/AI-Walking-Guide-Hub-220981017.apk' | sha256sum -c
+          unzip -p reference/AI-Walking-Guide-Hub-220981017.apk assets/live-ru.zip > app/src/main/assets/live-ru.zip
           bash live/prepare_voice.sh
       - name: Build the normal release from the reviewed revision
         run: |
@@ -120,6 +120,8 @@ jobs:
           ./gradlew --no-daemon -PguideCommitTime="$stamp" -PphoneBuild="$code" testReleaseUnitTest :app:assembleRelease
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           unzip -p "$apk" assets/live/hub.html | cmp - app/src/main/assets/live/hub.html
+          unzip -p "$apk" assets/live/group-processor.js | cmp - app/src/main/assets/live/group-processor.js
+          unzip -p "$apk" assets/group/listen.html | cmp - app/src/main/assets/group/listen.html
           unzip -p "$apk" assets/live/walk.html | cmp - app/src/main/assets/live/walk.html
           unzip -p "$apk" assets/places/osm-odense.json | cmp - app/src/main/assets/places/osm-odense.json
           unzip -p "$apk" assets/places/odense.json | cmp - app/src/main/assets/places/odense.json
@@ -127,6 +129,7 @@ jobs:
           import glob,xml.etree.ElementTree as ET
           suites=[ET.parse(f).getroot() for f in glob.glob('*/build/test-results/testReleaseUnitTest/TEST*.xml')]
           assert any(r.get("name","").endswith(".HubTourTest") and int(r.get("tests"))>=8 for r in suites)
+          assert any(r.get("name","").endswith(".StoryPcmTest") and int(r.get("tests"))>=2 for r in suites)
           print("Unit test totals", {key:sum(int(r.get(key)) for r in suites) for key in ["tests","errors","failures","skipped"]})
           PY
           cp "$apk" candidate.apk
@@ -159,7 +162,7 @@ jobs:
           test "$(git hash-object scripts/sign-apk.sh)" = 9561fe2947d92056309ddae642b24ae62bd9ec85
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging input/candidate.apk > badging.txt
-          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='220981017'" badging.txt
+          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='220996300'" badging.txt
           grep -Fx "application-label:'AI Walking Guide'" badging.txt
           if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
           "$tools/zipalign" -c -P 16 4 input/candidate.apk
@@ -171,7 +174,7 @@ jobs:
         run: |
           grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" input/CERTIFICATE.txt
           mkdir package
-          mv input/candidate.apk package/AI-Walking-Guide-Hub-220981017.apk
+          mv input/candidate.apk package/AI-Walking-Guide-Hub-220996300.apk
           cd package
           sha256sum *.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -182,7 +185,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
-          path: package/AI-Walking-Guide-Hub-220981017.apk
+          path: package/AI-Walking-Guide-Hub-220996300.apk
           archive: false
           if-no-files-found: error
           retention-days: 90
@@ -200,7 +203,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53154349802
+          run-id: 53159942998
           name: signed-update
           path: before
       - uses: actions/download-artifact@v4
@@ -213,7 +216,7 @@ jobs:
           (cd after && sha256sum -c SHA256SUMS)
           mv before/AI-Walking-Guide-*.apk previous.apk
           mv after/AI-Walking-Guide-*.apk next.apk
-          echo '3e961a97fc9f25f9ace936ed57358348cdbfe3e980dd81f486a9b9ca217c646d  previous.apk' | sha256sum -c
+          echo 'f471abf232b0b96a1ad4288dbc076ac2128f3d25e4dd68b4afee352c84a25ec8  previous.apk' | sha256sum -c
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
