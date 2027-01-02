@@ -104,7 +104,7 @@ internal object LiveGuide {
     }
 
     fun nearby(context: JSONObject): JSONObject? {
-        val rows = context.getJSONArray("places")
+        val rows = context.optJSONArray("places") ?: return null
         return (0 until rows.length()).map { rows.getJSONObject(it) }
             .filter { it.optInt("distance_m", Int.MAX_VALUE) in 0..40 }
             .minByOrNull { it.getInt("distance_m") }

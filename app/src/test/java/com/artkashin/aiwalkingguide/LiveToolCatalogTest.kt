@@ -90,6 +90,7 @@ class LiveToolCatalogTest {
             val layer=requireNotNull(WalkMapCache(dir).read(p,now))
             assertEquals("way/13",layer.sights(p).single().id)
             val scene=LiveToolCatalog(layer).read(LiveToolCatalog.Input(p,JSONObject(),11000L))
+            assertTrue(scene.isNull("local"))
             val place=NearbyPlace.from(scene).single()
             assertEquals("København",place.city)
             assertFalse(NearbyPlace.searchQuestion(place).contains("Оденсе"))
