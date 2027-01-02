@@ -102,7 +102,7 @@ internal class LiveWake(private val app: Context) {
      * Each endpoint resets the Vosk word clock by constructing a fresh recognizer.
      * Only the time range of a verified addressed question can leave the phone. */
     suspend fun monitor(ready: () -> Unit, prefix: (Boolean) -> Unit,
-                        acknowledge: () -> Unit, deliver: (String, ShortArray) -> Unit) = withContext(Dispatchers.IO) {
+                        silence: (Boolean) -> Unit, acknowledge: () -> Unit, deliver: (String, ShortArray) -> Unit) = withContext(Dispatchers.IO) {
         lock.withLock {
             LibVosk.vosk_set_log_level(-1)
             Model(modelPath().path).use { model ->
@@ -118,6 +118,8 @@ internal class LiveWake(private val app: Context) {
                     check(mic.recordingState==AudioRecord.RECORDSTATE_RECORDING)
                     withContext(Dispatchers.Main) { ready() }
                     val frame = ShortArray(1600)
+                    var quietSamples=0
+                    var silent=false
                     val ring = com.artkashin.aiwalkingguide.voice.PcmRing(21*16000)
                     while(isActive) {
                         ring.clear()
@@ -130,6 +132,13 @@ internal class LiveWake(private val app: Context) {
                             while(isActive) {
                                 val n=mic.read(frame,0,frame.size)
                                 check(n>0)
+                                // Only report transitions. No waveform or transcript leaves this check.
+                                val signal=(0 until n).any { frame[it].toInt() !in -32..32 }
+                                quietSamples=if(signal) 0 else minOf(160000,quietSamples+n)
+                                if(silent!=(quietSamples>=160000)) {
+                                    silent=quietSamples>=160000
+                                    withContext(Dispatchers.Main) { silence(silent) }
+                                }
                                 total+=n
                                 ring.add(frame,n)
                                 if(decoder.acceptWaveForm(frame,n)) {

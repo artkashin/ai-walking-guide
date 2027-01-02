@@ -45,8 +45,10 @@ internal class WalkMapCache(private val dir:File) {
 
 /** Driven by the walk's existing tick, including after connectivity returns. */
 internal class WalkMap(private val cache:WalkMapCache,private val scope:CoroutineScope,
-                       private val download:Boolean,private val changed:()->Unit) {
-    private val http by lazy { LiveSession.client() }
+                       private val download:Boolean,
+                       private val http:okhttp3.Call.Factory=LiveSession.client(),
+                       private val clock:()->Long={ android.os.SystemClock.elapsedRealtime() },
+                       private val changed:()->Unit) {
     private var work:Job?=null
     private var fetch:LiveMapRequest?=null
     private var retryAt=0L
@@ -105,7 +107,7 @@ internal class WalkMap(private val cache:WalkMapCache,private val scope:Coroutin
                 changed()
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) {
-                retryAt=android.os.SystemClock.elapsedRealtime()+delayMs
+                retryAt=clock()+delayMs
                 delayMs=minOf(300000L,delayMs*2)
                 status("Не удалось загрузить район · повторю автоматически")
             } finally { if(fetch===request) fetch=null }

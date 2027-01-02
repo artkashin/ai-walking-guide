@@ -32,6 +32,10 @@ internal class HubVoice(
     private var manualPause=false
     private var question=0
     private var answering=false
+    private var acknowledging=false
+    // Keep at most one independently addressed question until the short reply drains.
+    private var afterAck:Pair<String,ShortArray>?=null
+    private var silentMic=false
     private var research:Job?=null
     private var requested:NearbyPlace?=null
     private var choices=emptyList<NearbyPlace>()
@@ -91,6 +95,7 @@ internal class HubVoice(
     fun detail()=when {
         !listening -> notice.ifEmpty { "Голосовое обращение недоступно" }
         now()<heardUntil -> notice.ifEmpty { "Слышу вас · начните вопрос со слова «Гид»" }
+        silentMic -> "Нет сигнала микрофона · проверьте микрофон телефона"
         else -> ""
     }
     private fun authorized(): Boolean {
@@ -109,6 +114,8 @@ internal class HubVoice(
 
     private fun closePeer() {
         group.attach(0)
+        acknowledging=false
+        afterAck=null
         answering=false
         clarification=emptyList()
         research?.cancel()
@@ -134,6 +141,7 @@ internal class HubVoice(
     fun lost(ticket: Int, message: String, code: Int=0, permanent: Boolean=false) {
         val retry=!permanent && (code==0 || code==408 || code in 500..599)
         if (!link.lost(ticket,now(),retry)) return
+        if(acknowledging) signal()
         closePeer()
         reason=message.take(160)
         label=reason
@@ -142,6 +150,7 @@ internal class HubVoice(
     fun tick(online: Boolean, mic: Boolean) {
         microphone(mic && voice!=GuideVoice.LOCAL)
         if(answering && now()>deadline) {
+            if(acknowledging) signal()
             stop("Не дождался ответа · продолжаю прогулку")
         }
         syncHold()
@@ -192,12 +201,13 @@ internal class HubVoice(
         listener=scope.launch {
             try {
                 wake.monitor(ready={
+                    silentMic=false
                     listening=true
                     notice=""
                 }, prefix={ heard ->
                     prefixUntil=if(heard && !answering) now()+21000 else 0
                     syncHold()
-                }, acknowledge=::acknowledge, deliver=::addressed)
+                }, silence={ silentMic=it }, acknowledge=::acknowledge, deliver=::addressed)
             } catch(e:CancellationException) { throw e }
             catch(_:LinkageError) { notice="Недоступна русская модель"; retryMic=now()+60000 }
             catch(_:Exception) { notice="Проверяю микрофон"; retryMic=now()+5000 }
@@ -284,6 +294,7 @@ internal class HubVoice(
             return
         }
         val turn=beginQuestion()
+        acknowledging=true
         label="Слышу «Гид»"
         deadline=now()+15000
         post("question",JSONObject().put("question",turn).put("acknowledge",true))
@@ -302,7 +313,13 @@ internal class HubVoice(
             GuideSpeech.Intent.QUESTION -> {
                 heardUntil=now()+6500
                 if(!ready || !authorized()) { notice="Вопрос услышан · нет связи для ответа"; signal(); return }
-                if(answering) return
+                if(answering) {
+                    if(acknowledging && afterAck==null) {
+                        afterAck=body to pcm
+                        notice="Вопрос услышан · отвечу после приветствия"
+                    } else notice="Уже отвечаю · повторите вопрос после ответа"
+                    return
+                }
                 choices=NearbyPlace.from(surroundings.snapshot())
                 val turn=beginQuestion()
                 val look=GuideSpeech.wantsPhoto(body)
@@ -346,12 +363,16 @@ internal class HubVoice(
     fun answerDone(peer:Int,turn:Int) {
         if(peer!=id || turn!=question || !answering) return
         answering=false
+        acknowledging=false
+        val next=afterAck
+        afterAck=null
         if(requested!=null) placeStatus("Рассказ завершён · ${requested?.title}")
         requested=null
         choices=emptyList()
         research=null
         syncHold()
         label="$name · скажите «Гид, …»"
+        if(next!=null && valid(peer)) addressed(next.first,next.second)
     }
 
     fun storyDone(peer:Int,ticket:Int) {
