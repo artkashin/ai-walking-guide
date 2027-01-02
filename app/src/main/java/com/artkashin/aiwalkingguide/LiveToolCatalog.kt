@@ -13,7 +13,7 @@ internal class LiveToolCatalog(private val offline: OsmPoints?) {
     enum class Tool(val key: String, val function: String, val description: String) {
         GPS("gps","get_location","Свежая позиция телефона и погрешность в метрах."),
         LOCAL("local","search_local","Ближайшая карточка гида в пределах 40 м, включая местную базу."),
-        OSM("osm","find_nearby","До четырёх ориентиров OpenStreetMap в пределах 90 м по карте Оденсе."),
+        OSM("osm","find_nearby","До четырёх ориентиров OpenStreetMap в пределах 90 м по карте текущего района."),
         CAMERA("m02s","take_photo","Только по просьбе посмотреть. Один новый снимок с M02S, позиция, карточка и карта.")
     }
     private val tools: Map<Tool, (Input) -> Any?> = mapOf(
@@ -73,7 +73,7 @@ internal class LiveToolCatalog(private val offline: OsmPoints?) {
 /** Only names, public feature categories and point/centre distances are exposed to Live. */
 internal class OsmPoints private constructor(val date: String, private val center: Position, private val radius: Int,
                                               private val points: List<Point>) {
-    private data class Point(val location: Position, val name: String, val kind: String, val id: String)
+    private data class Point(val location: Position, val name: String, val kind: String, val id: String, val city:String)
     fun covers(p: Position) = p.distance(center) <= radius - 90
     // Rank cultural destinations before truncating the generic "nearby" list to four rows.
     fun sights(p: Position): List<HubSight> {
@@ -90,7 +90,7 @@ internal class OsmPoints private constructor(val date: String, private val cente
         val out = JSONArray()
         for ((place, distance) in candidates) {
             out.put(JSONObject().put("name",place.name).put("kind",place.kind)
-                .put("distance_m",ceil(distance).toInt()).put("id",place.id))
+                .put("distance_m",ceil(distance).toInt()).put("id",place.id).put("city",place.city))
         }
         return out
     }
@@ -98,10 +98,11 @@ internal class OsmPoints private constructor(val date: String, private val cente
     companion object {
         private val keys = listOf("historic","tourism","amenity","leisure","man_made","place","building")
         private val controls = Regex("[\\p{Cc}\\p{Cf}]")
-        private fun point(type: String, id: Long, lat: Double, lon: Double, name: String, kind: String): Point? {
+        private fun point(type: String, id: Long, lat: Double, lon: Double, name: String, kind: String, city:String=""): Point? {
+            if(lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
             val label = name.replace(controls," ").trim().take(80)
             if (label.isBlank() || id <= 0 || type !in listOf("node","way","relation")) return null
-            return Point(Position(lat,lon),label,kind.takeIf { it.matches(Regex("[a-z_]{1,35}")) } ?: "other","$type/$id")
+            return Point(Position(lat,lon),label,kind.takeIf { it.matches(Regex("[a-z_]{1,35}")) } ?: "other","$type/$id",city.replace(controls," ").trim().take(80))
         }
 
         fun odense(raw: String): OsmPoints {
@@ -110,23 +111,24 @@ internal class OsmPoints private constructor(val date: String, private val cente
             return OsmPoints(json.getString("timestamp").take(10), Position(55.385,10.389),6500,
                 (0 until rows.length()).mapNotNull { n ->
                     val r = rows.getJSONArray(n)
-                    point(r.getString(0),r.getLong(1),r.getDouble(2),r.getDouble(3),r.getString(4),r.getString(5))
+                    point(r.getString(0),r.getLong(1),r.getDouble(2),r.getDouble(3),r.getString(4),r.getString(5),"Odense, Danmark")
                 })
         }
 
-        fun overpass(raw: String, center: Position): OsmPoints {
+        fun overpass(raw: String, center: Position,radius:Int=500): OsmPoints {
             val json = JSONObject(raw)
             require(!json.has("remark"))
             val rows = json.getJSONArray("elements")
             val date = json.optJSONObject("osm3s")?.optString("timestamp_osm_base")?.take(10)
                 ?.takeIf { it.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")) }.orEmpty()
-            return OsmPoints(date,center,500,(0 until minOf(rows.length(),400)).mapNotNull { n ->
+            require(rows.length()<=1200)
+            return OsmPoints(date,center,radius,(0 until rows.length()).mapNotNull { n ->
                 val row = rows.getJSONObject(n)
                 val coord = row.optJSONObject("center") ?: row
                 val tags = row.optJSONObject("tags") ?: return@mapNotNull null
                 val kind = keys.firstOrNull { tags.has(it) } ?: return@mapNotNull null
                 point(row.getString("type"),row.getLong("id"),coord.getDouble("lat"),coord.getDouble("lon"),
-                    tags.optString("name"),tags.getString(kind))
+                    tags.optString("name"),tags.getString(kind),tags.optString("addr:city"))
             })
         }
     }

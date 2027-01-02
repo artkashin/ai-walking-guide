@@ -71,6 +71,37 @@ class LiveToolCatalogTest {
         assertEquals("way/13",rows.getJSONObject(0).getString("id"))
     }
 
+    @Test fun copenhagenCacheFeedsMapAndStoriesAndExpires() {
+        val p=fix.copy(lat=55.67912,lon=12.59021)
+        val request=LiveMapRequest(LiveSession.client(),p,WalkMapCache.RADIUS)
+        val data=(request.call.request().body as FormBody).value(0)
+        assertTrue(data.contains("around:300,55.679,12.59"))
+        assertFalse(data.contains("55.67912"))
+        val raw="""{"elements":[{"type":"way","id":13,"center":{"lat":55.6791,"lon":12.5902},
+            "tags":{"name":"Museum","tourism":"museum","addr:city":"København"}}]}"""
+        val dir=java.nio.file.Files.createTempDirectory("walk-area").toFile()
+        try {
+            val cache=WalkMapCache(dir)
+            cache.save(request.center,raw)
+            val now=System.currentTimeMillis()
+            val layer=requireNotNull(WalkMapCache(dir).read(p,now))
+            assertEquals("way/13",layer.sights(p).single().id)
+            val scene=LiveToolCatalog(layer).read(LiveToolCatalog.Input(p,JSONObject(),11000L))
+            val place=NearbyPlace.from(scene).single()
+            assertEquals("København",place.city)
+            assertFalse(NearbyPlace.searchQuestion(place).contains("Оденсе"))
+            assertNull(cache.read(p.copy(lat=55.682),now))
+            assertNull(cache.read(fix,now))
+            assertNull(cache.read(p,now+WalkMapCache.TTL+1000))
+            cache.save(request.center,"bad")
+            assertNull(cache.read(p,System.currentTimeMillis()))
+            assertTrue(runCatching { OsmPoints.overpass("""{"remark":"timeout","elements":[]}""",p) }.isFailure)
+            val empty=OsmPoints.overpass("""{"elements":[]}""",p,300)
+            assertTrue(empty.covers(p))
+            assertEquals(0,empty.near(p).length())
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun questionsAndInstructionsStayScoped() {
         assertTrue(LiveToolCatalog.sceneQuestion("Что видно на фото?"))
         assertTrue(LiveToolCatalog.sceneQuestion("Что рядом по карте?"))

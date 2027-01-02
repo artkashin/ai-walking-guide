@@ -12,6 +12,7 @@ internal class HubVoice(
     context: Context, private val scope: CoroutineScope, private val guide: TourController,
     preference: GuideVoice, private val camera: HubCamera, private val surroundings: HubScene,
     private val tools: GuideTools, private val group: com.artkashin.aiwalkingguide.group.GroupHost,
+    private val signal: () -> Unit,
     private val send: (String,JSONObject) -> Unit
 ) {
     private val tour=HubTour()
@@ -86,7 +87,12 @@ internal class HubVoice(
     val streaming get()=ready
     var label="Ожидание"
         private set
-    fun detail()=if(listening) notice else notice.ifEmpty { "Голосовое обращение недоступно" }
+    private var heardUntil=0L
+    fun detail()=when {
+        !listening -> notice.ifEmpty { "Голосовое обращение недоступно" }
+        now()<heardUntil -> notice.ifEmpty { "Слышу вас · начните вопрос со слова «Гид»" }
+        else -> ""
+    }
     private fun authorized(): Boolean {
         val s=guide.state.value
         return s.connected && s.planEnabled && !s.accountNeedsLogin && !s.replay && account==guide.account.accountVersion
@@ -191,7 +197,7 @@ internal class HubVoice(
                 }, prefix={ heard ->
                     prefixUntil=if(heard && !answering) now()+21000 else 0
                     syncHold()
-                }, deliver=::addressed)
+                }, acknowledge=::acknowledge, deliver=::addressed)
             } catch(e:CancellationException) { throw e }
             catch(_:LinkageError) { notice="Недоступна русская модель"; retryMic=now()+60000 }
             catch(_:Exception) { notice="Проверяю микрофон"; retryMic=now()+5000 }
@@ -207,7 +213,7 @@ internal class HubVoice(
         answering=true
         deadline=now()+120000
         notice=""
-        label="$name · уточнение"
+        label="$name · готовлю ответ"
         syncHold()
         return ++question
     }
@@ -239,7 +245,7 @@ internal class HubVoice(
                         ensureActive()
                         if(!valid(peer) || state.model!=guide.state.value.model) return@withTimeoutOrNull null
                         val query=NearbyPlace.searchQuestion(place)
-                        PlanSearch.execute(LiveWeb.planRequest(http,token,state.model,query,"Odense, Danmark","da"))
+                        PlanSearch.execute(LiveWeb.planRequest(http,token,state.model,query,place.city.ifBlank { "OpenStreetMap ${place.key}" },if(place.city=="Odense, Danmark") "da" else "local"))
                     }
                 } catch(e:CancellationException) { throw e }
                 catch(_:Exception) { null }
@@ -264,6 +270,25 @@ internal class HubVoice(
         }
     }
 
+    private fun acknowledge() {
+        if(!listening) return
+        prefixUntil=0
+        heardUntil=now()+6500
+        if(!ready || !authorized() || answering || hasStory) {
+            notice=when {
+                !ready || !authorized() -> "Слышу «Гид» · голос пока недоступен"
+                else -> "Слышу «Гид» · озвучка уже идёт"
+            }
+            signal()
+            syncHold()
+            return
+        }
+        val turn=beginQuestion()
+        label="Слышу «Гид»"
+        deadline=now()+15000
+        post("question",JSONObject().put("question",turn).put("acknowledge",true))
+    }
+
     private fun addressed(body:String,pcm:ShortArray) {
         if(!listening) return
         prefixUntil=0
@@ -275,7 +300,8 @@ internal class HubVoice(
             GuideSpeech.Intent.PAUSE -> manualPause=tour.pending!=null
             GuideSpeech.Intent.RESUME -> manualPause=false
             GuideSpeech.Intent.QUESTION -> {
-                if(!ready || !authorized()) { notice="Нет связи для ответа"; return }
+                heardUntil=now()+6500
+                if(!ready || !authorized()) { notice="Вопрос услышан · нет связи для ответа"; signal(); return }
                 if(answering) return
                 choices=NearbyPlace.from(surroundings.snapshot())
                 val turn=beginQuestion()

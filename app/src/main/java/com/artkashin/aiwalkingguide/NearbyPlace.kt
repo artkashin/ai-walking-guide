@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 /** A selection is bound to the displayed feature, never to its changing row number. */
 internal data class NearbyPlace(val key:String, val title:String, val kind:String, val distance:Int,
-                                val facts:String="", val personal:Boolean=false, val source:String="") {
+                                val facts:String="", val personal:Boolean=false, val source:String="", val city:String="") {
     val publicMap get()=mapKey.matches(key)
     fun summary()=JSONObject().put("id",key).put("name",title).put("kind",kind).put("distance_m",distance)
     fun evidence(report:JSONObject?):JSONObject {
@@ -35,7 +35,7 @@ internal data class NearbyPlace(val key:String, val title:String, val kind:Strin
                     val same=name.equals(title,true)
                     val entry=NearbyPlace(r.optString("id"),name,r.optString("kind"),r.optInt("distance_m",91),
                         if(same) local?.optString("facts").orEmpty() else "",
-                        same && local?.optBoolean("personal")==true)
+                        same && local?.optBoolean("personal")==true,city=r.optString("city"))
                     if(entry.publicMap && name.isNotBlank() && entry.distance in 0..90) add(entry)
                 }
             }
@@ -79,10 +79,10 @@ internal data class NearbyPlace(val key:String, val title:String, val kind:Strin
         }
         fun searchQuestion(place:NearbyPlace):String {
             require(place.publicMap && !place.personal)
-            return "Проверь именно это место в Оденсе, Дания. Найди одну интересную подтверждённую деталь о нём или его истории. " +
+            return "Проверь именно это место по идентификатору OpenStreetMap и названию. Найди одну интересную подтверждённую деталь о нём или его истории. " +
                 "Проверь город и название по первоисточнику. Не подменяй заведение одноимённым или соседним. " +
                 "Если совпадение не подтверждено, прямо скажи об этом. До 90 слов, без рекламы, отзывов и предположений. " +
-                JSONObject().put("name",WalkMemory.clean(place.title)).put("type",place.kind)
+                JSONObject().put("osm",place.key).put("city",WalkMemory.clean(place.city)).put("name",WalkMemory.clean(place.title)).put("type",place.kind)
         }
     }
 }

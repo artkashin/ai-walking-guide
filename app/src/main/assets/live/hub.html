@@ -61,7 +61,7 @@ details>div{display:flex;justify-content:space-between;padding:7px 0;gap:12px}
 <button id="placeCancel" hidden onclick="Walk.skipStory()">Остановить этот рассказ</button>
 </aside>
 <article id="places"></article>
-<small>© OpenStreetMap contributors · карта Оденсе. Место рядом может быть вне кадра.</small>
+<small>© OpenStreetMap contributors. Место рядом может быть вне кадра.</small>
 <details><summary>Подробности</summary>
 <div><strong>GPS</strong><span id="gps"></span></div>
 <div><strong>Интернет</strong><span id="net"></span></div>
@@ -103,7 +103,9 @@ function nearby(x,points){
   const list=by('places'),places=[];
   if(x.local?.title)places.push({name:x.local.title,id:'local:'+x.local.title,distance_m:x.local.distance_m});
   for(const p of points)if(p.name!==x.local?.title)places.push(p);
-  text('local',!x.gps?'Жду точную позицию':!places.length?'Нет ближайших мест':
+  text('local',!x.gps?'Жду точную позицию':!places.length?
+    (x.osm?.status==='empty'?'Нет мест в радиусе 90 м':x.osm?.status==='unavailable'?x.map:
+      x.osm?.status==='outside'?'Вне покрытия':'Нет ближайших мест'):
     mapOnly?'Нажмите, чтобы открыть карточку.':'Нажмите на место или скажите «Гид, расскажи про это кафе».');
   // Retain button identity across one-second status updates and distance changes.
   const key=JSON.stringify(places.map(p=>[p.id,p.name]));
@@ -149,7 +151,7 @@ function state(d){
   }
   by('skipStory').hidden=!d.hasStory || placeBusy;
   text('headline',d.voice);
-  text('hint',d.detail || (d.ready?'«Гид, …» — задать вопрос. «Гид, остановись» — пропустить рассказ.':'Карточки и карта доступны без интернета.'));
+  text('hint',d.detail || (d.ready?'Скажите «Гид» для проверки или «Гид, что рядом?»':'Карточки и карта доступны без интернета.'));
   text('tour',d.tour||'Жду GPS');
   text('glasses',d.glasses);
   const x=d.scene, points=x.osm?.places||[];
@@ -268,6 +270,12 @@ function question(s,d){
 }
 function ask(s){
   const q=s.question;
+  if(q.acknowledge){
+    s.turn=turn('answer');s.rounds=0;s.reply='';
+    send(s,{type:'response.create',response:{tool_choice:'none',instructions:
+      'Слушатель позвал тебя по имени. Произнеси только «Да, я здесь». Больше ничего не говори.'}});
+    return;
+  }
   if(q.clarify){
     info(s,'Варианты в порядке нумерации. '+JSON.stringify(q.clarify));
     s.turn=turn('answer');s.rounds=0;s.reply='';

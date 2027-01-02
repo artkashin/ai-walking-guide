@@ -102,7 +102,7 @@ internal class LiveWake(private val app: Context) {
      * Each endpoint resets the Vosk word clock by constructing a fresh recognizer.
      * Only the time range of a verified addressed question can leave the phone. */
     suspend fun monitor(ready: () -> Unit, prefix: (Boolean) -> Unit,
-                        deliver: (String, ShortArray) -> Unit) = withContext(Dispatchers.IO) {
+                        acknowledge: () -> Unit, deliver: (String, ShortArray) -> Unit) = withContext(Dispatchers.IO) {
         lock.withLock {
             LibVosk.vosk_set_log_level(-1)
             Model(modelPath().path).use { model ->
@@ -135,7 +135,9 @@ internal class LiveWake(private val app: Context) {
                                 if(decoder.acceptWaveForm(frame,n)) {
                                     val result=JSONObject(decoder.result)
                                     val utterance=GuideSpeech.parse(result)
-                                    if(utterance!=null) {
+                                    if(GuideSpeech.standalone(result)) {
+                                        withContext(Dispatchers.Main) { acknowledge() }
+                                    } else if(utterance!=null) {
                                         val samples=ring.snapshot()
                                         val offset=total-samples.size
                                         val start=(utterance.start*16000).toLong()-offset

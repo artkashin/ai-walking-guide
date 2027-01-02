@@ -53,15 +53,18 @@ internal class HubAudio(private val app:Context, private val glasses:Boolean) {
     }
 
     // A local signal only. Never sent to the model, microphone stream or group.
-    fun test() {
+    fun test() = tone(false)
+    fun signal() = tone(true)
+    private fun tone(short:Boolean) {
         writer.post {
-            if(closed || track!=null) return@post
+            if(closed || (track!=null && !short)) return@post
             try {
-                testing=true
-                val rate=48000
-                val pcm=ByteArray(rate*2)
-                for(i in 0 until 28800) {
-                    val fade=minOf(1.0,i/960.0,(28800-i)/960.0)
+                testing=track==null || testing
+                val rate=track?.sampleRate ?: 48000
+                val count=if(short) rate/6 else 28800
+                val pcm=ByteArray(if(short) rate/2 else rate*2)
+                for(i in 0 until count) {
+                    val fade=minOf(1.0,i/960.0,(count-i)/960.0)
                     val value=(4800*fade*sin(2*PI*620*i/rate)).toInt()
                     pcm[2*i]=value.toByte()
                     pcm[2*i+1]=(value shr 8).toByte()

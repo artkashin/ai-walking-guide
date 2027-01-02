@@ -29,6 +29,17 @@ internal object GuideSpeech {
         else -> Intent.QUESTION
     }
 
+    // Separate from questions. An isolated call never authorizes forwarding audio.
+    fun standalone(result:JSONObject):Boolean {
+        if(VoiceCommands.normalize(result.optString("text"))!=WORD) return false
+        val words=result.optJSONArray("result") ?: return false
+        if(words.length()!=1) return false
+        val word=words.optJSONObject(0) ?: return false
+        val start=word.optDouble("start",-1.0)
+        return word.optString("word")==WORD && word.optDouble("conf",0.0) in 0.8..1.0 &&
+            start>=0 && word.optDouble("end",-1.0)-start in 0.12..1.2
+    }
+
     data class Utterance(val body:String, val start:Double, val end:Double)
     fun parse(result:JSONObject): Utterance? {
         val body = body(result.optString("text")) ?: return null
