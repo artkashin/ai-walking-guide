@@ -14,7 +14,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53286521303
+          run-id: 53288947734
           name: signed-update
           path: before
       - name: Await the verified Live APK
@@ -22,7 +22,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in {1..45}; do
-            state=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/53288947734 --jq '.conclusion // .status')
+            state=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/53296854496 --jq '.conclusion // .status')
             case "$state" in
               success) exit 0 ;;
               queued|in_progress|waiting|pending) sleep 10 ;;
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53288947734
+          run-id: 53296854496
           name: signed-update
           path: after
       - name: Verify files and prepare emulator
@@ -53,7 +53,7 @@ jobs:
           adb shell dumpsys package "$pkg" > installed
           diff original <(grep firstInstallTime installed)
           grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' installed
-          grep -F 'versionCode=221051340' installed
+          grep -F 'versionCode=221055792' installed
           adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/.MainActivity"
           python3 - <<'PY'
           import re, subprocess, time, xml.etree.ElementTree as ET
@@ -73,12 +73,23 @@ jobs:
                               assert r>x and b>y
                               shell('input','tap',(x+r)//2,(y+b)//2)
                           print('TAP' if tap else 'FOUND',label,flush=True)
-                          return
+                          return n
               print(found)
               print(shell('logcat','-d','-s','AndroidRuntime','chromium')[-1300:])
               raise AssertionError('missing '+label)
           find('Начать прогулку',True)
-          find('Ключ GPT-Live')
+          title=find('Ключ GPT-Live')
+          # Verify actual rendered glyphs, not just UIAutomator visibility. No key entered.
+          import struct
+          image=subprocess.check_output(['adb','exec-out','screencap'])
+          width,height,fmt=struct.unpack_from('<III',image)
+          offset=len(image)-width*height*4
+          assert fmt in (1,2,5) and offset in (12,16), (width,height,fmt,offset)
+          x,y,r,b=map(int,re.findall(r'\d+',title.get('bounds')))
+          assert 0<=x<r<=width and 0<=y<b<=height
+          shades=[image[offset+(row*width+col)*4+1] for row in range(y,b) for col in range(x,r)]
+          assert max(shades)-min(shades)>60, 'blank screenshot in dialog title'
+          print('PASS: Android screenshot includes the visible GPT-Live key dialog title')
           find('Отмена',True)
           find('Начать прогулку',True)
           find('Ключ GPT-Live')
@@ -88,6 +99,7 @@ jobs:
           shell('uiautomator','dump','/sdcard/live.xml')
           tree=ET.fromstring(shell('cat','/sdcard/live.xml'))
           field=next(n for n in tree.iter('node') if n.get('class')=='android.widget.EditText')
+          assert field.get('password')=='true'
           x,y,r,b=map(int,re.findall(r'\d+',field.get('bounds')))
           shell('input','tap',(x+r)//2,(y+b)//2)
           shell('input','text','sk-offlineplaceholderforlaunchtest')
