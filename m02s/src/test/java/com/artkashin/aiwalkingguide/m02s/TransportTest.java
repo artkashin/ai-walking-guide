@@ -14,6 +14,14 @@ public class TransportTest {
         for(int i=0;i<out.length;i++) out[i]=(byte)data[i];
         return out;
     }
+    @Test public void busyRetriesAreBoundedAndOtherFailuresAreFinal() {
+        assertEquals(1000,Direct.retryDelay(2,0));
+        assertEquals(2000,Direct.retryDelay(2,1));
+        assertEquals(4000,Direct.retryDelay(2,2));
+        assertEquals(0,Direct.retryDelay(2,3));
+        assertEquals(0,Direct.retryDelay(0,0));
+        assertEquals(0,Direct.retryDelay(1,0));
+    }
     @Test public void bleFixtures() {
         assertArrayEquals(b(188,65,4,0,158,156,2,1,20,1),Wire.stream(true));
         assertArrayEquals(b(188,65,4,0,159,12,2,1,21,1),Wire.stream(false));

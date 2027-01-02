@@ -12,7 +12,7 @@ const path=require('node:path');
   await page.route('**/*',r=>r.fulfill({path:path.resolve('app/src/main/assets/live',
     r.request().url().endsWith('.js')?'group-processor.js':'hub.html')}));
   await page.addInitScript(()=>{
-    window.blocks=0;
+    window.blocks=0;window.positions=[];
     window.Walk={
       stop(){window.stopped=true}, lost(id,reason){throw Error('lost '+reason)},
       output(id,on){window.playing=on},remember(){},videoFailed(){throw Error('video failed')},
@@ -30,7 +30,14 @@ const path=require('node:path');
         peer.ondatachannel=({channel})=>{
           window.channel=channel;
           channel.onmessage=({data})=>{
-            if(JSON.parse(data).type==='session.commentary.append') window.comment=true;
+            const event=JSON.parse(data);
+            if(event.type==='session.commentary.append') window.comment=true;
+            if(event.type==='session.thinking.append' && event.content.startsWith('GPS')){
+              window.positions.push(event);
+              channel.send(JSON.stringify(positions.length===1?
+                {type:'error',error:{code:'context_injection_incomplete',event_id:event.event_id}}:
+                {type:'session.thinking.appended',client_event_id:event.event_id}));
+            }
           };
           channel.send(JSON.stringify({type:'session.started'}));
         };
@@ -51,6 +58,24 @@ const path=require('node:path');
   // An absent camera cannot prevent the first audible response or group broadcast.
   await page.waitForFunction(()=>window.up && window.blocks>=3 && window.playing);
   assert(await page.isHidden('#preview'));
+  await page.evaluate(()=>{
+    hub('position',JSON.stringify({id:11}));
+    channel.send(JSON.stringify({type:'error',error:{message:'Context injection incomplete'}}));
+  });
+  await page.waitForFunction(()=>document.querySelector('#rtIssue').textContent.includes('не весь контекст'));
+  assert(await page.evaluate(()=>!active.position && active.ready));
+  await page.evaluate(()=>{
+    const update={id:11,gps:{latitude:55.67,longitude:12.58},osm:{places:[{name:'Дания🇩🇰'.repeat(120)}]}};
+    hub('position',JSON.stringify(update));
+    update.gps.age_s=2;
+    hub('position',JSON.stringify(update));
+  });
+  await page.waitForFunction(()=>document.querySelector('#rtIssue').textContent.includes('не подтвердил'));
+  const before=await page.evaluate(()=>window.blocks);
+  await page.waitForFunction(()=>positions.length===2 && !active.pendingGps && !document.querySelector('#rtIssue').textContent);
+  assert(await page.evaluate(n=>window.blocks>n && positions.every(p=>new TextEncoder().encode(p.content).length<=480)
+     && positions[0].event_id!==positions[1].event_id,before));
+  console.log('PASS incomplete context: session retained, group audio continues, one GPS retry acknowledged');
   await page.evaluate(()=>hub('question',JSON.stringify({id:11,question:1,acknowledge:true})));
   await page.waitForFunction(()=>window.comment);
   await page.evaluate(()=>{

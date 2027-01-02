@@ -908,7 +908,6 @@ internal class LiveRuntime(private val app: GuideApp) {
             })
             .setNegativeButton("Отмена", null).setPositiveButton(if (immediate) "Сохранить и начать" else "Сохранить и слушать", null).create()
         prompt = dialog
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnDismissListener {
             field.text.clear()
             prompt = null

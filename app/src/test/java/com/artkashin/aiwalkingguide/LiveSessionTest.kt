@@ -89,6 +89,15 @@ class LiveSessionTest {
             assertNull(a.accept(here.copy(fixElapsedRealtimeMs=t),t,listOf(museum),emptyList(),setOf("alias")))
     }
 
+    @Test fun liveHubStartsWithOneShortGreetingAndNoEmptyContext() {
+        val body=LiveSession.create(LiveSession.client(),fake,sdp,group=true,address=LiveAddress.LOCAL,hub=true).request().body!!
+        val data=JSONObject(Buffer().also { body.writeTo(it) }.readUtf8()).getJSONObject("session")
+        val rules=data.getString("instructions")
+        assertTrue(rules.length<1500 && rules.contains("Гид") && rules.contains("групповой режим"))
+        val input=data.getJSONArray("input").getJSONObject(0).getJSONArray("content").getJSONObject(0)
+        assertEquals("Скажи «Слушаю» и дай человеку задать вопрос.",input.getString("text"))
+    }
+
     @Test fun arrivalStartsStoryWithoutVoiceOrExactLocation() {
         val body=LiveSession.create(LiveSession.client(),fake,sdp,"",LiveArrivals.card(museum)).request().body!!
         val prompt=JSONObject(Buffer().also { body.writeTo(it) }.readUtf8()).getJSONObject("session")

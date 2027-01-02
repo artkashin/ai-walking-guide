@@ -25,7 +25,6 @@ class GuideHubActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream=android.media.AudioManager.STREAM_MUSIC
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as GuideApp
         val devices=intent.getBooleanExtra("glasses",false)
         val existing=if(devices) null else app.walk

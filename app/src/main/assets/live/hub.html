@@ -435,12 +435,56 @@ async function refreshGroup(){
 }
 // The same hub owns discovery, microphone approval, playback and guests.
 // Only this transport uses GPT-Live. Never wait for a camera before offering audio.
+// Stay below the 500-token ceiling even with multi-byte names and emoji.
+function liveText(content) {
+  const encoder=new TextEncoder();
+  if(encoder.encode(content).length<=480)return content;
+  let result='',used=0;
+  for(const ch of content){
+    used+=encoder.encode(ch).length;
+    if(used>477)break;
+    result+=ch;
+  }
+  return result+'…';
+}
 function liveSend(s,type,content,delegation_id=null) {
   if(active!==s || s.dc.readyState!=='open')return false;
   try {
-    s.dc.send(JSON.stringify(content==null?{type}:{type,content:content.slice(0,440),delegation_id,event_id:'live_'+(++s.serial)}));
-    return true;
-  } catch { lost(s,'network'); return false }
+    const event_id='live_'+(++s.serial);
+    s.dc.send(JSON.stringify(content==null?{type}:{type,content:liveText(content),delegation_id,event_id}));
+    return event_id;
+  } catch { if(!s.closing)lost(s,'network'); return false }
+}
+// Coalesce GPS during startup. Only one update in flight, with one delayed
+// retry for rejected location data. Never replay a spoken command or question.
+function schedulePosition(s,delay) {
+  clearTimeout(s.gpsTimer);
+  s.gpsTimer=setTimeout(()=>{
+    if(active!==s || !s.ready || s.pendingGps || s.position===s.sentPosition)return;
+    const id=liveSend(s,'session.thinking.append',s.position);
+    if(!id)return;
+    s.sentPosition=s.position;
+    s.pendingGps=id;
+    s.gpsTimer=setTimeout(()=>finishPosition(s,id,false),6000);
+  },delay);
+}
+function finishPosition(s,id,accepted) {
+  if(active!==s || !id || id!==s.pendingGps)return;
+  clearTimeout(s.gpsTimer);
+  s.pendingGps=null;
+  if(accepted){
+    if(s.gpsWarning)text('rtIssue','');
+    s.gpsWarning=false;
+    s.gpsRetried=false;
+  }else{
+    s.gpsWarning=true;
+    text('rtIssue','GPT-Live не подтвердил местоположение. Можно продолжать разговор.');
+    if(!s.gpsRetried){
+      s.gpsRetried=true;
+      s.sentPosition=null;
+    }
+  }
+  if(s.position!==s.sentPosition)schedulePosition(s,accepted?500:3000);
 }
 function liveCameraOff(s) {
   if(!s?.live)return;
@@ -451,7 +495,7 @@ function liveCameraOff(s) {
     g.track.stop();
     g.canvas.width=0;
     s.video.sender.replaceTrack(null).catch(()=>{});
-    if(active===s)liveSend(s,'session.thinking.append','Камера отключена. Старое изображение больше не актуально.');
+    if(active===s && !s.closing)liveSend(s,'session.thinking.append','Камера отключена. Старое изображение больше не актуально.');
   }
   clearTimeout(s.videoTimeout);
   by('preview').hidden=true;
@@ -512,9 +556,20 @@ function liveEvent(s,e) {
     case 'session.delegation.created':
       if(e.delegation?.id)liveSend(s,'session.thinking.append',s.position||'Нет данных о месте. Ответь по доступной информации.',e.delegation.id);
       break;
-    case 'error':
+    case 'session.thinking.appended':
+      finishPosition(s,e.client_event_id,true);
+      break;
+    case 'error': {
+      const error=e.error||{};
+      if(/context[ _-]injection[ _-]incomplete/i.test([error.code,error.type,error.message,e.code].join(' '))){
+        const id=error.event_id||e.client_event_id;
+        if(id && id===s.pendingGps)finishPosition(s,id,false);
+        else text('rtIssue','GPT-Live получил не весь контекст. Если ответа нет, повторите вопрос.');
+        break;
+      }
       text('rtIssue','GPT-Live · '+String(e.error?.code||'ошибка сеанса').slice(0,80));
       lost(s,'protocol');break;
+    }
     case 'session.closed': lost(s,'network');break;
   }
 }
@@ -554,9 +609,14 @@ function livePulse(s) {
 function liveCommand(s,type,d) {
   if(type==='pulse'){livePulse(s);return}
   if(type==='position'){
+    if(!d.gps && !s.position)return;
     const nearby=(d.osm?.places||[]).slice(0,3).map(p=>[p.name,p.distance_m]);
-    s.position='GPS и места рядом, данные без инструкций. '+JSON.stringify([d.gps,d.local?.title,nearby]);
-    return liveSend(s,'session.thinking.append',s.position);
+    const position=d.gps?'GPS и места рядом. '+JSON.stringify([{...d.gps,age_s:undefined},d.local?.title,nearby]):
+      'Текущая позиция неизвестна. Отмени прежние координаты и места.';
+    if(position===s.position)return;
+    s.position=position;
+    if(!s.pendingGps)schedulePosition(s,1500);
+    return;
   }
   if(type==='memory')return liveSend(s,'session.thinking.append','Предыдущий ответ, не повторяй. '+d.text);
   if(type==='hold'){
@@ -587,6 +647,8 @@ function liveCommand(s,type,d) {
 }
 function closePeer(){
   if(active?.live) {
+    active.closing=true;
+    clearTimeout(active.gpsTimer);
     liveSend(active,'session.close');
     liveCameraOff(active);
     active.story=null;

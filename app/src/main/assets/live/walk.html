@@ -1195,7 +1195,12 @@ function onEvent(s, e) {
     by('camera').disabled = warm || !cameraOK;
     if(s.oauth) return statusText('GPT Live подключён через OAuth · говорите');
     statusText(cameraOK?'Гид слушает. Можно перебивать.':'Гид слушает. Видео недоступно на этом устройстве.');
-  } else if(e.type==='error') endWalk('Ошибка Live API');
+  } else if(e.type==='error') {
+    const err=e.error||{};
+    if(/context[ _-]injection[ _-]incomplete/i.test([err.code,err.type,err.message,e.code].join(' ')))
+      statusText('GPT-Live получил не весь контекст. Если ответа нет, повторите вопрос.');
+    else endWalk('Ошибка Live API');
+  }
   else if(e.type==='session.delegation.created' && e.delegation?.target==='client') {
     if(e.delegation.id) {
       if(s.address==='free' || (s.addressTurn?.ok && s.addressTurn.sent && !s.addressTurn.finished))

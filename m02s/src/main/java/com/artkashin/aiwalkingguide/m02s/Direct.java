@@ -76,22 +76,69 @@ final class Direct {
         }
         started=SystemClock.elapsedRealtime();
         h.postDelayed(this::watch,1000);
-        manager.requestGroupInfo(channel,group->{
-            if(closed) return;
-            if(group!=null) { end("Другая группа Wi-Fi Direct уже активна"); return; }
-            manager.discoverPeers(channel,new WifiP2pManager.ActionListener() {
-                public void onFailure(int n) { end("Поиск по Wi-Fi Direct · ошибка "+n+". Проверьте Wi-Fi и геолокацию"); }
-                public void onSuccess() {
-                    if(closed) return;
-                    sent=true; ble.start();
-                    if(closed) return;
-                    ui.note("Старт камеры · поиск M02S в Wi-Fi Direct");
-                    h.postDelayed(Direct.this::askAddress,350);
-                    h.postDelayed(Direct.this::heartbeat,5000);
-                    h.postDelayed(Direct.this::poll,500);
+        attempt(false,0);
+    }
+    static int retryDelay(int reason,int retries) {
+        return reason==WifiP2pManager.BUSY && retries>=0 && retries<3 ? 1000<<retries : 0;
+    }
+    // Android may still be releasing an earlier session. Re-check the group
+    // before each attempt so a late success never triggers another negotiation.
+    private void attempt(boolean joining,int retries) {
+        if(closed || connected || attempted) return;
+        try {
+            manager.requestGroupInfo(channel,group->{
+                if(closed || connected || attempted) return;
+                if(group!=null) {
+                    if(ours(group)) checkGroup(group);
+                    else if(!joining) end("Другая группа Wi-Fi Direct уже активна");
+                    // During negotiation the selected peer may not be listed yet.
+                    // poll() checks membership again until the normal deadline.
+                    return;
                 }
+                try {
+                    WifiP2pManager.ActionListener action=new WifiP2pManager.ActionListener() {
+                        public void onFailure(int n) {
+                            if(closed || connected || attempted) return;
+                            String phase=joining?"Подключение":"Поиск";
+                            int delay=retryDelay(n,retries);
+                            if(delay==0) {
+                                end(phase+" · "+(n==WifiP2pManager.BUSY?
+                                    "Wi-Fi Direct занят (2). Проверьте Wi-Fi. Если включена точка доступа, попробуйте без неё.":
+                                    "Wi-Fi Direct · код "+n+". Проверьте Wi-Fi и геолокацию."));
+                                return;
+                            }
+                            if(joining && retries==0) {
+                                try { manager.stopPeerDiscovery(channel,null); }
+                                catch(RuntimeException ignored) {}
+                            }
+                            String status=phase+" · Wi-Fi Direct занят (2) · повтор "+(retries+1)+"/3 через "+delay/1000+" с";
+                            ui.progress(status);
+                            ui.note(status);
+                            h.postDelayed(()->attempt(joining,retries+1),delay);
+                        }
+                        public void onSuccess() {
+                            if(closed || joining || sent) return;
+                            sent=true; ble.start();
+                            if(closed) return;
+                            ui.progress("Ищу M02S по Wi-Fi Direct");
+                            ui.note("Старт камеры · поиск M02S в Wi-Fi Direct");
+                            h.postDelayed(Direct.this::askAddress,350);
+                            h.postDelayed(Direct.this::heartbeat,5000);
+                            h.postDelayed(Direct.this::poll,500);
+                        }
+                    };
+                    if(joining) {
+                        WifiP2pConfig config=new WifiP2pConfig();
+                        config.deviceAddress=peer;
+                        config.wps.setup=WpsInfo.PBC;
+                        // Prefer glasses as owner in Live so Android supplies the owner IP.
+                        config.groupOwnerIntent=sample==null?15:1;
+                        ui.progress("Подключаю очки по Wi-Fi Direct");
+                        manager.connect(channel,config,action);
+                    } else manager.discoverPeers(channel,action);
+                } catch(RuntimeException e) { end("Wi-Fi Direct · "+e.getClass().getSimpleName()); }
             });
-        });
+        } catch(RuntimeException e) { end("Wi-Fi Direct · "+e.getClass().getSimpleName()); }
     }
     private int addressRequests;
     private void askAddress() {
@@ -139,16 +186,8 @@ final class Direct {
                 for(WifiP2pDevice d:list.getDeviceList()) {
                     if(!matches(d)) continue;
                     peer=d.deviceAddress;
-                    WifiP2pConfig config=new WifiP2pConfig();
-                    config.deviceAddress=peer; config.wps.setup=WpsInfo.PBC; // Prefer the glasses as owner in Live. Android can then provide the owner
-                    // address even when the phone cannot report a client DHCP lease.
-                    config.groupOwnerIntent=sample==null?15:1;
-                    ui.progress("Подключаю очки по Wi-Fi Direct");
                     ui.note("Очки найдены · ожидаю соединение по Wi-Fi Direct");
-                    manager.connect(channel,config,new WifiP2pManager.ActionListener() {
-                        public void onFailure(int n) { end("Соединение Wi-Fi Direct · код "+n); }
-                        public void onSuccess() {}
-                    });
+                    attempt(true,0);
                     break;
                 }
             });

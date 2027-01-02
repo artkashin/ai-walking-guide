@@ -5,7 +5,6 @@ import android.app.AlertDialog
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -29,7 +28,6 @@ internal fun askHubKey(host: Activity, scope: CoroutineScope, result: (Boolean) 
         .setMessage("Для прогулки нужен ключ проекта OpenAI. Голос и видео оплачиваются отдельно от подписки ChatGPT. Ключ сохранится на телефоне в зашифрованном виде.")
         .setView(FrameLayout(host).apply { setPadding(padding,0,padding,0); addView(input) })
         .setNegativeButton("Отмена",null).setPositiveButton("Сохранить и начать",null).create()
-    dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     var saved = false
     dialog.setOnDismissListener { input.text.clear(); result(saved) }
     dialog.show()

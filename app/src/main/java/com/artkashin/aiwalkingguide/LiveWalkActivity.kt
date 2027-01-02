@@ -1,7 +1,6 @@
 package com.artkashin.aiwalkingguide
 
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
@@ -30,7 +29,6 @@ class LiveWalkActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app = application as GuideApp
         runtime = app.live.current ?: LiveRuntime(app)
         runtime.attach(this)
