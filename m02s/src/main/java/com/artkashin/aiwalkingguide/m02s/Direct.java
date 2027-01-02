@@ -26,6 +26,7 @@ final class Direct {
     private final Ble ble;
     private final String address, label;
     private final Surface surface;
+    java.util.function.Consumer<byte[]> sample;
     private WifiP2pManager.Channel channel;
     private boolean sent, connected, attempted;
     private volatile boolean closed;
@@ -119,7 +120,7 @@ final class Direct {
                 "Сеть подключена. Адрес камеры не получен."); return;
         }
         if(first!=0 && now-last>5000) { end("Видео остановилось"); return; }
-        if(first!=0 && now-first>=20000) { end("Тест завершён · 20 с видео"); return; }
+        if(sample==null && first!=0 && now-first>=20000) { end("Тест завершён · 20 с видео"); return; }
         h.postDelayed(this::watch,500);
     }
     private void end(String reason) { if(!closed) ui.finishVideo(reason); }
@@ -139,7 +140,9 @@ final class Direct {
                     if(!matches(d)) continue;
                     peer=d.deviceAddress;
                     WifiP2pConfig config=new WifiP2pConfig();
-                    config.deviceAddress=peer; config.wps.setup=WpsInfo.PBC; config.groupOwnerIntent=15;
+                    config.deviceAddress=peer; config.wps.setup=WpsInfo.PBC; // Prefer the glasses as owner in Live. Android can then provide the owner
+                    // address even when the phone cannot report a client DHCP lease.
+                    config.groupOwnerIntent=sample==null?15:1;
                     ui.progress("Подключаю очки по Wi-Fi Direct");
                     ui.note("Очки найдены · ожидаю соединение по Wi-Fi Direct");
                     manager.connect(channel,config,new WifiP2pManager.ActionListener() {
@@ -260,6 +263,7 @@ final class Direct {
                     ui.rendered(count,last-first);
                 });
             })) {
+                decoder.sample=sample;
                 client=r;
                 if(closed) return;
                 r.run(local,remote,new Avc(decoder));

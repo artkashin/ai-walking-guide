@@ -28,6 +28,33 @@ public final class WalkCamera implements Ble.Listener, PhotoProbe.Listener, Auto
     private AlertDialog dialog;
     private Ble ble;
     private PhotoProbe photo;
+    private Direct video;
+    private String mac, label;
+    public interface VideoHost {
+        void progress(String text);
+        void jpeg(byte[] bytes);
+    }
+    public void stream(Context context,VideoHost listener) {
+        if(closed || !linked || video!=null || photo!=null) return;
+        video=new Direct(context,ble,mac,label,null,new Direct.Listener() {
+            public void note(String text) {}
+            public void progress(String text) { if(!closed) listener.progress(text); }
+            public void finishVideo(String reason) { fail(reason); }
+            public void rendered(int frames,long ms) {}
+        });
+        // At most one sample awaiting main-thread delivery.
+        java.util.concurrent.atomic.AtomicBoolean busy=new java.util.concurrent.atomic.AtomicBoolean();
+        video.sample=bytes->{
+            if(!busy.compareAndSet(false,true)) return;
+            long time=SystemClock.elapsedRealtime();
+            timer.post(()->{
+                busy.set(false);
+                if(!closed && SystemClock.elapsedRealtime()-time<1200) listener.jpeg(bytes);
+            });
+        };
+        try { video.begin(context); }
+        catch(RuntimeException e) { fail("Не удалось запустить Wi-Fi Direct"); }
+    }
     private boolean closed, linked;
     private String target;
     private Context watching;
@@ -134,6 +161,9 @@ public final class WalkCamera implements Ble.Listener, PhotoProbe.Listener, Auto
         rows=null;
         devices.clear();
         selected=d;
+        mac=d.getAddress();
+        String name=d.getName();
+        label=name==null?"M02S":name;
         ble=new Ble(this);
         timer.postDelayed(()->fail("Очки не ответили. Закройте другие приложения очков."),17000);
         try { ble.open(screen.getApplicationContext(),d); }
@@ -157,6 +187,7 @@ public final class WalkCamera implements Ble.Listener, PhotoProbe.Listener, Auto
     @Override public void event(int kind,byte[] data) {
         if(closed) return;
         if(kind==11 && data.length>1 && (data[1]&255)>=70) fail("Остановка по датчику очков");
+        else if(video!=null) video.event(kind,data);
         else if(kind==2 && photo!=null) photo.ready();
     }
     @Override public void thumbnail(byte[] packet) { if(photo!=null) photo.receive(packet); }
@@ -185,7 +216,11 @@ public final class WalkCamera implements Ble.Listener, PhotoProbe.Listener, Auto
         dialog=null; rows=null; devices.clear();
         if(photo!=null) photo.close();
         photo=null;
-        if(ble!=null) ble.release();
+        if(video!=null) {
+            video.close();
+            video=null;
+            ble.finishWrites();
+        } else if(ble!=null) ble.release();
         ble=null;
     }
 }

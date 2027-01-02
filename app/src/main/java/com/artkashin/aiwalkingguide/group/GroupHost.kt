@@ -37,7 +37,8 @@ internal class GroupHost(
     private val endPrivateCall: () -> Unit,
     private val notifyChange: () -> Unit,
     private val interfaces: (() -> List<Hotspot>)? = null,
-    private val walk: Boolean = false
+    private val walk: Boolean = false,
+    private val activeGuide: (() -> Int)? = null
 ) {
     private val audioManager by lazy { app.getSystemService(AudioManager::class.java) }
     private val routes = object : AudioDeviceCallback() {
@@ -284,7 +285,7 @@ internal class GroupHost(
                 }
                 val server = checkNotNull(pending)
                 prepareGroup()
-                call = 0
+                call = activeGuide?.invoke() ?: 0
                 diagnostics = if (walk) null else GroupMetrics(app)
                 session = server
                 pending = null

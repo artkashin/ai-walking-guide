@@ -38,6 +38,17 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 #turnStop{background:#8c3022;color:white}
 #rtImage,#turnImage{max-height:28vh;max-width:100%;border-radius:14px}
 #turns{overflow-wrap:anywhere}
+.edition #setup>:not(#livePanel),.edition #camera,.edition #editorHint,.edition #savePlace,
+.edition #group>label,.edition #groupSupport,.edition #groupControls>:not(#groupInvite):not(#groupStop),
+.edition #webStatus,.edition #gpsStatus,.edition #talkNow,.edition #standbyState{display:none}
+.edition #livePanel label{display:flex;align-items:center;gap:12px;font-weight:600;min-height:46px}
+.edition #livePanel input{width:22px;height:22px;accent-color:#104c40;margin:0}
+.edition #livePanel small{margin:0 0 14px}
+.edition #start{margin:6px 0 12px}
+.edition #status{font-weight:600}
+.edition #preview{max-height:27vh}
+.edition #groupHint{display:block}
+.edition [hidden]{display:none!important}
 </style></head>
 <body><main>
 <header><button id="back">‹ К гиду</button><span>Realtime 2.1 · Live 1.2</span></header>
@@ -163,6 +174,55 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 const by = id => document.getElementById(id);
 let seq = 0, current = null, hidden = false, warm = false, cameraEpoch = 0;
 const statusText = msg => { by('status').textContent = msg };
+let edition=false;
+function liveEdition(version,share) {
+  edition=true;
+  document.body.classList.add('edition');
+  document.querySelector('header').textContent='AI Walking Guide   ·   '+version;
+  document.querySelector('h1').textContent='GPT-Live 1.2';
+  for(const name of ['places','gps','web','pocket']) by(name).value='off';
+  showOptions();
+  const panel=document.createElement('section');
+  panel.id='livePanel';
+  panel.innerHTML=`
+    <label><input id="feed" type="checkbox" checked>Видео с M02S</label>
+    <small>Камера очков работает непрерывно. Видео получает только OpenAI. Оставьте экран включённым.</small>
+    <label><input id="broadcast" type="checkbox">Слушать группой</label>
+    <small>Включите свою точку доступа с паролем. По QR гости услышат только ответы гида. Аудио по локальной сети без шифрования.</small>
+    <div id="primary"></div>
+    <small>Платный API · $0,05/мин за голос или $0,07/мин с видео, включая паузы. Текст беседы остаётся на телефоне.</small>
+    <details id="livePrefs"><summary>Настройки Live</summary>
+      <label><input type="checkbox" id="pick">Выбрать очки заново</label>
+      <label><input type="checkbox" id="gate" checked>Проверять «Гид» на телефоне</label>
+      <small>Если снять флажок, Live получит весь звук микрофона и сам будет слушать обращение.</small>
+    </details>`;
+  by('setup').prepend(panel);
+  by('broadcast').checked=share;
+  by('primary').append(by('start'));
+  by('livePrefs').append(by('keyNote'),by('forget'),by('help'));
+  by('call').after(by('group'));
+  by('group').hidden=true;
+  by('groupStart').textContent='Выбрать точку доступа';
+  by('disarm').textContent='Отменить запуск';
+  by('start').onclick=()=>{
+    if(current || hidden || !keyReady) return;
+    if(by('feed').checked && (!document.createElement('canvas').captureStream || !window.createImageBitmap))
+      return statusText('Обновите Android System WebView или отключите видео.');
+    Walk.startEdition(by('feed').checked,by('pick').checked,by('broadcast').checked,by('gate').checked);
+  };
+  statusText('Начните вопрос со слова «Гид». Например, «Гид, что за дом передо мной?»');
+}
+function liveStatus(s) {
+  if(!edition || !same(s) || !s.started || s.lostAt!=null) return;
+  const now=performance.now();
+  if(s.smart && now-s.glass.waiting>7000) return endWalk('Кадры M02S перестали поступать');
+  if(s.waitAt!=null) {
+    const n=Math.floor((now-s.waitAt)/1000);
+    statusText(n<10?'Жду ответ Live · '+n+' с':'Live пока не ответил · '+n+' с. Повторите вопрос с «Гид».');
+  } else if(s.replyAt!=null && now-s.replyAt<2200) statusText('Получаю ответ Live…');
+  else statusText('Live подключён · начните с «Гид»');
+}
+
 const same = s => current === s && !s.closing;
 // No group graph, local server or new permission on a normal solo walk.
 let groupTap=null, groupConfig=null;
@@ -409,7 +469,7 @@ function keyState(saved,mode) {
   addressHint();
   keyReady = true;
   by('keyNote').textContent = saved ? 'Ключ сохранён на телефоне.' : 'Ключ проекта OpenAI сохранится на этом телефоне в зашифрованном виде.';
-  by('start').textContent = saved ? 'Начать разговор' : 'Ввести ключ и начать';
+  by('start').textContent = saved ? (edition?'Начать прогулку':'Начать разговор') : 'Ввести ключ и начать';
   by('forget').hidden = !saved;
   by('help').hidden = saved;
   validate();
@@ -681,7 +741,7 @@ function prepareGlasses(s) {
   canvas.width=512; canvas.height=384;
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx || !canvas.captureStream || typeof createImageBitmap!=='function') throw Error('canvas');
-  const stream=canvas.captureStream(1);
+  const stream=canvas.captureStream(edition?3:1);
   const track=stream.getVideoTracks()[0];
   if(!track) throw Error('capture');
   s.glass={canvas,ctx,stream,track,count:0,waiting:performance.now()};
@@ -714,6 +774,10 @@ async function glassesFrame(id,encoded,raw) {
     g.track.requestFrame?.();
     g.waiting=performance.now();
     g.count++;
+    if(edition) {
+      by('source').textContent='M02S · видео · кадр '+g.count;
+      return;
+    }
     const card=data.card;
     if(s.catalog && data.scene) {
       by('scene').textContent=mapSummary(data.scene);
@@ -769,6 +833,7 @@ function setHidden(value) {
   hidden=value;
   const s=current;
   if(!s || !same(s)) return;
+  if(value && edition) return endWalk('Live остановлен');
   if(value && s.oauth) return endWalk('Экран закрыт · OAuth-сеанс завершён');
   if(value && s.smart) return endWalk('Экран закрыт · прогулка с M02S завершена');
   if(value) dropVideo(s);
@@ -854,9 +919,9 @@ function estimate(s, elapsed) {
 function finish(s, message, lost=false, transport=true) {
   if(current !== s) return;
   if(s.realtime) clearRealtime(s);
-  if(s.smart || s.oauth) { lost=false; s.rearm=false }
+  if(edition || s.smart || s.oauth) { lost=false; s.rearm=false }
   current = null;
-  by('group').hidden=false;
+  by('group').hidden=edition;
   by('camera').hidden=false;
   by('stop').textContent='Завершить';
   clearTimeout(s.grace);
@@ -918,7 +983,8 @@ function tick(s) {
   const parts = [Math.floor(seconds/60)%60,seconds%60];
   if(seconds>=3600) parts.unshift(Math.floor(seconds/3600));
   if(s.oauth && !s.smart && s.started && performance.now()-s.began>=30000) return endWalk(s.realtime?'Проверка Realtime завершена':'Проверка GPT Live завершена');
-  if(s.smart && s.started) {
+  if(edition) liveStatus(s);
+  if(!edition && s.smart && s.started) {
     if(performance.now()-s.began>=180000) return endWalk('Три минуты с M02S завершены');
 
   }
@@ -1157,6 +1223,11 @@ function onEvent(s, e) {
     const user=e.type==='session.input_transcript.delta';
     const delta=user?addressed(s,e):e.delta;
     if(!delta) return;
+    if(edition) {
+      if(user) s.waitAt=performance.now();
+      else { s.waitAt=null; s.replyAt=performance.now() }
+      liveStatus(s);
+    }
     if(!user && s.addressTurn) s.addressTurn.finished=true;
     s.promptAt=0;
     s.heard=true;
@@ -1186,6 +1257,7 @@ function onEvent(s, e) {
       s.glass.waiting=s.began;
       by('source').textContent='M02S · для снимка скажите «Гид, посмотри»';
     }
+    if(edition && s.smart) by('source').textContent='M02S · жду видео…';
     Walk.connected(s.id);
     if(s.arrivalTitle) watchArrival(s,s.ticket,true);
     inputState(s,s.lostAt==null);
@@ -1287,6 +1359,14 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
     by('source').textContent=smart?'M02S · снимок по запросу':'Только микрофон';
     by('scene').textContent=smart?'Карта Оденсе · © OpenStreetMap contributors':'';
     by('stop').textContent='Завершить Realtime';
+    by('status').scrollIntoView();
+  }
+  if(edition) {
+    by('group').hidden=!by('broadcast').checked;
+    by('groupHint').textContent='Жду подключения Live…';
+    by('groupStart').hidden=true;
+    by('mode').textContent='При сворачивании Live отключится.';
+    by('stop').textContent='Завершить прогулку';
     by('status').scrollIntoView();
   }
   by('meter').textContent='00:00'; by('cost').textContent=oauth?'ChatGPT OAuth':'≈ $0,00';

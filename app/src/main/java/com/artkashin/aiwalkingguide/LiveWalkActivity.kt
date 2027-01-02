@@ -32,7 +32,7 @@ class LiveWalkActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app = application as GuideApp
-        runtime = app.live.current ?: LiveRuntime(app)
+        runtime = app.live.current ?: LiveRuntime(app, intent.getBooleanExtra("liveEdition", false))
         runtime.attach(this)
         setContentView(runtime.page)
         ViewCompat.setOnApplyWindowInsetsListener(runtime.page) { v, insets ->

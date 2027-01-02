@@ -33,7 +33,30 @@ import org.json.JSONObject
  * service continues to run the same recognition, media, GPS and group jobs.
  * Never put the key, media stream or state of an armed walk in a Bundle.
  */
-internal class LiveRuntime(private val app: GuideApp) {
+internal class LiveRuntime(private val app: GuideApp, private val edition: Boolean = false) {
+    private var video: LiveVideo? = null
+    private var useVideo = false
+    private var pickDevice = false
+    private var broadcast = false
+    private var waitingVideo = false
+
+    private fun startVideo() {
+        val host = screen ?: return stopLive("Откройте Live")
+        video = LiveVideo(host,
+            status = { page.evaluateJavascript("statusText(" + JSONObject.quote(it) + ")", null) },
+            ready = {
+                if (visible) openTurn(null) else waitingVideo = true
+            },
+            deliver = { image, done ->
+                if (!visible || ending || activeId == 0 || interrupted || thermalLevel() >= 2) done()
+                else {
+                    page.evaluateJavascript("glassesFrame($activeId,'$image','{\"age\":0}');true") { done() }
+                }
+            },
+            fail = { stopLive("$it · можно запустить Live без видео") })
+        video?.start(pickDevice)
+    }
+
     private val origin = "https://appassets.androidplatform.net"
     private val guide get() = app.guide
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -54,7 +77,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     private val group by lazy {
         com.artkashin.aiwalkingguide.group.GroupHost(app, scope, { screen },
             evaluate = { if (!disposed && !rendererGone) page.evaluateJavascript(it,null) },
-            allowed = { !(plan != null && (armed || askingMic || askingLocation)) && !(glassesMode && (armed || askingGlasses || deferredGlasses)) && visible && !stopped && !ending && !closingWindow && !keyBusy && prompt == null &&
+            allowed = { (!edition || (broadcast && readyAt != 0L)) && !(plan != null && (armed || askingMic || askingLocation)) && !(glassesMode && (armed || askingGlasses || deferredGlasses)) && visible && !stopped && !ending && !closingWindow && !keyBusy && prompt == null &&
                 starting?.isActive != true && (activeId == 0 || readyAt != 0L) },
             hot = { thermalLevel() >= 3 },
             prepareGroup = {
@@ -66,10 +89,11 @@ internal class LiveRuntime(private val app: GuideApp) {
                 sendGps = false
                 cacheJob?.cancel()
                 cached = emptyList()
-                if (activeId != 0) standby("Личный разговор завершён. Группа услышит следующий.")
+                if (!edition && activeId != 0) standby("Личный разговор завершён. Группа услышит следующий.")
             },
             endPrivateCall = { standby("Личный разговор закрыт. Снова скажите «Гид».") },
-            notifyChange = { app.live.refresh(this@LiveRuntime) })
+            notifyChange = { app.live.refresh(this@LiveRuntime) },
+            walk = edition, activeGuide = if (edition) ({ activeId }) else null)
     }
     internal val groupNotice get() = group.notice
     internal fun stopGroup() = group.stop()
@@ -119,7 +143,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     private var deferredGlasses = false
     private var glassesDeadline = 0L
     private var immediate = false
-    private val address = LiveAddress.LOCAL
+    private var address = LiveAddress.LOCAL
     private var shutterTicket = -1
     private var shutterPermit: CompletableDeferred<Boolean>?=null
     private var shutterExpires=0L
@@ -303,6 +327,9 @@ internal class LiveRuntime(private val app: GuideApp) {
     }
 
     private fun closeGlasses() {
+        waitingVideo = false
+        video?.close()
+        video = null
         mapRequest?.call?.cancel()
         mapRequest = null
         lastFrameAt = null
@@ -315,7 +342,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     }
 
     private fun endTurn() {
-        if (glassesMode) closeGlasses()
+        if (glassesMode || edition) closeGlasses()
         closeAddress()
         group.attach(0)
         archiveTurn()
@@ -450,6 +477,21 @@ internal class LiveRuntime(private val app: GuideApp) {
                 sendGps = false
             }
         }
+        if (edition && useVideo) {
+            if (!visible) { deferredGlasses = true; return }
+            if (thermalLevel() >= 2) return stopLive("Дайте телефону остыть")
+            val permissions = mutableListOf<String>()
+            if (Build.VERSION.SDK_INT >= 31) permissions.addAll(listOf(
+                Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
+            if (Build.VERSION.SDK_INT >= 33) permissions.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            else permissions.addAll(listOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+            val missing = permissions.filter { app.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            if (missing.isNotEmpty()) {
+                askingGlasses = true
+                screen?.glassesPermission?.launch(missing.toTypedArray())
+                return
+            }
+        }
         if (glassesMode) {
             val host = screen ?: return
             if (group.enabled || !share || !sendGps || thermalLevel() >= 2) {
@@ -490,7 +532,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     internal fun glassesPermission(host: LiveWalkActivity, allowed: Boolean) {
         if (host !== screen || !askingGlasses) return
         askingGlasses = false
-        if (allowed && !stopped && glassesMode) arm(false)
+        if (allowed && !stopped && (glassesMode || edition)) arm(false)
         else page.evaluateJavascript("statusText('Для M02S нужен доступ к устройствам поблизости.')",null)
     }
 
@@ -685,7 +727,9 @@ internal class LiveRuntime(private val app: GuideApp) {
             try {
                 recognizer?.cancelAndJoin()
                 wakeJob=null
-                if (plan?.turns != true) {
+                if (edition && address != LiveAddress.LOCAL) {
+                    page.evaluateJavascript("waiting('Подключаю GPT-Live…',false)",null)
+                } else if (plan?.turns != true) {
                     page.evaluateJavascript("waiting('Готовлю проверку слова «Гид» на телефоне…',false)",null)
                     prepareAddress()
                 }
@@ -729,7 +773,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                 lastSpeech=now()
                 if (route?.turns == true) return@launch startTurns(model)
                 val title=JSONObject.quote(place?.title?.take(120).orEmpty())
-                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket,$glassesMode,$catalogMode,${route != null},${route?.realtime == true})",null)
+                page.evaluateJavascript("beginWalk($activeId,$title,'"+address.mode+"',$arrivalTicket,${glassesMode || useVideo},$catalogMode,${route != null},${route?.realtime == true})",null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -901,7 +945,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         val pad = (24 * app.resources.displayMetrics.density).toInt()
         val dialog = AlertDialog.Builder(host).setTitle("Ключ проекта OpenAI")
             .setMessage("Ключ сохранится на телефоне в зашифрованном виде. На разблокированном телефоне его можно использовать без повторного ввода. " +
-                if (glassesMode) "Платный разговор начнётся после подключения выбранных очков." else if (immediate) "Платный разговор начнётся сразу." else "Ожидание работает локально. Разговор Live оплачивается отдельно.")
+                if (glassesMode || useVideo) "Платный разговор начнётся после подключения выбранных очков." else if (immediate) "Платный разговор начнётся сразу." else "Ожидание работает локально. Разговор Live оплачивается отдельно.")
             .setView(android.widget.FrameLayout(host).apply {
                 setPadding(pad, 0, pad, 0)
                 addView(field)
@@ -957,7 +1001,11 @@ internal class LiveRuntime(private val app: GuideApp) {
         // Only a packaged document is ever loaded. No external scripts, frames or navigation.
         page.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
-                if (url == "$origin/walk.html") keyAction("Не удалось проверить ключ.") { null }
+                if (url == "$origin/walk.html") {
+                    if (edition) page.evaluateJavascript("liveEdition(" + JSONObject.quote(app.packageManager.getPackageInfo(app.packageName,0).versionName.orEmpty()) + "," +
+                        app.getSharedPreferences("live-edition",0).getBoolean("group",false) + ")",null)
+                    keyAction("Не удалось проверить ключ.") { null }
+                }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -1072,7 +1120,8 @@ internal class LiveRuntime(private val app: GuideApp) {
         @JavascriptInterface fun checkWeb() = runOnUiThread { checkSearch() }
 
         @JavascriptInterface fun group(action: String) = runOnUiThread {
-            if (visible && !stopped && !ending) this@LiveRuntime.group.action(action)
+            if (visible && !stopped && !ending && (!edition || broadcast && action in setOf("Start","Invite","Stop")))
+                this@LiveRuntime.group.action(action)
         }
 
         @JavascriptInterface fun groupOpus(id: Int, epoch: Int, track: Int, timestamp: Double, data: String) =
@@ -1100,7 +1149,7 @@ internal class LiveRuntime(private val app: GuideApp) {
 
         // Stop new shutters immediately, without waiting for the server to confirm session.close.
         @JavascriptInterface fun stopGlasses(id: Int) = runOnUiThread {
-            if (glassesMode && id != 0 && id == activeId) closeGlasses()
+            if ((glassesMode || edition) && id != 0 && id == activeId) closeGlasses()
         }
 
         @JavascriptInterface fun stopSearch(id: Int) = runOnUiThread {
@@ -1134,8 +1183,23 @@ internal class LiveRuntime(private val app: GuideApp) {
 
         @JavascriptInterface fun forgetKey() = runOnUiThread { confirmForget() }
 
+        @JavascriptInterface fun startEdition(camera: Boolean, choose: Boolean, groupAudio: Boolean, local: Boolean) = runOnUiThread {
+            if (!edition || armed || stopped || !visible || keyBusy || prompt != null || askingMic || askingGlasses || deferredGlasses || activeId != 0) return@runOnUiThread
+            useVideo = camera
+            pickDevice = choose
+            broadcast = groupAudio
+            app.getSharedPreferences("live-edition",0).edit().putBoolean("group",broadcast).apply()
+            address = if (local) LiveAddress.LOCAL else LiveAddress.LIVE
+            immediate = true
+            background = false
+            sendGps = false
+            share = false
+            internet = false
+            askKey()
+        }
+
         @JavascriptInterface fun requestStart(pocket: Boolean, places: Boolean, web: Boolean, location: Boolean, auto: Boolean, now: Boolean, mode: String) = runOnUiThread {
-            if (armed || !visible || stopped || activeId != 0 || keyBusy || prompt != null || askingMic || askingNotifications || askingLocation || askingGlasses || deferredGlasses) return@runOnUiThread
+            if (edition || armed || !visible || stopped || activeId != 0 || keyBusy || prompt != null || askingMic || askingNotifications || askingLocation || askingGlasses || deferredGlasses) return@runOnUiThread
             if (thermalLevel() >= 3) {
                 page.evaluateJavascript("statusText('Сильный нагрев. Дайте телефону остыть перед запуском.')", null)
                 return@runOnUiThread
@@ -1197,7 +1261,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         }
 
         @JavascriptInterface fun talkNow() = runOnUiThread {
-            if (plan == null && !glassesMode && visible && armed && !recovering && monitor?.isActive == true) openTurn(null)
+            if (!edition && plan == null && !glassesMode && visible && armed && !recovering && monitor?.isActive == true) openTurn(null)
         }
 
         @JavascriptInterface fun interrupted(id: Int, value: Boolean) = runOnUiThread {
@@ -1237,6 +1301,11 @@ internal class LiveRuntime(private val app: GuideApp) {
                 group.attach(id)
                 readyAt=now()
                 lastSpeech=readyAt
+                if (edition) {
+                    screen?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    video?.sending = true
+                    if (broadcast) group.startWithWalk()
+                }
                 if (glassesMode) {
                     glassesDeadline = readyAt + 180000L
                     screen?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1265,7 +1334,7 @@ internal class LiveRuntime(private val app: GuideApp) {
 
         @JavascriptInterface fun done(id: Int, resume: Boolean) = runOnUiThread {
             if (id == activeId && id != 0) {
-                if (plan == null && armed && !ending && resume && !stopped && !glassesMode) {
+                if (!edition && plan == null && armed && !ending && resume && !stopped && !glassesMode) {
                     endTurn()
                     waitForWake()
                 } else clearAttempt()
@@ -1289,7 +1358,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         if (autoTour) guide.liveTour(true)
         if (needsLocation) tracker.start()
         network.start()
-        if (glassesMode) chooseGlasses() else if (immediate) openTurn(null) else waitForWake()
+        if (useVideo) startVideo() else if (glassesMode) chooseGlasses() else if (immediate) openTurn(null) else waitForWake()
         if (!armed) return
         monitor = scope.launch {
             while (isActive) {
@@ -1315,11 +1384,15 @@ internal class LiveRuntime(private val app: GuideApp) {
                     if (glassesDeadline != 0L && now() >= glassesDeadline)
                         return@launch stopLive("Три минуты с M02S завершены")
                 }
+                if (video != null && !ending) {
+                    if (level >= 2) return@launch stopLive("Телефон нагрелся · Live остановлен")
+                    if (video?.stale(now()) == true) return@launch stopLive("Нет свежего видео M02S")
+                }
                 checkLink(level)
                 if (autoTour && !interrupted) detectArrival()
                 if (activeId != 0 && !ending && !interrupted) {
                     if (sendGps || share) gpsUpdate()
-                    if (plan == null && !glassesMode && readyAt!=0L && now()-lastSpeech >= 30000 && lookup?.isActive != true) standby("Пауза 30 секунд")
+                    if (!edition && plan == null && !glassesMode && readyAt!=0L && now()-lastSpeech >= 30000 && lookup?.isActive != true) standby("Пауза 30 секунд")
                 }
                 delay(if (activeId == 0) 3500L else 1500L)
             }
@@ -1479,7 +1552,7 @@ internal class LiveRuntime(private val app: GuideApp) {
             if (com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(question) in
                 setOf("стоп лайв","стоп лайф","лайв стоп","лайф стоп","стоп live","выключи лайв","выключи лайф")) {
                 placeCommandHandled = true
-                standby("Перехожу в ожидание")
+                if (edition) stopLive("Live остановлен") else standby("Перехожу в ожидание")
             } else scheduleLookup()
         }
     }
@@ -1552,7 +1625,7 @@ internal class LiveRuntime(private val app: GuideApp) {
             val token = delegation
             if (id!=activeId || ending || (token.isEmpty() && (text.isEmpty() || text==previousLookup))) return@launch
             if (placeCommandHandled) return@launch
-            val reply = group.command(com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(text))
+            val reply = if (edition) null else group.command(com.artkashin.aiwalkingguide.voice.VoiceCommands.normalize(text))
             if (reply != null) {
                 delegation = ""
                 placeCommandHandled = true
@@ -1702,7 +1775,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         }
         val call = try {
             LiveSession.create(http, String(key), sdp, if (oauth) "{}" else contextFor("").toString(),
-                arrivalCard, internet, group.enabled, recovery.replacement, address, catalogMode, plan=oauth)
+                arrivalCard, internet, group.enabled || broadcast, recovery.replacement, address, catalogMode, plan=oauth)
         } catch (_: Exception) {
             result(id, "", if (oauth) "Ошибка подготовки ChatGPT OAuth. Ключ API не использован." else "Проверьте ключ проекта и доступ к микрофону.")
             return
@@ -1760,7 +1833,7 @@ internal class LiveRuntime(private val app: GuideApp) {
             if (!disposed && !rendererGone) page.evaluateJavascript("endTurns(" + JSONObject.quote(message) + ")",null)
             return
         }
-        if (glassesMode) closeGlasses()
+        if (glassesMode || edition) closeGlasses()
         selection.reset()
         group.stop()
         if (activeId == 0) {
@@ -1794,7 +1867,11 @@ internal class LiveRuntime(private val app: GuideApp) {
         visible = true
         if (deferredGlasses) {
             deferredGlasses = false
-            if (glassesMode) arm(false)
+            if (glassesMode || edition) arm(false)
+        }
+        if (waitingVideo && armed && video != null) {
+            waitingVideo = false
+            openTurn(null)
         }
         group.hostResumed()
         recoveryHint = ""
@@ -1805,7 +1882,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     internal fun pause(host: LiveWalkActivity) {
         if (screen !== host || disposed) return
         visible = false
-        if ((plan != null || glassesMode) && armed) stopLive("Экран закрыт · сеанс завершён")
+        if ((plan != null || glassesMode || edition && (activeId != 0 || starting?.isActive == true)) && armed) stopLive("Экран закрыт · сеанс завершён")
         group.hostPaused()
         page.evaluateJavascript("window.setHidden && setHidden(true)", null)
     }
