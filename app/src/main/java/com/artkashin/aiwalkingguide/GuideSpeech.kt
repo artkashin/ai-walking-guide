@@ -12,6 +12,15 @@ internal object GuideSpeech {
         return normalized.takeIf { it.startsWith("$WORD ") }?.substringAfter(' ')
     }
 
+    // A question about a place, a photo already taken or a request to look up
+    // opening times is not consent for a new exposure.
+    private val cameraCommand=Regex("""^(?:(?:пожалуйста|давай|сейчас|можешь|можете) )*(?:посмотри(?:те)?|взгляни(?:те)?|сфотографируй(?:те)?|сфоткай(?:те)?|сделай(?:те)? (?:один |новый )?(?:фото|снимок|кадр|фотографию))(?: |$)""")
+    private val lookup=Regex("""(?:^| )(?:на карте|на картах|в карте|по карте|на часах|сколько времени|который час|в гугле|в расписании|в телефон|на фото|на снимке|в интернете|в сети|в базе|на сайте|отзывы|рейтинг|расписание|погоду|часы работы|цены|новости|маршрут|не снимай|не фотографируй|без фото|без камеры)(?: |$)""")
+    fun wantsPhoto(body:String):Boolean {
+        val text=VoiceCommands.normalize(body)
+        return cameraCommand.containsMatchIn(text) && !lookup.containsMatchIn(text)
+    }
+
     fun intent(body:String) = when(VoiceCommands.normalize(body).removePrefix("пожалуйста ").removeSuffix(" пожалуйста")) {
         "не интересно", "неинтересно", "мне не интересно", "мне неинтересно",
         "остановись", "останови рассказ", "пропусти", "пропусти рассказ", "стоп" -> Intent.SKIP

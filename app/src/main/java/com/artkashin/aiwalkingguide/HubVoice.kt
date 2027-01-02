@@ -31,10 +31,26 @@ internal class HubVoice(
     private var manualPause=false
     private var question=0
     private var answering=false
+    private var research:Job?=null
+    private var requested:NearbyPlace?=null
+    private var choices=emptyList<NearbyPlace>()
+    private var clarification=emptyList<NearbyPlace>()
+    private var clarifyUntil=0L
+    private val reports=linkedMapOf<String,JSONObject>()
+    private fun placeStatus(message:String,source:String="",reset:Boolean=false,facts:String="") {
+        send("placeStatus",JSONObject().put("message",message).put("source",source)
+            .put("busy",requested!=null && answering).put("reset",reset).put("facts",facts))
+    }
     private var deadline=0L
     val hasStory get()=tour.pending!=null
     private fun held()=manualPause || answering || now()<prefixUntil
     fun skipStory() {
+        if(requested!=null) {
+            requested=null
+            placeStatus("Рассказ о месте остановлен")
+            stop("Возвращаюсь к прогулке")
+            return
+        }
         val req=tour.pending ?: return
         tour.skip(req.ticket,now())
         manualPause=false
@@ -88,6 +104,13 @@ internal class HubVoice(
     private fun closePeer() {
         group.attach(0)
         answering=false
+        clarification=emptyList()
+        research?.cancel()
+        camera.cancelShot()
+        research=null
+        if(requested!=null) placeStatus("Связь прервалась. Выберите место ещё раз.")
+        requested=null
+        choices=emptyList()
         request?.cancel()
         request=null
         work?.cancel()
@@ -118,7 +141,7 @@ internal class HubVoice(
         syncHold()
         if (voice==GuideVoice.LOCAL) return stop("Только карта и база")
         if (account!=guide.account.accountVersion) {
-            if(account>=0) send("discard",JSONObject())
+            if(account>=0) { reports.clear(); send("discard",JSONObject()) }
             stop("Проверяю вход")
             lastAnswer=""
             account=guide.account.accountVersion
@@ -180,6 +203,67 @@ internal class HubVoice(
 
     fun suspendMic()=microphone(false)
 
+    private fun beginQuestion():Int {
+        answering=true
+        deadline=now()+120000
+        notice=""
+        label="$name · уточнение"
+        syncHold()
+        return ++question
+    }
+
+    fun placeStory(key:String) {
+        if(requested!=null) return
+        if(answering) return placeStatus("Сначала закончу ответ. Затем выберите место.",reset=true)
+        val place=NearbyPlace.from(surroundings.snapshot()).singleOrNull { it.key==key }
+            ?: return placeStatus("Список обновился. Выберите место ещё раз.",reset=true)
+        if(!ready || !authorized()) return placeStatus(place.title,
+            if(voice==GuideVoice.LOCAL) "Только карта и база" else "Для рассказа нужно подключение к Realtime.",
+            reset=true,facts=place.facts.ifBlank { "OpenStreetMap · ${place.distance} м" })
+        startPlace(place,beginQuestion(),null)
+    }
+
+    private fun startPlace(place:NearbyPlace,turn:Int,call:String?) {
+        val peer=id
+        clarification=emptyList()
+        requested=place
+        label="Готовлю рассказ · ${place.title}"
+        placeStatus(label,reset=true)
+        research=scope.launch {
+            val state=guide.state.value
+            val report=reports[place.key] ?: if(place.publicMap && !place.personal && place.facts.isBlank() &&
+                LiveWeb.planProblem(state)==null) {
+                try {
+                    withTimeoutOrNull(18000) {
+                        val token=guide.account.access()
+                        ensureActive()
+                        if(!valid(peer) || state.model!=guide.state.value.model) return@withTimeoutOrNull null
+                        val query=NearbyPlace.searchQuestion(place)
+                        PlanSearch.execute(LiveWeb.planRequest(http,token,state.model,query,"Odense, Danmark","da"))
+                    }
+                } catch(e:CancellationException) { throw e }
+                catch(_:Exception) { null }
+            } else null
+            ensureActive()
+            if(!valid(peer) || !answering || turn!=question) return@launch
+            if(report!=null) {
+                reports[place.key]=report
+                if(reports.size>16) reports.remove(reports.keys.first())
+            }
+            val card=place.evidence(report)
+            label="Рассказываю · ${place.title}"
+            val source=when {
+                card.has("research") -> report?.optJSONArray("urls")?.optString(0).orEmpty()
+                place.facts.isNotBlank() -> if(place.personal) "Личная заметка" else "Карточка гида"
+                else -> "Только данные OpenStreetMap"
+            }
+            placeStatus(label,source)
+            if(call!=null) post("result",JSONObject().put("call",call).put("output",card))
+            else post("question",JSONObject().put("question",turn).put("place",card)
+                .put("style",LiveStoryStyle.narration))
+        }
+    }
+
     private fun addressed(body:String,pcm:ShortArray) {
         if(!listening) return
         prefixUntil=0
@@ -193,21 +277,41 @@ internal class HubVoice(
             GuideSpeech.Intent.QUESTION -> {
                 if(!ready || !authorized()) { notice="Нет связи для ответа"; return }
                 if(answering) return
+                choices=NearbyPlace.from(surroundings.snapshot())
+                val turn=beginQuestion()
+                val look=GuideSpeech.wantsPhoto(body)
+                if(look) camera.forgetFrame()
+                val matches=if(look) emptyList() else NearbyPlace.matches(body,choices)
+                val previous=if(now()<clarifyUntil) NearbyPlace.ordinal(body,clarification) else null
+                clarification=emptyList()
+                if(previous!=null) return startPlace(previous,turn,null)
+                if(matches.size==1) return startPlace(matches.single(),turn,null)
+                if(matches.size>1) {
+                    clarification=matches
+                    clarifyUntil=now()+60000
+                    post("question",JSONObject().put("question",turn)
+                        .put("clarify",org.json.JSONArray(matches.map { it.title })))
+                    return
+                }
                 val current=tour.pending?.story?.place
                 val topic=current?.title.orEmpty().take(120)
                 val facts=if(current==null || current.source.startsWith("guide-pack:")) ""
                     else current.extract.take(530)
-                val turn=++question
-                answering=true
-                deadline=now()+90000
-                notice=""
-                label="$name · уточнение"
-                syncHold()
                 val bytes=java.nio.ByteBuffer.allocate(pcm.size*2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 bytes.asShortBuffer().put(pcm)
-                post("question",JSONObject().put("question",turn)
+                val data=JSONObject().put("question",turn)
                     .put("topic",topic).put("facts",facts)
-                    .put("pcm",java.util.Base64.getEncoder().encodeToString(bytes.array())))
+                    .put("choices",org.json.JSONArray(choices.map { it.summary() }))
+                    .put("pcm",java.util.Base64.getEncoder().encodeToString(bytes.array()))
+                if(!look) return post("question",data)
+                val peer=id
+                label="Жду снимок M02S"
+                research=scope.launch {
+                    val taken=camera.look(body)
+                    if(!valid(peer) || !answering || turn!=question) return@launch
+                    label=if(taken) "Рассматриваю снимок" else "Нет свежего фото M02S"
+                    post("question",data.put("photoReady",taken))
+                }
             }
         }
         syncHold()
@@ -216,6 +320,10 @@ internal class HubVoice(
     fun answerDone(peer:Int,turn:Int) {
         if(peer!=id || turn!=question || !answering) return
         answering=false
+        if(requested!=null) placeStatus("Рассказ завершён · ${requested?.title}")
+        requested=null
+        choices=emptyList()
+        research=null
         syncHold()
         label="$name · скажите «Гид, …»"
     }
@@ -242,6 +350,7 @@ internal class HubVoice(
         val current=tour.pending
         tourStatus=when {
             manualPause -> "На паузе · «Гид, продолжай»"
+            requested!=null -> if(current!=null) "Вернусь к рассказу · ${current.story.place.title}" else "По вашей просьбе"
             answering && current!=null -> "Уточнение · затем продолжу рассказ"
             current!=null && held() -> "Слушаю уточнение"
             current!=null -> "Рассказ · ${current.story.place.title}"
@@ -316,6 +425,12 @@ internal class HubVoice(
     fun invoke(ticket: Int, call: String, tool: String, args: String) {
         if(!valid(ticket) || !streaming || !call.matches(Regex("[A-Za-z0-9_-]{1,160}"))) return
         val result=tools.call(tool,args)
+        if(tool==NearbyPlace.TOOL && !result.has("error")) {
+            val place=choices.singleOrNull { it.key==result.optString("id") }
+            if(answering && requested==null && place!=null) return startPlace(place,question,call)
+            post("result",JSONObject().put("call",call).put("output",JSONObject().put("error","place_unavailable")))
+            return
+        }
         post("result",JSONObject().put("call",call).put("output",result))
     }
 }

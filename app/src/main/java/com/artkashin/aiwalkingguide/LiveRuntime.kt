@@ -120,6 +120,9 @@ internal class LiveRuntime(private val app: GuideApp) {
     private var glassesDeadline = 0L
     private var immediate = false
     private val address = LiveAddress.LOCAL
+    private var shutterTicket = -1
+    private var shutterPermit: CompletableDeferred<Boolean>?=null
+    private var shutterExpires=0L
     private var addressJob: Job? = null
     private var addressInput: Channel<AddressSample>? = null
     private var interrupted = false
@@ -291,6 +294,8 @@ internal class LiveRuntime(private val app: GuideApp) {
         app.getSystemService(PowerManager::class.java).currentThermalStatus else 0
 
     private fun closeAddress() {
+        shutterPermit?.complete(false)
+        shutterPermit=null
         addressInput?.cancel()
         addressInput = null
         addressJob?.cancel()
@@ -551,7 +556,6 @@ internal class LiveRuntime(private val app: GuideApp) {
                 }
             },
             error = { stopLive("M02S · " + it) },
-            singleShot = plan == PlanMode.PHOTO || plan == PlanMode.REALTIME_CAMERA,
             compact = plan == PlanMode.REALTIME_CAMERA
         )
         glasses?.choose(host)
@@ -625,7 +629,13 @@ internal class LiveRuntime(private val app: GuideApp) {
         addressInput = input
         addressJob = scope.launch {
             try {
-                wake.classify(input,ready) { ticket,accepted ->
+                wake.classify(input,ready,photo={ ticket,allowed ->
+                    if(input===addressInput && ticket==shutterTicket && glassesAllowed()) {
+                        val permit=shutterPermit
+                        if(permit!=null && permit.complete(allowed) && allowed && plan!=PlanMode.REALTIME_CAMERA)
+                            glasses?.start()
+                    }
+                }) { ticket,accepted ->
                     if (input === addressInput && activeId != 0 && !ending && !stopped) {
                         page.evaluateJavascript("addressResult($activeId,$ticket,$accepted)",null)
                     }
@@ -662,7 +672,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                 page.evaluateJavascript("turnStatus($id," + JSONObject.quote(data.toString()) + ")",null)
             })
         turns = session
-        session.ask(voice = !photos)
+        if(!photos) session.ask(voice=true)
     }
 
     private fun openTurn(place: Poi?) {
@@ -1163,9 +1173,22 @@ internal class LiveRuntime(private val app: GuideApp) {
 
         @JavascriptInterface fun addressSample(id: Int, ticket: Int, encoded: String) = runOnUiThread {
             if (address != LiveAddress.LOCAL || activeId != id || id == 0 || ending || stopped) return@runOnUiThread
+            if(glassesMode) {
+                shutterPermit?.complete(false)
+                shutterPermit=CompletableDeferred()
+                shutterTicket=ticket
+                shutterExpires=now()+14000
+            }
             if (interrupted || encoded.length != 43692 ||
                 addressInput?.trySend(AddressSample(ticket,encoded))?.isSuccess != true)
                 page.evaluateJavascript("addressResult($id,$ticket,false)",null)
+        }
+
+        @JavascriptInterface fun photoCommand(id:Int,ticket:Int,encoded:String)=runOnUiThread {
+            if(id==activeId && id!=0 && glassesAllowed() && ticket==shutterTicket &&
+                encoded.length in 43692..409600 && now()<shutterExpires)
+                addressInput?.trySend(AddressSample(ticket,encoded,true))
+            Unit
         }
 
         @JavascriptInterface fun nextTurn(id: Int, voice: Boolean) = runOnUiThread {
@@ -1187,7 +1210,19 @@ internal class LiveRuntime(private val app: GuideApp) {
         @JavascriptInterface fun realtimeTool(id: Int, callId: String, name: String, args: String) = runOnUiThread {
             if (activeId != id || id == 0 || plan != PlanMode.REALTIME_CAMERA || !glassesAllowed() || !samePlan())
                 return@runOnUiThread
-            realtimeCatalog?.invoke(callId,name,args)
+            val controller=realtimeCatalog ?: return@runOnUiThread
+            if(name!="take_photo") return@runOnUiThread controller.invoke(callId,name,args)
+            val permit=shutterPermit
+            scope.launch {
+                val allowed=permit!=null && withTimeoutOrNull(4500) { permit.await() }==true
+                if(controller===realtimeCatalog && activeId==id && glassesAllowed() && samePlan()) {
+                    if(allowed && permit===shutterPermit && now()<shutterExpires) {
+                        shutterPermit=null
+                        controller.invoke(callId,name,args)
+                    } else controller.invoke(callId,"denied",args)
+                }
+            }
+            Unit
         }
 
         @JavascriptInterface fun offer(id: Int, sdp: String) {
@@ -1216,7 +1251,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                                     page.evaluateJavascript("realtimeResult($id," + JSONObject.quote(json.toString()) + ")",null)
                                 }
                             })
-                    } else glasses?.start()
+                    }
                 }
                 if (sendGps || share) gpsUpdate(true)
             }

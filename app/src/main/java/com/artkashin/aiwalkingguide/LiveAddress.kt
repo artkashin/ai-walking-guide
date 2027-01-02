@@ -21,7 +21,7 @@ internal enum class LiveAddress(val mode: String) {
     }
 }
 
-internal data class AddressSample(val ticket: Int, val pcm: String)
+internal data class AddressSample(val ticket: Int, val pcm: String,val complete:Boolean=false)
 
 internal object GuideWord {
     const val grammar = """["гид","[unk]"]"""

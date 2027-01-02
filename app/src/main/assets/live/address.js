@@ -14,12 +14,14 @@ class AddressGate {
   idle() {
     this.state='idle';
     this.pending=[];
+    this.command=null;
     this.pre=[];
     this.quiet=this.age=0;
   }
   result(ticket,ok) {
     if(ticket!==this.serial || this.state!=='checking') return;
     if(ok) {
+      if(this.inspect)this.command=this.pending.slice();
       this.out.push(...this.pending);
       this.state='open';
     } else this.state='blocked';
@@ -56,12 +58,24 @@ class AddressGate {
         this.report({ticket:this.serial,pcm:pcm.buffer});
       }
       if(this.pending.length>=32) this.result(this.serial,false);
-    } else if(this.state==='open') this.out.push(samples);
+    } else if(this.state==='open') {
+      this.out.push(samples);
+      if(this.command && this.command.length<150)this.command.push(samples);
+      else this.command=null;
+    }
     if(this.age>=313 && this.state==='open') {
       this.state='blocked';
       this.report({state:'blocked'});
     }
     if(this.quiet>=16) {
+      // Only a prefix-approved, complete request may authorize an exposure.
+      if(this.command && this.state==='open'){
+        const pcm=new Int16Array(this.command.length*1024);
+        this.command.forEach((b,j)=>{
+          for(let i=0;i<1024;i++)pcm[j*1024+i]=Math.max(-32768,Math.min(32767,Math.round(b[i]*32768)));
+        });
+        this.report({ticket:this.serial,pcm:pcm.buffer,complete:true});
+      }
       this.idle();
       this.report({state:'idle'});
     }
@@ -82,6 +96,7 @@ class AddressGate {
     }
   }
   message(data) {
+    if('inspect' in data)this.inspect=data.inspect;
     if('active' in data) {
       this.offset=0;
       this.playing=this.buf=null;

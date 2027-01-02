@@ -44,7 +44,7 @@ internal class PlanTurns(
                     else "Что интересного видно на этом снимке?"
                 if (question.isBlank()) return@launch show("Не расслышал. Повторите вопрос.",true)
                 if (!allowed()) return@launch
-                val shot = surroundings?.invoke() ?: take?.let { shutter ->
+                val shot = if(voice && !GuideSpeech.wantsPhoto(question)) null else surroundings?.invoke() ?: take?.let { shutter ->
                     show("Снимаю на M02S…")
                     val next = CompletableDeferred<Shot>()
                     waiting = next

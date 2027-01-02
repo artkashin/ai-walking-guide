@@ -19,6 +19,7 @@ const {chromium}=require('playwright');
     window.deliver=o=>remote.send(JSON.stringify(o));
     window.audioFrames=[];
     window.Walk={
+      placeStory(id){window.selectedId=id},
       groupAction(name){window.lastAction=name},
       groupFailure(){throw Error('audio tap failed')},
       groupFrame(id,epoch,data){audioFrames.push([id,epoch,atob(data).length])},
@@ -63,12 +64,20 @@ const {chromium}=require('playwright');
   await p.evaluate(()=>{
     emit('init',{});
     emit('state',{scene:{gps:{accuracy_m:6},database:true,localEnabled:true,local:{title:'H.C. Andersens Hus'},
-      osm:{status:'ok',places:[{name:'Odense Slot',distance_m:47}]}},voice:'Realtime 2.1 · слушаю',online:true,ready:true,glasses:'Нет сигнала · поиск через 4 с'});
+      osm:{status:'ok',places:[{id:'way/198',name:'Odense Slot',distance_m:47},{id:'node/13',name:'Lille Café',kind:'cafe',distance_m:60}]}},voice:'Realtime 2.1 · слушаю',online:true,ready:true,glasses:'Нет сигнала · поиск через 4 с'});
     const c=document.createElement('canvas');c.width=128;c.height=100;
     c.getContext('2d').fillRect(0,0,128,100);
     window.jpeg=c.toDataURL('image/jpeg').split(',')[1];
   });
   assert.match(await p.innerText('#places'),/Odense Slot/);
+  await p.click('#places button:has-text("Lille Café")');
+  assert.equal(await p.evaluate(()=>selectedId),'node/13');
+  await p.click('#places button:has-text("H.C. Andersens Hus")');
+  assert.equal(await p.evaluate(()=>selectedId),'local:H.C. Andersens Hus');
+  await p.evaluate(()=>emit('placeStatus',{busy:true,message:'Готовлю рассказ',reset:true}));
+  assert(await p.isDisabled('#places button:first-child'));
+  await p.evaluate(()=>emit('placeStatus',{busy:false,message:'Готово',source:'https://example.org/cafe'}));
+  assert.equal(await p.innerText('#placeSource'),'Источник · example.org');
   if(process.env.HUB_FAKE)await p.screenshot({path:'../hub-screen.png'});
   assert(await p.isHidden('#share'));
   assert(await p.isHidden('#glassesRow'));
@@ -146,7 +155,16 @@ const {chromium}=require('playwright');
   assert.deepEqual(await p.evaluate(()=>drops),[[1,'network']]);
   await p.evaluate(()=>emit('close'));
   if(!process.env.HUB_FAKE){
-    await p.evaluate(()=>emit('open',{id:3,live:true}));
+    await p.evaluate(()=>{
+      window.localFrames=[];
+      Walk.playPcm=(id,rate,seq,data)=>{
+        const bytes=Uint8Array.from(atob(data),x=>x.charCodeAt(0));
+        if(seq && bytes.some(x=>x))localFrames.push([id,seq,bytes.length]);
+        return true;
+      };
+      Walk.audioReady=(id,seq)=>!window.holdOutput && localFrames.some(f=>f[0]===id && f[1]===seq);
+      emit('open',{id:3,live:true});
+    });
     await p.waitForFunction(()=>window.connectedId===3);
     await p.evaluate(()=>{
       emit('arrive',{id:3,ticket:13,place:{title:'Museum'}});
@@ -163,24 +181,36 @@ const {chromium}=require('playwright');
     }
     await p.evaluate(()=>{
       deliver({type:'input_audio_buffer.speech_started'});
+      if(!by('audio').muted || !localFrames.some(f=>f[0]===3 && f[2]===4096))throw Error('missing local output');
       if(!active.story.heard || acks.length)throw Error('premature completion');
       emit('hold',{id:3,held:true});
     });
     await p.waitForFunction(()=>active.story.queue.length>5);
     await p.evaluate(()=>{
       testGain.gain.value=0;
-      emit('question',clip(3));
+      emit('placeStatus',{busy:true,message:'Рассказываю',reset:true});
+      emit('question',{id:3,question:42,place:{name:'Lille Café',id:'node/13'},style:'Проверка.'});
       deliver({type:'response.done',response:{status:'completed'}});
       deliver({type:'output_audio_buffer.stopped'});
     });
     await p.waitForFunction(()=>{emit('pulse',{id:3});return active.turn?.kind==='answer'},null,{polling:100});
-    await p.evaluate(()=>{window.tail=active.story.queue.length;testGain.gain.value=0.12});
+    await p.waitForFunction(()=>messages.some(m=>m.response?.instructions?.includes('По прямой просьбе')));
+    await p.evaluate(()=>{
+      if(active.story.ticket!==13)throw Error('nearby place changed GPS reservation');
+      deliver({type:'response.output_audio_transcript.delta',delta:'Lille Café'});
+      groupMode(0,26,'');window.beforeAnswer=localFrames.length;window.holdOutput=true;
+      window.tail=active.story.queue.length;testGain.gain.value=0.12
+    });
+    await p.waitForFunction(()=>by('placeText').textContent==='Lille Café');
     await p.waitForFunction(()=>active.turn.sound);
     await p.evaluate(()=>{
       testGain.gain.value=0;
       deliver({type:'response.done',response:{status:'completed'}});
       deliver({type:'output_audio_buffer.stopped'});
     });
+    await p.waitForFunction(()=>{emit('pulse',{id:3});return active.waitAudio>0},null,{polling:100});
+    assert(await p.evaluate(()=>!acks.length && localFrames.length>beforeAnswer));
+    await p.evaluate(()=>window.holdOutput=false);
     await p.waitForFunction(()=>{emit('pulse',{id:3});return acks.length===1},null,{polling:100});
     await p.evaluate(()=>{
       if(active.story.queue.length!==tail || acks[0][1]!==42)throw Error('lost bookmark');

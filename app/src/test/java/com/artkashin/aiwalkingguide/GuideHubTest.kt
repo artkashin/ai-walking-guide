@@ -7,6 +7,16 @@ import org.junit.Test
 import okio.Buffer
 
 class GuideHubTest {
+    @Test fun onlyDirectCameraRequestsAuthorizeAShot() {
+        fun shot(text:String)=GuideSpeech.body(text)?.let(GuideSpeech::wantsPhoto)==true
+        for(line in listOf("Гид, посмотри, что это за дом", "Гид, пожалуйста, сделай фото",
+            "Гид, сфотографируй эту вывеску","Гид, взгляни на здание")) assertTrue(line,shot(line))
+        for(line in listOf("Посмотри на дом","Гид, не фотографируй", "Гид, что это?",
+            "Гид, посмотри на карте","Гид, посмотри отзывы о кафе","Гид, расскажи про это кафе",
+            "Гид, посмотри на фото","Наш гид, сделай снимок","Гид, расскажи, как сделать фото"))
+            assertFalse(line,shot(line))
+    }
+
     @Test fun cameraLossDoesNotCloseVoiceAndOldEventsCannotReconnect() {
         val camera=HubLink()
         val voice=HubLink()
@@ -57,7 +67,7 @@ class GuideHubTest {
         assertEquals(setOf("guide_status"),list())
         assertNull(tools.functions(false))
         scene=JSONObject("""{"gps":{"accuracy_m":9},"database":true,"local":{"title":"Дом"},"osm":{"status":"ok"}}""")
-        assertEquals(setOf("get_location","guide_status","search_local","find_nearby"),list())
+        assertEquals(setOf("get_location","guide_status","search_local","find_nearby","prepare_place_story"),list())
         assertEquals("Дом",tools.call("search_local").getString("title"))
         assertEquals("invalid_request",tools.call("get_location","{ \"latitude\": 0 }").getString("error"))
         assertEquals("invalid_request",tools.call("shell").getString("error"))

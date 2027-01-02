@@ -60,6 +60,7 @@ internal enum class GuideVoice { REALTIME, LOCAL;
  * Data is sampled again on every call, even when the caller has an old tools/list. */
 internal class GuideMcp(private val snapshot: () -> JSONObject) {
     private val descriptions = linkedMapOf(
+        NearbyPlace.TOOL to "Только по просьбе о конкретном месте из списка Рядом. Передай его точный id, при неоднозначности сначала уточни название.",
         "guide_status" to "Какие источники доступны гиду прямо сейчас.",
         "get_location" to LiveToolCatalog.Tool.GPS.description,
         "search_local" to LiveToolCatalog.Tool.LOCAL.description,
@@ -72,6 +73,7 @@ internal class GuideMcp(private val snapshot: () -> JSONObject) {
         add("guide_status")
         if (data.has("gps") && !data.isNull("gps")) {
             add("get_location")
+            if(NearbyPlace.from(data).isNotEmpty()) add(NearbyPlace.TOOL)
             if (data.optBoolean("database")) add("search_local")
             if (data.optJSONObject("osm")?.optString("status") in setOf("ok","empty")) add("find_nearby")
         }
@@ -98,18 +100,26 @@ internal class GuideMcp(private val snapshot: () -> JSONObject) {
         if (method == "tools/list") {
             listed = names
             return result(JSONObject().put("tools",JSONArray(names.map {
-                JSONObject().put("name",it).put("description",descriptions.getValue(it))
-                    .put("inputSchema",JSONObject().put("type","object").put("properties",JSONObject())
-                        .put("additionalProperties",false))
+                val schema=JSONObject().put("type","object").put("properties",JSONObject()).put("additionalProperties",false)
+                if(it==NearbyPlace.TOOL) {
+                    schema.getJSONObject("properties").put("id",JSONObject().put("type","string"))
+                    schema.put("required",JSONArray().put("id"))
+                }
+                JSONObject().put("name",it).put("description",descriptions.getValue(it)).put("inputSchema",schema)
             })))
         }
         if (method != "tools/call") return error(-32601)
         val args = req.optJSONObject("params") ?: return error(-32602)
         val name = args.optString("name")
-        if (name !in descriptions || args.has("arguments") && args.optJSONObject("arguments")?.length() != 0)
+        val selected=if(name==NearbyPlace.TOOL) {
+            NearbyPlace.argument(args.optJSONObject("arguments")?.toString().orEmpty()) ?: return error(-32602)
+        } else null
+        if (name !in descriptions || selected==null && args.has("arguments") && args.optJSONObject("arguments")?.length() != 0)
             return error(-32602)
         val value = when {
             name !in names -> JSONObject().put("error","unavailable").put("tool",name)
+            selected!=null -> NearbyPlace.from(data).singleOrNull { it.key==selected }?.evidence(null)
+                ?: JSONObject().put("error","place_unavailable")
             name == "guide_status" -> JSONObject().put("available",JSONArray(names)).put("glasses",data.optString("glasses"))
             name == "get_location" -> data.getJSONObject("gps")
             name == "search_local" -> data.optJSONObject("local") ?: JSONObject().put("status","empty")
@@ -146,8 +156,9 @@ internal class GuideTools(private val server: GuideMcp) {
     }
     fun call(name: String, arguments: String="{}"): JSONObject {
         val invalid = JSONObject().put("error","invalid_request")
-        if (arguments.length > 128 || !arguments.matches(Regex("""\s*\{\s*}\s*"""))) return invalid
-        val result=request("tools/call",JSONObject().put("name",name).put("arguments",JSONObject())) ?: return invalid
+        if(name==NearbyPlace.TOOL && NearbyPlace.argument(arguments)==null) return invalid
+        if (name!=NearbyPlace.TOOL && (arguments.length > 128 || !arguments.matches(Regex("""\s*\{\s*}\s*""")))) return invalid
+        val result=request("tools/call",JSONObject().put("name",name).put("arguments",if(name==NearbyPlace.TOOL) JSONObject(arguments) else JSONObject())) ?: return invalid
         val content=result.getJSONArray("content")
         return JSONObject(content.getJSONObject(0).getString("text")).apply {
             if (content.length()>1) put("jpeg",content.getJSONObject(1).getString("data"))

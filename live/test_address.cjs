@@ -41,6 +41,17 @@ assert(feed(speech,350));
 assert(!feed(speech,25)); // never hold the gate open in continuous noise
 assert(!feed(silence,20));
 
+gate.message({inspect:true,active:true});
+feed(speech,14);
+gate.result(5,false);
+feed(silence,18);
+assert(!notices.some(x=>x.complete));
+feed(speech,14);
+gate.result(6,true);
+feed(speech,6);
+feed(silence,22);
+assert.deepEqual(notices.filter(x=>x.complete).map(x=>x.ticket),[6]);
+
 (async()=>{
  const server=http.createServer((req,res)=>{
    if(req.url==='/') return res.writeHead(200,{'Content-Type':'text/html'}).end(fs.readFileSync(root+'walk.html'));

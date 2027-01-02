@@ -20,6 +20,11 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 import kotlin.math.sin
 
+// A walk in guide-only mode publishes post-pause Realtime PCM from WebView.
+// A local headset change cannot switch that source to a microphone.
+internal fun pauseGroupOnRemoval(walk:Boolean,mode:String)=
+    mode!="private" && !(walk && mode=="guide")
+
 /** Android adapter. Only audio ingestion runs on the WebView bridge thread. */
 internal class GroupHost(
     private val app: Context,
@@ -38,7 +43,7 @@ internal class GroupHost(
     private val routes = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(devices: Array<out AudioDeviceInfo>) {
             // Do not keep broadcasting a different microphone after a headset disconnects.
-            if (enabled && mode != "private" && devices.any { it.isSource || it.isSink }) pause(true)
+            if (enabled && pauseGroupOnRemoval(walk,mode) && devices.any { it.isSource || it.isSink }) pause(true)
         }
     }
     private var dialog: AlertDialog? = null
