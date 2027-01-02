@@ -39,7 +39,7 @@ tap() {
     if point=$(python3 - "$1" <<'PY'
 import re,sys,xml.etree.ElementTree as ET
 for node in ET.parse("screen.xml").iter("node"):
-    if sys.argv[1] in (node.get("text"),node.get("content-desc")):
+    if any(sys.argv[1] in node.get(attr, "").splitlines() for attr in ("text","content-desc")):
         x,y,r,b=map(int,re.findall(r'-?\d+',node.get("bounds")))
         if r>x and b>y:
             print((x+r)//2,(y+b)//2)
@@ -55,8 +55,12 @@ PY
   cat screen.xml
   return 1
 }
-tap 'Ещё'
+tap 'Настройки'
 tap 'Очки M02S'
+tap '← Настройки'
+grep -Fq 'Использовать очки M02S' screen.xml
+tap 'Дополнительно'
+tap 'Диагностика M02S'
 sleep 2
 adb shell uiautomator dump /sdcard/m02s.xml
 adb exec-out cat /sdcard/m02s.xml > screen.xml
@@ -77,10 +81,13 @@ grep -Fq 'Видео и микрофон очков' labels.xml
 grep -Fq 'Фото и микрофон очков' labels.xml
 grep -Fq 'Только микрофон очков' labels.xml
 grep -Fq 'Фото с очков и микрофон телефона' labels.xml
-echo 'M02S opened from the main menu with all six checks'
+echo 'M02S opened from Settings with all six checks'
 adb shell input keyevent BACK
+tap '← Настройки'
+tap '← На главную'
 sleep 1
 adb shell uiautomator dump /sdcard/home.xml
 adb exec-out cat /sdcard/home.xml > home.xml
 grep -Fq 'Гид рядом' home.xml
+grep -Fq 'Начать прогулку' home.xml
 adb shell am force-stop "$app"
