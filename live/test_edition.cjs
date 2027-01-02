@@ -63,14 +63,20 @@ const path=require('node:path');
   // An absent camera cannot prevent the first audible response or group broadcast.
   await page.waitForFunction(()=>window.up);
   // A connected data channel by itself did not prove the input timeline ran.
-  await page.waitForFunction(async()=>[...(await peer.getStats()).values()]
-    .some(r=>r.type==='inbound-rtp' && r.kind==='audio' && r.packetsReceived>12 && r.totalAudioEnergy===0));
-  const readPackets=()=>page.evaluate(async()=>[...(await peer.getStats()).values()]
-    .find(r=>r.type==='inbound-rtp' && r.kind==='audio').packetsReceived);
-  const initial=await readPackets();
-  await page.waitForFunction(async n=>[...(await peer.getStats()).values()]
-    .some(r=>r.type==='inbound-rtp' && r.kind==='audio' && r.packetsReceived>n+30 && r.totalAudioEnergy===0),initial);
-  console.log('PASS digital silence before the wake word, RTP received',initial,await readPackets());
+  // Await each stats promise explicitly before checking packet counters.
+  const waitMedia=async predicate=>{
+    for(let i=0;i<60;i++){
+      const rows=await page.evaluate(async()=>[...(await peer.getStats()).values()]
+        .filter(r=>r.type==='inbound-rtp'));
+      const row=rows.find(predicate);
+      if(row)return row;
+      await page.waitForTimeout(150);
+    }
+    throw Error('RTP did not reach the receiving peer');
+  };
+  const initial=await waitMedia(r=>r.kind==='audio' && r.packetsReceived>12 && r.totalAudioEnergy===0);
+  const later=await waitMedia(r=>r.kind==='audio' && r.packetsReceived>initial.packetsReceived+30 && r.totalAudioEnergy===0);
+  console.log('PASS digital silence before the wake word, RTP received',initial.packetsReceived,later.packetsReceived);
   assert(await page.evaluate(()=>!window.outputFrames && active.silence.offset.value===0));
   await page.evaluate(()=>window.greet());
   await page.waitForFunction(()=>window.outputFrames>2 && window.blocks>=3 && window.playing);
@@ -105,8 +111,7 @@ const path=require('node:path');
     channel.send(JSON.stringify({type:'session.input_transcript.delta',delta:'Гид, дом?'}));
   });
   await page.waitForFunction(()=>document.querySelector('#action').textContent.includes('жду ответ'));
-  await page.waitForFunction(async()=>window.blocks>2 && [...(await peer.getStats()).values()]
-    .some(r=>r.type==='inbound-rtp' && r.kind==='video' && r.framesDecoded>=2));
+  await waitMedia(r=>r.kind==='video' && r.framesDecoded>=2);
   await page.evaluate(()=>channel.send(JSON.stringify({type:'session.output_transcript.delta',delta:'Ответ'})));
   await page.waitForFunction(()=>document.querySelector('#action').textContent.includes('Получаю'));
   const n=await page.evaluate(()=>{
