@@ -89,6 +89,7 @@ internal class HubVoice(
     private fun now()=SystemClock.elapsedRealtime()
     private val id get()=link.generation
     val ready get()=link.ready && usable
+    val blocked get()=link.phase==HubLink.Phase.BLOCKED
     private var images=false
     val canSee get()=ready && authorized() && images
     val streaming get()=ready
@@ -383,13 +384,19 @@ internal class HubVoice(
         syncHold()
     }
 
-    fun answerDone(peer:Int,turn:Int) {
+    fun answerDone(peer:Int,turn:Int,failed:Boolean=false) {
         if(peer!=id || turn!=question || !answering) return
         answering=false
         acknowledging=false
         val next=afterAck
         afterAck=null
-        if(requested!=null) placeStatus("Рассказ завершён · ${requested?.title}")
+        if(failed) {
+            research?.cancel()
+            clarification=emptyList()
+            notice="Нет ответа · можно задать вопрос ещё раз"
+            heardUntil=now()+8000
+        }
+        if(requested!=null) placeStatus(if(failed) "Не удалось озвучить место" else "Рассказ завершён · ${requested?.title}")
         requested=null
         choices=emptyList()
         research=null
@@ -398,14 +405,16 @@ internal class HubVoice(
         if(next!=null && valid(peer)) addressed(next.first,next.second)
     }
 
-    fun storyDone(peer:Int,ticket:Int) {
+    fun storyDone(peer:Int,ticket:Int,failed:Boolean=false) {
         if(!valid(peer) || peer!=storyPeer || ticket!=tour.pending?.ticket) return
-        tour.finish(ticket,now(),true)
+        tour.finish(ticket,now(),!failed)
+        if(failed) autoRetryAt=now()+60000
         storyPeer=-1
         manualPause=false
         tourStatus=tour.status
     }
 
+    private var autoRetryAt=0L
     fun guideTick(enabled:Boolean, hot:Boolean) {
         val time=now()
         val state=guide.state.value
@@ -415,6 +424,10 @@ internal class HubVoice(
         }
         if(!ready || !authorized()) {
             tourStatus=if(hasStory) "Рассказ на паузе · жду Realtime" else "Жду Realtime"
+            return
+        }
+        if(time<autoRetryAt) {
+            tourStatus="Авторассказ прервался · вопросы доступны"
             return
         }
         val current=tour.pending

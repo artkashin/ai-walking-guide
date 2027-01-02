@@ -258,7 +258,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         if(!devices) {
             updateNotification()
             val data=scene.snapshot()
-            status.put("input",voice.inputStatus()).put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
+            status.put("blocked",voice.blocked).put("input",voice.inputStatus()).put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
                 .put("hasStory",voice.hasStory).put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
                 .put("online",online).put("hasFrame",camera.fresh()!=null)
         }
@@ -271,6 +271,9 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
     private inner class Bridge {
         @JavascriptInterface fun playPcm(id:Int,rate:Int,seq:Int,data:String)=audio.offer(id,rate,seq,data)
         @JavascriptInterface fun audioReady(id:Int,seq:Int)=audio.ready(id,seq)
+        @JavascriptInterface fun retryVoice()=ui {
+            if(running && visible && !devices && micEnabled && voice.blocked) voice.stop("Переподключаю голос")
+        }
         @JavascriptInterface fun testReply()=ui { if(running && visible && !devices && micEnabled) voice.testReply() }
         @JavascriptInterface fun testSound()=ui { if(running) audio.test() }
         @JavascriptInterface fun stop() = ui { end() }
@@ -281,9 +284,10 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             if(running && !devices) voice.lost(id,when(code) {
                 "mic" -> "Микрофон недоступен"
                 "audio" -> "Нет воспроизведения · проверьте звук"
-                "rejected" -> "Модель отклонила сеанс"
+                "auth" -> "Realtime · не удалось открыть сеанс"
+                "protocol" -> "Ошибка обработки голосового события"
                 else -> "Связь потеряна"
-            },permanent=code=="rejected")
+            },permanent=code=="auth" || code=="protocol")
         }
         @JavascriptInterface fun groupAction(action:String)=ui {
             if(options.share && visible && running && !devices && action in setOf("Start","Invite","Voice","Pause","Stop"))
@@ -297,6 +301,12 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         @JavascriptInterface fun skipStory()=ui { if(running && !devices) voice.skipStory() }
         @JavascriptInterface fun storyDone(id:Int,ticket:Int)=ui {
             if(running && !devices) voice.storyDone(id,ticket)
+        }
+        @JavascriptInterface fun answerFailed(id:Int,turn:Int)=ui {
+            if(running && !devices) voice.answerDone(id,turn,failed=true)
+        }
+        @JavascriptInterface fun storyFailed(id:Int,ticket:Int)=ui {
+            if(running && !devices) voice.storyDone(id,ticket,failed=true)
         }
         @JavascriptInterface fun answerDone(id:Int,turn:Int)=ui {
             if(running && !devices) voice.answerDone(id,turn)

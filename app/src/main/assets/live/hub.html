@@ -35,7 +35,9 @@ details>div{display:flex;justify-content:space-between;padding:7px 0;gap:12px}
 <body><main>
 <header><button onclick="leave()">‹ К гиду</button><span id="time">AI Walking Guide</span></header>
 <h1 id="title">Прогулка</h1>
-<div id="banner"><strong id="headline" role="status">Запускаю гида…</strong><small id="hint"></small><small id="background"></small></div>
+<div id="banner"><strong id="headline" role="status">Запускаю гида…</strong><small id="hint"></small><small id="background"></small>
+<small id="rtIssue" role="status" style="overflow-wrap:anywhere;color:#843425"></small>
+<button id="retryVoice" hidden onclick="Walk.retryVoice()">Подключить голос заново</button></div>
 <aside id="sound" hidden><small id="soundStatus" role="status"></small>
 <small id="inputStatus"></small>
 <button id="soundTest" onclick="Walk.testSound()">Проверить звук</button>
@@ -146,6 +148,7 @@ function placeStatus(d){
 function state(d){
   by('sound').hidden=!d.sound || (!devices && mapOnly);
   text('soundStatus',d.sound||'');
+  by('retryVoice').hidden=devices || mapOnly || !d.blocked;
   text('inputStatus',d.input||'');
   by('replyTest').hidden=devices || mapOnly || !d.ready;
   by('banner').dataset.on=(devices?d.linked:d.ready)?'yes':'no';
@@ -168,7 +171,11 @@ function state(d){
 }
 function send(s,msg){
   if(active!==s||s.dc.readyState!=='open')return false;
-  try{s.dc.send(JSON.stringify(msg));return true}catch{lost(s,'network');return false}
+  // Correlate late catalogue/context errors separately from a spoken answer.
+  const key='walk_'+s.id+'_'+(++s.serial);
+  msg.event_id=key;
+  if(msg.type==='response.create' && s.turn)s.turn.request=key;
+  try{s.dc.send(JSON.stringify(msg));return key}catch{lost(s,'network');return false}
 }
 function item(s,body){return send(s,{type:'conversation.item.create',item:body})}
 function info(s,data,jpeg){
@@ -276,8 +283,11 @@ function ask(s){
   const q=s.question;
   if(q.acknowledge){
     s.turn=turn('answer');s.rounds=0;s.reply='';
-    send(s,{type:'response.create',response:{tool_choice:'none',instructions:
-      'Слушатель позвал тебя по имени. Произнеси только «Да, я здесь». Больше ничего не говори.'}});
+    // A real user turn, even when the previous item was just a GPS update.
+    // No recording, image, new location or per-response overrides for this probe.
+    s.turn.probeItem=item(s,{type:'message',role:'user',content:[{type:'input_text',
+        text:'Гид, ты меня слышишь? Ответь только «Да, я здесь». Без инструментов.'}]});
+    if(!s.turn.probeItem || !send(s,{type:'response.create'}))return lost(s,'network');
     return;
   }
   if(q.clarify){
@@ -320,7 +330,8 @@ function pulse(s){
   if(s.ctx?.state==='suspended')s.ctx.resume().catch(()=>lost(s,'audio'));
   const t=s.turn,now=Date.now();
   if(t){
-    if(now-t.started>85000 || (!t.sound && t.done && now-t.last>4000))return lost(s,'network');
+    if(!t.sound && t.done && now-t.last>4000)return failTurn(s,{code:'no_audio'});
+    if(now-t.started>85000)return lost(s,'network');
     if(s.calls.size || now<(t.until||0) || !t.sound || !t.done ||
        now-t.last<(t.stopped?450:2600))return;
     if(t.kind==='answer' && s.native && !drained(s))return;
@@ -328,6 +339,7 @@ function pulse(s){
     if(t.kind==='answer'){
       const id=s.question.question;
       s.question=null;
+      text('rtIssue','');
       Walk.answerDone(s.id,id);
       return;
     }
@@ -440,6 +452,33 @@ function result(s,d){
   if(image && s.view)info(s,'Кадр M02S для вопроса',image);
   if(!s.calls.size)send(s,{type:'response.create'});
 }
+// Never show raw server messages, credentials, coordinates or conversation data.
+function issue(stage,error={}){
+  const token=v=>typeof v==='string' && /^[a-z][a-z0-9_.\[\]-]{0,70}$/i.test(v) &&
+    !/^(?:sk-|ek_|bearer)/i.test(v) ? v : '';
+  const why=token(error?.code)||token(error?.type)||'unknown';
+  const param=token(error?.param);
+  text('rtIssue',['Realtime',stage,why,param].filter(Boolean).join(' · '));
+}
+function failTurn(s,error){
+  const t=s.turn;
+  if(!t)return;
+  const answer=t.kind==='answer';
+  issue(!answer?'Авторассказ':s.question?.acknowledge?'Проверка голоса':'Ответ',error);
+  s.turn=null;
+  s.calls.clear();
+  s.waitAudio=0;
+  if(answer){
+    const q=s.question;
+    s.question=null;
+    Walk.answerFailed(s.id,q.question);
+  }else{
+    const story=s.story;
+    s.story=null;
+    Walk.storyFailed(s.id,story.ticket);
+    if(s.question)pulse(s);
+  }
+}
 function peerEvent(s,e){
   if(active!==s)return;
   const type=e.type;
@@ -448,31 +487,45 @@ function peerEvent(s,e){
     return;
   }
   if(type==='session.closed')return lost(s,'network');
-  if(type==='error'){
-    if(e.error?.code==='conversation_already_has_active_response')return lost(s,'network');
-    if(e.error?.type==='server_error')return lost(s,'network');
-    return lost(s,'rejected');
-  }
   const t=s.turn;
+  if(type==='error'){
+    const err=e.error||{};
+    const key=err.event_id;
+    if(!s.ready || err.type==='authentication_error' || ['session_expired','invalid_api_key'].includes(err.code)){
+      issue('Подключение',err);
+      return lost(s,err.code==='session_expired'?'network':'auth');
+    }
+    if(!t || (key && key!==t.request && key!==t.probeItem)){
+      issue('Событие',err);
+      return;
+    }
+    // A rejected request must not lock the entire walk. Keep the peer and
+    // release only the affected turn. Never automatically replay a question.
+    return failTurn(s,err);
+  }
   if(!s.ready || !t)return;
   // VAD edges and transcripts alone cannot stop or confirm narration.
   if(type==='output_audio_buffer.started'){t.stopped=false;t.last=Date.now()}
   if(type==='output_audio_buffer.stopped'){t.stopped=true;t.last=Date.now()}
-  if(type==='response.created'){t.done=false;s.reply=''}
+  if(type==='response.created'){t.done=false;t.responseId=e.response?.id;s.reply=''}
+  const responseId=e.response_id||e.response?.id;
+  if(t.responseId && responseId && responseId!==t.responseId)return;
   if(type==='response.output_audio_transcript.delta'){
     s.reply=(s.reply+String(e.delta||'')).slice(-1200);
     if(t.kind==='story')s.story.transcript=s.reply;
     text(t.kind==='answer' && placeBusy?'placeText':'last',s.reply);Walk.remember(s.id,s.reply)
   }
   if(type==='response.done'){
-    if(e.response?.status==='failed')return lost(s,'rejected');
-    if(e.response?.status!=='completed')return lost(s,'network');
+    if(e.response?.status!=='completed'){
+      const detail=e.response?.status_details;
+      return failTurn(s,detail?.error||{code:detail?.reason||e.response?.status});
+    }
     const calls=(e.response.output||[]).filter(o=>o.type==='function_call' && !s.seen.has(o.call_id));
     if(!calls.length){t.done=true;t.last=Date.now();return}
-    if(t.kind!=='answer')return lost(s,'rejected');
-    if(++s.rounds>5 || calls.length>8)return lost(s,'rejected');
+    if(t.kind!=='answer' || s.question?.acknowledge)return failTurn(s,{code:'unexpected_tool'});
+    if(++s.rounds>5 || calls.length>8)return failTurn(s,{code:'tool_limit'});
     for(const c of calls){
-      if(!/^[a-zA-Z0-9_-]{1,160}$/.test(c.call_id))return lost(s,'rejected');
+      if(typeof c.call_id!=='string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(c.call_id))return failTurn(s,{code:'invalid_call_id'});
       s.calls.add(c.call_id);s.seen.add(c.call_id);
     }
     for(const c of calls){
@@ -486,7 +539,7 @@ async function openPeer({id}){
   let s;
   try{
     const pc=new RTCPeerConnection(),dc=pc.createDataChannel('oai-events');
-    s=active={id,pc,dc,native:typeof Walk.playPcm==='function',seq:0,calls:new Set(),seen:new Set(),rounds:0,reply:'',epoch:0};
+    s=active={id,pc,dc,serial:0,native:typeof Walk.playPcm==='function',seq:0,calls:new Set(),seen:new Set(),rounds:0,reply:'',epoch:0};
     pc.ontrack=({track})=>{
       if(active!==s || track.kind!=='audio')return;
       // Chromium only pulls an inbound RTC track reliably when a media element
@@ -521,7 +574,7 @@ async function openPeer({id}){
       else if(!s.grace)s.grace=setTimeout(()=>lost(s,'network'),6000);
     };
     dc.onclose=dc.onerror=()=>lost(s,'network');
-    dc.onmessage=({data})=>{try{peerEvent(s,JSON.parse(data))}catch{lost(s,'rejected')}};
+    dc.onmessage=({data})=>{try{peerEvent(s,JSON.parse(data))}catch{if(active===s){issue('Обработка события',{code:'client_event_error'});lost(s,'protocol')}}};
     // A silent outbound track. Only a native-authorized clip can feed it.
     const ctx=s.ctx=new AudioContext();
     s.sink=ctx.createMediaStreamDestination();
@@ -531,7 +584,7 @@ async function openPeer({id}){
     for(const track of s.mic.getAudioTracks())pc.addTrack(track,s.mic);
     const offer=await pc.createOffer();await pc.setLocalDescription(offer);
     if(active===s)Walk.offer(id,offer.sdp);
-  }catch{if(s)lost(s,'mic');else Walk.lost(id,'rejected')}
+  }catch{if(s)lost(s,'mic');else Walk.lost(id,'protocol')}
 }
 function hub(type,raw){
   if(closed)return;
