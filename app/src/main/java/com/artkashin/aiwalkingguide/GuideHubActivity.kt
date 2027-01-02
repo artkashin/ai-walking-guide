@@ -24,6 +24,7 @@ class GuideHubActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream=android.media.AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as GuideApp
         val devices=intent.getBooleanExtra("glasses",false)
@@ -53,6 +54,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
     private val guide get()=app.guide
     private val options=WalkOptions.read(WalkOptions.store(app))
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private val audio=HubAudio(app,devices || options.useGlasses)
     private val origin="https://appassets.androidplatform.net"
     private val network by lazy { LiveNetwork(app) { if(running) tick() } }
     private val model=options.model
@@ -82,7 +84,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             group.notice.takeIf { it.isNotBlank() },
             if(micEnabled) (if(voice.ready) "Голос" else "Голос ждёт связи") else null,
             if(locating) "GPS" else null,
-            if(bluetoothEnabled) (if(!camera.ready) "Поиск M02S" else if(voice.canSee && network.online(false)) "Автофото M02S" else "M02S") else null
+            if(bluetoothEnabled) (if(!camera.ready) "Поиск M02S" else if(voice.canSee && network.online(false)) "M02S · по просьбе" else "M02S") else null
         ).joinToString(" · ").ifEmpty { "Локальный гид" })
     }
     private lateinit var page: WebView
@@ -113,6 +115,10 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         LocationManagerCompat.isLocationEnabled(app.getSystemService(android.location.LocationManager::class.java))
     val bluetoothEnabled get()=options.useGlasses && blePermissions.all(::granted)
     private fun send(name: String,data: JSONObject=JSONObject()) {
+        when(name) {
+            "open" -> audio.bind(data.getInt("id"))
+            "discard","close" -> audio.bind(0)
+        }
         if(loaded && !ended && !rendererGone) page.evaluateJavascript("hub("+JSONObject.quote(name)+","+JSONObject.quote(data.toString())+")",null)
     }
 
@@ -247,7 +253,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         }
         bind=false
         val status=JSONObject().put("glasses",camera.label).put("paired",WalkCamera.remembered(app))
-            .put("linked",camera.ready)
+            .put("linked",camera.ready).put("sound",audio.status())
         if(!devices) {
             updateNotification()
             val data=scene.snapshot()
@@ -262,6 +268,9 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         main.post { if(!ended && (visible || service!=null)) action() }
     }
     private inner class Bridge {
+        @JavascriptInterface fun playPcm(id:Int,rate:Int,seq:Int,data:String)=audio.offer(id,rate,seq,data)
+        @JavascriptInterface fun audioReady(id:Int,seq:Int)=audio.ready(id,seq)
+        @JavascriptInterface fun testSound()=ui { if(running) audio.test() }
         @JavascriptInterface fun stop() = ui { end() }
         @JavascriptInterface fun pair() = ui { if(running && devices) { bind=true; tick() } }
         @JavascriptInterface fun offer(id: Int,sdp: String)=ui { if(running && !devices) voice.offer(id,sdp) }
@@ -269,6 +278,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         @JavascriptInterface fun lost(id: Int, code: String)=ui {
             if(running && !devices) voice.lost(id,when(code) {
                 "mic" -> "Микрофон недоступен"
+                "audio" -> "Нет воспроизведения · проверьте звук"
                 "rejected" -> "Модель отклонила сеанс"
                 else -> "Связь потеряна"
             },permanent=code=="rejected")
@@ -333,6 +343,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             camera.stop("")
         }
         ended=true
+        audio.close()
         scope.cancel()
         if(acquired) scope.coroutineContext[Job]!!.invokeOnCompletion { CaptureGate.device.release(token) }
         if(app.walk===this) app.walk=null

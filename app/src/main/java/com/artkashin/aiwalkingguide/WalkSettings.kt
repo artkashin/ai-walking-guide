@@ -101,7 +101,7 @@ internal fun WalkOptionsPanel(page:WalkSection,connected:Boolean,open:(WalkSecti
                 OutlinedButton(onClick={
                     context.startActivity(Intent(context,GuideHubActivity::class.java).putExtra("glasses",true))
                 }) { Text("Проверить и выбрать очки") }
-                Text("При доступном голосовом канале гид отправляет модели кадр примерно раз в 15 секунд. Очки могут сохранять фото. Без очков прогулка продолжается.")
+                Text("Только по просьбе «Гид, посмотри» или «Гид, сделай фото» очки делают один снимок для Realtime. Очки могут сохранять фото. Без очков прогулка продолжается.")
             } else Text("Гид не ищет очки и не делает снимки.")
         }
         WalkSection.GROUP -> {

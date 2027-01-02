@@ -3,7 +3,7 @@ package com.artkashin.aiwalkingguide
 import android.app.Activity
 import android.os.SystemClock
 import com.artkashin.aiwalkingguide.m02s.WalkCamera
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.*
 import org.json.JSONObject
 
 /** Camera link lifetime is independent of every voice peer. */
@@ -11,7 +11,7 @@ internal class HubCamera(private val host: android.content.Context, private val 
     private val scene: () -> JSONObject, private val frame: (PlanTurns.Shot?) -> Unit) {
     private var device: LiveGlasses? = null
     private val link = HubLink()
-    private var nextPhoto = 0L
+    private var pending:CompletableDeferred<Boolean>?=null
     private var binding = false
     private var canShoot = false
     private var last: PlanTurns.Shot? = null
@@ -25,7 +25,37 @@ internal class HubCamera(private val host: android.content.Context, private val 
     fun forgetFrame() {
         if (last!=null) { last=null; frame(null) }
     }
+    fun cancelShot() {
+        val old=pending
+        pending=null
+        if(old?.isActive==true && ready) {
+            // Invalidate even a JPEG already in flight before accepting a new request.
+            link.reset()
+            device?.close()
+            device=null
+        }
+        old?.complete(false)
+        forgetFrame()
+    }
+    suspend fun look(command:String):Boolean {
+        if(!GuideSpeech.wantsPhoto(command) || !canShoot || !ready || pending!=null) return false
+        val camera=device ?: return false
+        forgetFrame()
+        val result=CompletableDeferred<Boolean>()
+        pending=result
+        label="Снимаю по запросу…"
+        return try {
+            camera.start()
+            withTimeoutOrNull(12000) { result.await() } ?: false
+        } finally {
+            if(pending===result) {
+                if(result.isActive) cancelShot() else pending=null
+                if(ready) label="Подключены · фото по запросу"
+            }
+        }
+    }
     fun stop(message: String) {
+        cancelShot()
         label = message
         link.reset()
         binding=false
@@ -37,13 +67,8 @@ internal class HubCamera(private val host: android.content.Context, private val 
         canShoot=photo
         if (fresh()==null) forgetFrame()
         if (find) stop("Выбор очков")
-        if (ready) {
-            if (photo && now() >= nextPhoto) {
-                nextPhoto=now()+15000
-                device?.start()
-            }
-            return
-        }
+        if (!canShoot) cancelShot()
+        if (ready) return
         if (link.busy) return
         if (!find && link.phase==HubLink.Phase.BLOCKED) return
         val id = link.start(now())
@@ -57,16 +82,16 @@ internal class HubCamera(private val host: android.content.Context, private val 
             ready={
                 if (link.connected(id,now())) {
                     binding=false
-                    label="Подключены"
-                    nextPhoto=0
+                    label="Подключены · фото по запросу"
                 }
             },
             canCapture={link.generation==id && ready},
             nearby=scene,
             deliver={jpeg,at,data ->
-                if (link.generation==id && ready && canShoot && data!=null) {
+                if (link.generation==id && ready && canShoot && pending?.isActive==true && data!=null) {
                     last=PlanTurns.Shot(jpeg,at,data)
                     frame(last)
+                    pending?.complete(true)
                 }
             },
             error={cause ->
@@ -75,9 +100,9 @@ internal class HubCamera(private val host: android.content.Context, private val 
                     device=null
                     reason=cause.take(85)
                     label=if (blocked) cause else "Нет связи · $reason"
-                    forgetFrame()
+                    cancelShot()
                 }
-            },singleShot=true,compact=true)
+            },compact=true)
         device=next
         if (find) next.bind(host as Activity) else next.watch(host)
     }

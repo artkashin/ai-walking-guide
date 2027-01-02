@@ -36,6 +36,8 @@ details>div{display:flex;justify-content:space-between;padding:7px 0;gap:12px}
 <header><button onclick="leave()">‹ К гиду</button><span id="time">AI Walking Guide</span></header>
 <h1 id="title">Прогулка</h1>
 <div id="banner"><strong id="headline" role="status">Запускаю гида…</strong><small id="hint"></small><small id="background"></small></div>
+<aside id="sound" hidden><small id="soundStatus" role="status"></small>
+<button id="soundTest" onclick="Walk.testSound()">Проверить звук</button></aside>
 <section id="walk" hidden>
 <div><strong>Автогид</strong><span id="tour"></span></div>
 <button id="skipStory" hidden onclick="Walk.skipStory()">Пропустить рассказ</button>
@@ -138,6 +140,8 @@ function placeStatus(d){
   if(d.facts)text('placeText',d.facts);
 }
 function state(d){
+  by('sound').hidden=!d.sound || (!devices && mapOnly);
+  text('soundStatus',d.sound||'');
   by('banner').dataset.on=(devices?d.linked:d.ready)?'yes':'no';
   if(devices) {
     text('headline',d.glasses);text('hint',d.paired?'Выбор сохранён на телефоне.':'Проверка соединения Bluetooth');
@@ -238,6 +242,25 @@ function render(s,input,output){
     if(block.some(x=>Math.abs(x)>.001))story.heard=true;
   }
 }
+// Do not send raw inbound audio. Only the mix that survived pause/hold can play.
+function localAudio(s,output){
+  if(!s.native || active!==s)return;
+  const loud=output.some(x=>Math.abs(x)>.001);
+  if(loud)s.tail=Math.ceil(s.ctx.sampleRate*.45/output.length);
+  else if(!s.tail)return;
+  else s.tail--;
+  const pcm=new Int16Array(output.length);
+  for(let i=0;i<pcm.length;i++)pcm[i]=Math.round(Math.max(-1,Math.min(1,output[i]))*32767);
+  const bytes=btoa(String.fromCharCode(...new Uint8Array(pcm.buffer)));
+  if(!Walk.playPcm(s.id,s.ctx.sampleRate,loud?++s.seq:0,bytes))lost(s,'audio');
+}
+function drained(s){
+  if(!s.native)return !by('audio').paused && !by('audio').muted && by('audio').volume>0;
+  if(s.seq && Walk.audioReady(s.id,s.seq)){s.waitAudio=0;return true}
+  if(!s.waitAudio)s.waitAudio=Date.now();
+  if(Date.now()-s.waitAudio>4500)lost(s,'audio');
+  return false;
+}
 function question(s,d){
   if(s.question || !s.ready)return;
   s.question=d;
@@ -262,6 +285,8 @@ function ask(s){
       'Не приписывай истории соседних мест, не придумывай отзывы, меню и часы работы. Не продолжай прерванный рассказ самостоятельно.'}});
     return;
   }
+  if(q.photoReady!==undefined)info(s,q.photoReady && s.view?'По прямой просьбе сделан один свежий снимок для следующего вопроса.':
+    'Для этого запроса фото недоступно. Сообщи об этом. Не используй прежние кадры и не описывай видимое.');
   if(q.choices?.length)info(s,'Список «Рядом» на момент вопроса. Если спрашивают о месте из этого списка, выбери его по названию или однозначному описанию. '+JSON.stringify(q.choices));
   if(q.topic)info(s,'Уточнение к приостановленному рассказу. Ответь только на вопрос, рассказ продолжит приложение. '+
     JSON.stringify({topic:q.topic,facts:q.facts,story:s.story?.transcript||''}));
@@ -280,11 +305,13 @@ function ask(s){
 }
 // Called by the Android foreground service, including when WebView timers sleep.
 function pulse(s){
+  if(s.ctx?.state==='suspended')s.ctx.resume().catch(()=>lost(s,'audio'));
   const t=s.turn,now=Date.now();
   if(t){
     if(now-t.started>85000 || (!t.sound && t.done && now-t.last>4000))return lost(s,'network');
     if(s.calls.size || now<(t.until||0) || !t.sound || !t.done ||
        now-t.last<(t.stopped?450:2600))return;
+    if(t.kind==='answer' && s.native && !drained(s))return;
     s.turn=null;
     if(t.kind==='answer'){
       const id=s.question.question;
@@ -296,8 +323,7 @@ function pulse(s){
   }
   if(s.question)return ask(s);
   const story=s.story;
-  if(story?.complete && !s.held && !story.queue.length && story.heard &&
-      !by('audio').paused && !by('audio').muted && by('audio').volume>0){
+  if(story?.complete && !s.held && !story.queue.length && story.heard && drained(s)){
     s.story=null;
     Walk.storyDone(s.id,story.ticket);
   }
@@ -448,7 +474,7 @@ async function openPeer({id}){
   let s;
   try{
     const pc=new RTCPeerConnection(),dc=pc.createDataChannel('oai-events');
-    s=active={id,pc,dc,calls:new Set(),seen:new Set(),rounds:0,reply:'',epoch:0};
+    s=active={id,pc,dc,native:typeof Walk.playPcm==='function',seq:0,calls:new Set(),seen:new Set(),rounds:0,reply:'',epoch:0};
     pc.ontrack=({track})=>{
       if(active!==s || track.kind!=='audio')return;
       // Chromium only pulls an inbound RTC track reliably when a media element
@@ -462,11 +488,16 @@ async function openPeer({id}){
       // Intercepted Android origins do not consistently load worklet modules.
       // Keep the 43 ms render callback synchronous and independent of page timers.
       const node=s.node=s.ctx.createScriptProcessor(2048,1,1);
-      node.onaudioprocess=e=>render(s,e.inputBuffer.getChannelData(0),e.outputBuffer.getChannelData(0));
+      node.onaudioprocess=e=>{
+        const block=e.outputBuffer.getChannelData(0);
+        render(s,e.inputBuffer.getChannelData(0),block);
+        localAudio(s,block);
+      };
       source.connect(node);node.connect(out);
       const silent=s.ctx.createGain();
       silent.gain.value=0;
       node.connect(silent);silent.connect(s.ctx.destination);
+      by('audio').muted=s.native;
       by('audio').srcObject=out.stream;
       refreshGroup();by('audio').play().catch(()=>{if(active===s)lost(s,'mic')});
     };

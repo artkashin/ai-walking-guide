@@ -106,6 +106,7 @@ internal class HubVoice(
         answering=false
         clarification=emptyList()
         research?.cancel()
+        camera.cancelShot()
         research=null
         if(requested!=null) placeStatus("Связь прервалась. Выберите место ещё раз.")
         requested=null
@@ -278,7 +279,9 @@ internal class HubVoice(
                 if(answering) return
                 choices=NearbyPlace.from(surroundings.snapshot())
                 val turn=beginQuestion()
-                val matches=NearbyPlace.matches(body,choices)
+                val look=GuideSpeech.wantsPhoto(body)
+                if(look) camera.forgetFrame()
+                val matches=if(look) emptyList() else NearbyPlace.matches(body,choices)
                 val previous=if(now()<clarifyUntil) NearbyPlace.ordinal(body,clarification) else null
                 clarification=emptyList()
                 if(previous!=null) return startPlace(previous,turn,null)
@@ -296,10 +299,19 @@ internal class HubVoice(
                     else current.extract.take(530)
                 val bytes=java.nio.ByteBuffer.allocate(pcm.size*2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 bytes.asShortBuffer().put(pcm)
-                post("question",JSONObject().put("question",turn)
+                val data=JSONObject().put("question",turn)
                     .put("topic",topic).put("facts",facts)
                     .put("choices",org.json.JSONArray(choices.map { it.summary() }))
-                    .put("pcm",java.util.Base64.getEncoder().encodeToString(bytes.array())))
+                    .put("pcm",java.util.Base64.getEncoder().encodeToString(bytes.array()))
+                if(!look) return post("question",data)
+                val peer=id
+                label="Жду снимок M02S"
+                research=scope.launch {
+                    val taken=camera.look(body)
+                    if(!valid(peer) || !answering || turn!=question) return@launch
+                    label=if(taken) "Рассматриваю снимок" else "Нет свежего фото M02S"
+                    post("question",data.put("photoReady",taken))
+                }
             }
         }
         syncHold()

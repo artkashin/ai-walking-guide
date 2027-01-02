@@ -7,6 +7,16 @@ import org.junit.Test
 import okio.Buffer
 
 class GuideHubTest {
+    @Test fun onlyDirectCameraRequestsAuthorizeAShot() {
+        fun shot(text:String)=GuideSpeech.body(text)?.let(GuideSpeech::wantsPhoto)==true
+        for(line in listOf("Гид, посмотри, что это за дом", "Гид, пожалуйста, сделай фото",
+            "Гид, сфотографируй эту вывеску","Гид, взгляни на здание")) assertTrue(line,shot(line))
+        for(line in listOf("Посмотри на дом","Гид, не фотографируй", "Гид, что это?",
+            "Гид, посмотри на карте","Гид, посмотри отзывы о кафе","Гид, расскажи про это кафе",
+            "Гид, посмотри на фото","Наш гид, сделай снимок","Гид, расскажи, как сделать фото"))
+            assertFalse(line,shot(line))
+    }
+
     @Test fun cameraLossDoesNotCloseVoiceAndOldEventsCannotReconnect() {
         val camera=HubLink()
         val voice=HubLink()

@@ -155,7 +155,16 @@ const {chromium}=require('playwright');
   assert.deepEqual(await p.evaluate(()=>drops),[[1,'network']]);
   await p.evaluate(()=>emit('close'));
   if(!process.env.HUB_FAKE){
-    await p.evaluate(()=>emit('open',{id:3,live:true}));
+    await p.evaluate(()=>{
+      window.localFrames=[];
+      Walk.playPcm=(id,rate,seq,data)=>{
+        const bytes=Uint8Array.from(atob(data),x=>x.charCodeAt(0));
+        if(seq && bytes.some(x=>x))localFrames.push([id,seq,bytes.length]);
+        return true;
+      };
+      Walk.audioReady=(id,seq)=>!window.holdOutput && localFrames.some(f=>f[0]===id && f[1]===seq);
+      emit('open',{id:3,live:true});
+    });
     await p.waitForFunction(()=>window.connectedId===3);
     await p.evaluate(()=>{
       emit('arrive',{id:3,ticket:13,place:{title:'Museum'}});
@@ -172,6 +181,7 @@ const {chromium}=require('playwright');
     }
     await p.evaluate(()=>{
       deliver({type:'input_audio_buffer.speech_started'});
+      if(!by('audio').muted || !localFrames.some(f=>f[0]===3 && f[2]===4096))throw Error('missing local output');
       if(!active.story.heard || acks.length)throw Error('premature completion');
       emit('hold',{id:3,held:true});
     });
@@ -188,6 +198,7 @@ const {chromium}=require('playwright');
     await p.evaluate(()=>{
       if(active.story.ticket!==13)throw Error('nearby place changed GPS reservation');
       deliver({type:'response.output_audio_transcript.delta',delta:'Lille Café'});
+      groupMode(0,26,'');window.beforeAnswer=localFrames.length;window.holdOutput=true;
       window.tail=active.story.queue.length;testGain.gain.value=0.12
     });
     await p.waitForFunction(()=>by('placeText').textContent==='Lille Café');
@@ -197,6 +208,9 @@ const {chromium}=require('playwright');
       deliver({type:'response.done',response:{status:'completed'}});
       deliver({type:'output_audio_buffer.stopped'});
     });
+    await p.waitForFunction(()=>{emit('pulse',{id:3});return active.waitAudio>0},null,{polling:100});
+    assert(await p.evaluate(()=>!acks.length && localFrames.length>beforeAnswer));
+    await p.evaluate(()=>window.holdOutput=false);
     await p.waitForFunction(()=>{emit('pulse',{id:3});return acks.length===1},null,{polling:100});
     await p.evaluate(()=>{
       if(active.story.queue.length!==tail || acks[0][1]!==42)throw Error('lost bookmark');

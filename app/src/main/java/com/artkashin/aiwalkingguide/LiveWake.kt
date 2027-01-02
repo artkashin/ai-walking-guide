@@ -65,15 +65,26 @@ internal class LiveWake(private val app: Context) {
     suspend fun classify(
         input: ReceiveChannel<AddressSample>,
         ready: CompletableDeferred<Unit>,
+        photo: (Int, Boolean) -> Unit,
         reply: (Int, Boolean) -> Unit
     ) = withContext(Dispatchers.IO) {
         lock.withLock {
             LibVosk.vosk_set_log_level(-1)
             Model(modelPath().path).use { model ->
                 ready.complete(Unit)
-                for ((ticket, encoded) in input) {
+                for ((ticket, encoded, completeRequest) in input) {
                     ensureActive()
                     val pcm = java.util.Base64.getDecoder().decode(encoded)
+                    if(completeRequest) {
+                        val approved=Recognizer(model,16000f).use { decoder ->
+                            decoder.setWords(true)
+                            val end=decoder.acceptWaveForm(pcm,pcm.size)
+                            val result=JSONObject(if(end) decoder.result else decoder.finalResult)
+                            GuideSpeech.parse(result)?.body?.let(GuideSpeech::wantsPhoto)==true
+                        }
+                        withContext(Dispatchers.Main) { photo(ticket,approved) }
+                        continue
+                    }
                     check(pcm.size == GuideWord.samples*2)
                     val allowed = Recognizer(model,16000f,GuideWord.grammar).use { recognizer ->
                         recognizer.setWords(true)

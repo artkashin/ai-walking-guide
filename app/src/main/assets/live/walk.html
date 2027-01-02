@@ -53,7 +53,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <p id="turnQuestion"></p><img id="turnImage" alt="Фото M02S" hidden>
 <small id="turnMap"></small><p id="turnAnswer"></p>
 <button id="turnAsk">Спросить голосом</button>
-<button id="turnPhoto">Ещё снимок</button>
+<button id="turnPhoto">Сделать снимок</button>
 <button id="turnStop">Завершить</button>
 </section>
 <div id="setup">
@@ -92,7 +92,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <small>Платный Live с видео. Начинайте вопрос с «Гид». Очки могут сохранять снимки. Сворачивание завершит сеанс.</small>
 </section>
 <button id="smart" disabled>Начать прогулку с M02S · 3 мин</button>
-<small>Эксперимент · Live видит фото с очков примерно раз в 15 с и получает GPS и карточки рядом. Начинайте вопрос с «Гид». Звук через Android. Очки могут сохранять фото.</small>
+<small>Эксперимент · Для одного снимка скажите «Гид, посмотри». Live получает GPS и карточки рядом. Начинайте вопрос с «Гид». Звук через Android. Очки могут сохранять фото.</small>
 <small>До 3 минут платного Live с видео. Экран остаётся включённым. При сворачивании разговор завершится.</small>
 <button id="wake" disabled>Включить ожидание «Гид»</button>
 <button id="auto" disabled>Начать автоэкскурсию</button>
@@ -369,8 +369,9 @@ function startTurns(id,photos,model) {
   by('turns').hidden=false;
   by('turnPhoto').hidden=!photos;
   by('turnModel').textContent='ChatGPT · '+model;
-  by('turnAsk').textContent=photos?'Вопрос + новый снимок':'Спросить ещё';
-  by('turnAsk').disabled=by('turnPhoto').disabled=true;
+  by('turnAsk').textContent=photos?'Задать вопрос':'Спросить ещё';
+  by('turnAsk').disabled=by('turnPhoto').disabled=!photos;
+  if(photos)statusText('Очки готовы. Для снимка нажмите кнопку или попросите гида посмотреть.');
   by('status').scrollIntoView();
 }
 function turnStatus(id,raw) {
@@ -731,10 +732,9 @@ async function glassesFrame(id,encoded,raw) {
     clearTimeout(g.cue);
     g.cue=setTimeout(()=>{
       if(!valid()) return;
-      const ask=g.count===1?'Если видна интересная деталь, начни с неё без вопроса.':
-        'Если заметил новое и важное, кратко расскажи. Иначе молчи. Не перебивай.';
+      const ask='Ответь на вопрос по запрошенному снимку. Не придумывай детали.';
       const text='Снимок M02S №'+g.count+' сделан около '+(data.age+2)+' с назад. '+ask;
-      send(s,g.count===1?'session.commentary.append':'session.thinking.append',text);
+      send(s,'session.commentary.append',text);
     },1600);
   } catch { if(valid()) endWalk('Не удалось передать фото M02S. Проверка завершена.') }
   finally { bitmap?.close(); g.busy=false }
@@ -920,7 +920,7 @@ function tick(s) {
   if(s.oauth && !s.smart && s.started && performance.now()-s.began>=30000) return endWalk(s.realtime?'Проверка Realtime завершена':'Проверка GPT Live завершена');
   if(s.smart && s.started) {
     if(performance.now()-s.began>=180000) return endWalk('Три минуты с M02S завершены');
-    if(s.glass && performance.now()-s.glass.waiting>30000) return endWalk('Нет свежего фото M02S');
+
   }
   if(!hidden) {
     by('meter').textContent = parts.map(n=>String(n).padStart(2,'0')).join(':');
@@ -960,8 +960,11 @@ async function localInput(s,mic) {
     if(!valid() || !s.started || s.lostAt!=null) return;
     if(data.pcm) {
       const bytes=new Uint8Array(data.pcm);
-      const encoded=bytes.toBase64?bytes.toBase64():btoa(String.fromCharCode(...bytes));
-      Walk.addressSample(s.id,data.ticket,encoded);
+      let raw='';
+      if(!bytes.toBase64)for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));
+      const encoded=bytes.toBase64?bytes.toBase64():btoa(raw);
+      if(data.complete)Walk.photoCommand(s.id,data.ticket,encoded);
+      else Walk.addressSample(s.id,data.ticket,encoded);
     } else by('addressState').textContent=data.state==='open'?
       '«Гид» распознан · передаю реплику':'Телефон · жду «Гид, …»';
   }
@@ -987,6 +990,7 @@ async function localInput(s,mic) {
     node.onaudioprocess=e=>gate.render(e.inputBuffer.getChannelData(0),e.outputBuffer.getChannelData(0));
     local.post=data=>gate.message(data);
   }
+  if(s.smart)local.post({inspect:true});
   source.connect(local.node);
   local.node.connect(dest);
   await ctx.resume();
@@ -1180,7 +1184,7 @@ function onEvent(s, e) {
         return endWalk('Этот сеанс не принимает кадры M02S');
       s.began=performance.now();
       s.glass.waiting=s.began;
-      by('source').textContent='M02S · жду первое фото';
+      by('source').textContent='M02S · для снимка скажите «Гид, посмотри»';
     }
     Walk.connected(s.id);
     if(s.arrivalTitle) watchArrival(s,s.ticket,true);
@@ -1279,7 +1283,7 @@ async function beginWalk(id,arrivalTitle='',address=by('address').value,ticket=0
   if(realtime) {
     s.pendingCalls=new Set(); s.rounds=s.photoCount=0;
     by('gpsStatus').textContent='';
-    by('mode').textContent=smart?'До 3 минут · спросите «Посмотри, что за здание передо мной?»':'Проверка Realtime · до 30 секунд · только микрофон';
+    by('mode').textContent=smart?'До 3 минут · спросите «Гид, посмотри, что за здание передо мной?»':'Проверка Realtime · до 30 секунд · только микрофон';
     by('source').textContent=smart?'M02S · снимок по запросу':'Только микрофон';
     by('scene').textContent=smart?'Карта Оденсе · © OpenStreetMap contributors':'';
     by('stop').textContent='Завершить Realtime';

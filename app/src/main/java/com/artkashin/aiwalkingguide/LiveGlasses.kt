@@ -16,7 +16,6 @@ internal class LiveGlasses(
     private val nearby: () -> JSONObject?,
     private val deliver: (String, Long, JSONObject?) -> Unit,
     private val error: (String) -> Unit,
-    private val singleShot: Boolean = false,
     private val compact: Boolean = false
 ) : WalkCamera.Host {
     private val camera = WalkCamera(this)
@@ -24,14 +23,13 @@ internal class LiveGlasses(
     private var closed = false
     private var next: Job? = null
     private var card: JSONObject? = null
-    private var shot = 0L
 
     fun choose(screen: LiveWalkActivity) = camera.choose(screen)
     fun watch(screen: android.content.Context) = camera.watch(screen)
     fun bind(screen: android.app.Activity) = camera.bind(screen)
     override fun linked() { if (!closed) ready() }
 
-    // The owner starts a Live stream after session.started or explicitly requests one photo.
+    // Each explicit request owns at most one exposure. Never reschedule after delivery.
     fun start() {
         if (closed || running) return
         running = true
@@ -43,7 +41,6 @@ internal class LiveGlasses(
         if (!canCapture()) return failed("Съёмка остановлена")
         // Bind the card to the view at shutter time, not the position after the BLE transfer.
         card = nearby()
-        shot = SystemClock.elapsedRealtime()
         camera.take()
     }
 
@@ -66,11 +63,8 @@ internal class LiveGlasses(
             if (age !in 0L..12000L || !canCapture()) return@launch failed("Нет свежего кадра M02S")
             val context = card
             card = null
-            if (singleShot) running = false
+            running = false
             deliver(encoded, takenAt, context)
-            if (singleShot || closed) return@launch
-            delay((shot + 15000L - SystemClock.elapsedRealtime()).coerceAtLeast(3000L))
-            capture()
         }
     }
 

@@ -13,6 +13,24 @@ import java.util.concurrent.TimeUnit
 
 /** Android WebView media primitives and the packaged bridge, without a key, a call or hardware. */
 class LiveGlassesTest {
+    @Test fun nativeMediaConsumesVoiceAndRejectsLateAudio() {
+        val ctx=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val output=HubAudio(ctx,true)
+        try {
+            output.bind(7)
+            val pcm=Base64.encodeToString(ByteArray(4096) { (it%17).toByte() },Base64.NO_WRAP)
+            assertFalse(output.offer(6,48000,1,pcm))
+            repeat(14) { assertTrue(output.offer(7,48000,it+1,pcm)) }
+            val until=SystemClock.elapsedRealtime()+6000
+            while(!output.ready(7,14) && SystemClock.elapsedRealtime()<until) Thread.sleep(100)
+            assertTrue(output.status(),output.ready(7,14))
+            assertTrue(output.status(),output.status().contains("Realtime →"))
+            output.bind(8)
+            assertFalse(output.ready(8,14))
+            assertFalse(output.offer(7,48000,15,pcm))
+        } finally { output.close() }
+    }
+
     @Test fun localFrameReachesLiveVideoTrackAndStops() {
         ActivityScenario.launch(LiveWalkActivity::class.java).use { screen ->
             fun eval(script: String): String {
