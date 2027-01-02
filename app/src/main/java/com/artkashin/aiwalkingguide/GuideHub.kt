@@ -49,17 +49,10 @@ internal class HubLink {
     }
 }
 
-internal enum class GuideVoice { AUTO, REALTIME, LIVE, TURNS, LOCAL }
-
-/** Transport errors may recover. Do not loop on rejected credentials or buy API access. */
-internal class VoicePolicy(private val preference: GuideVoice) {
-    var selected = if (preference == GuideVoice.AUTO) GuideVoice.REALTIME else preference
-        private set
-    fun rejected(code: Int): Boolean {
-        if (preference != GuideVoice.AUTO || selected !in setOf(GuideVoice.REALTIME,GuideVoice.LIVE) ||
-            code !in setOf(400,403,404,422)) return false
-        selected = if (selected == GuideVoice.REALTIME) GuideVoice.LIVE else GuideVoice.TURNS
-        return true
+internal enum class GuideVoice { REALTIME, LOCAL;
+    companion object {
+        // Old AUTO, TURNS and LIVE preferences must never restore a fallback voice.
+        fun saved(value:String?)=if(value==LOCAL.name) LOCAL else REALTIME
     }
 }
 

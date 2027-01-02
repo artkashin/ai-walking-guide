@@ -9,29 +9,48 @@ import org.json.JSONObject
 
 /** The walk owns the voice link. A new peer can recover context but never replays audio. */
 internal class HubVoice(
-    private val context: Context, private val scope: CoroutineScope, private val guide: TourController,
+    context: Context, private val scope: CoroutineScope, private val guide: TourController,
     preference: GuideVoice, private val camera: HubCamera, private val surroundings: HubScene,
     private val tools: GuideTools, private val group: com.artkashin.aiwalkingguide.group.GroupHost,
     private val send: (String,JSONObject) -> Unit
 ) {
     private val tour=HubTour()
-    private var narration: Job?=null
-    private var waitingForWake=false
-    private var remoteTicket:Int?=null
-    private var playingLocal=false
-    val localPlaying get()=playingLocal
-    fun skipLocal() {
-        if(playingLocal) narration?.cancel()
+    private var storyPeer=-1
+    private var heldLast=false
+    private fun syncHold() {
+        val hold=held()
+        if(hold!=heldLast && ready) {
+            post("hold",JSONObject().put("held",hold))
+            heldLast=hold
+        }
+    }
+    private var listener:Job?=null
+    private var retryMic=0L
+    private var listening=false
+    private var prefixUntil=0L
+    private var manualPause=false
+    private var question=0
+    private var answering=false
+    private var deadline=0L
+    val hasStory get()=tour.pending!=null
+    private fun held()=manualPause || answering || now()<prefixUntil
+    fun skipStory() {
+        val req=tour.pending ?: return
+        tour.skip(req.ticket,now())
+        manualPause=false
+        prefixUntil=0
+        send("discard",JSONObject())
+        stop("Рассказ пропущен")
+        tourStatus=tour.status
     }
     private val startedAt=SystemClock.elapsedRealtime()
     var tourStatus=""
         private set
-    private val policy=VoicePolicy(preference)
+    private val voice=preference
     private val link=HubLink()
     private val http=LiveSession.client()
     private var request: Call?=null
     private var work: Job?=null
-    private var turns: PlanTurns?=null
     private var account=-1L
     private var since=0L
     private var reason=""
@@ -42,22 +61,16 @@ internal class HubVoice(
     private var lastScene=0L
     private var lastState=""
     private val wake=LiveWake(context)
-    private val voice get()=policy.selected
-    private val name get()=when(voice) {
-        GuideVoice.REALTIME -> "Realtime 2.1"
-        GuideVoice.LIVE -> "GPT Live"
-        GuideVoice.TURNS -> "ChatGPT"
-        else -> "Локально"
-    }
+    private val name="Realtime 2.1"
     private fun now()=SystemClock.elapsedRealtime()
     private val id get()=link.generation
     val ready get()=link.ready && usable
     private var images=false
-    val canSee get()=ready && authorized() && (voice==GuideVoice.TURNS || images)
-    val streaming get()=ready && voice!=GuideVoice.TURNS
+    val canSee get()=ready && authorized() && images
+    val streaming get()=ready
     var label="Ожидание"
         private set
-    fun detail()=notice
+    fun detail()=if(listening) notice else notice.ifEmpty { "Голосовое обращение недоступно" }
     private fun authorized(): Boolean {
         val s=guide.state.value
         return s.connected && s.planEnabled && !s.accountNeedsLogin && !s.replay && account==guide.account.accountVersion
@@ -67,22 +80,20 @@ internal class HubVoice(
 
     fun freshConversation() {
         lastAnswer=""
-        narration?.cancel()
+        send("discard",JSONObject())
         stop("Начинаю новый разговор")
         camera.forgetFrame()
     }
 
     private fun closePeer() {
         group.attach(0)
-        waitingForWake=false
-        // The next service tick can read the same card locally after a disconnect.
-        remoteTicket=null
+        answering=false
         request?.cancel()
         request=null
         work?.cancel()
         work=null
-        turns?.close()
-        turns=null
+        heldLast=false
+        storyPeer=-1
         send("close",JSONObject())
     }
     fun stop(text: String) {
@@ -92,22 +103,22 @@ internal class HubVoice(
         label=text
     }
     fun lost(ticket: Int, message: String, code: Int=0, permanent: Boolean=false) {
-        val change=policy.rejectedIfCurrent(ticket,code)
-        val retry=change || !permanent && (code==0 || code==408 || code in 500..599)
+        val retry=!permanent && (code==0 || code==408 || code in 500..599)
         if (!link.lost(ticket,now(),retry)) return
         closePeer()
         reason=message.take(160)
-        if(change) notice="Смена режима · $reason"
         label=reason
     }
 
-    private fun VoicePolicy.rejectedIfCurrent(ticket: Int,code: Int) =
-        ticket==id && link.busy && rejected(code)
-
     fun tick(online: Boolean, mic: Boolean) {
-        if(narration?.isActive==true && !link.busy) return
+        microphone(mic && voice!=GuideVoice.LOCAL)
+        if(answering && now()>deadline) {
+            stop("Не дождался ответа · продолжаю прогулку")
+        }
+        syncHold()
         if (voice==GuideVoice.LOCAL) return stop("Только карта и база")
         if (account!=guide.account.accountVersion) {
+            if(account>=0) send("discard",JSONObject())
             stop("Проверяю вход")
             lastAnswer=""
             account=guide.account.accountVersion
@@ -123,16 +134,12 @@ internal class HubVoice(
         offlineSince=0L
         usable=true
         if(link.ready) {
-            if(streaming) publish(false)
+            if(answering || hasStory) post("pulse")
+            publish(false)
             return
         }
         if(link.busy) {
             if(now()-since>42000) lost(id,"Истекло время подключения")
-            return
-        }
-        if(link.phase==HubLink.Phase.BLOCKED) return
-        if(voice==GuideVoice.TURNS && LiveWeb.planProblem(guide.state.value)!=null) {
-            label="Выберите модель ChatGPT в настройках"
             return
         }
         val ticket=link.start(now())
@@ -142,136 +149,114 @@ internal class HubVoice(
         }
         since=now()
         label="Подключаю $name"
-        if(voice==GuideVoice.TURNS) startTurns(ticket)
-        else post("open",JSONObject().put("live",voice==GuideVoice.LIVE))
+        post("open")
     }
-    private fun startTurns(ticket: Int) {
-        val model=guide.state.value.model
-        val session=PlanTurns(scope,guide,model,http,
-            allowed={valid(ticket) && guide.state.value.model==model},listen=wake::question,take=null,
-            update={state,done,_,answer,_ ->
-                label=state
-                if(answer.isNotEmpty()) post("reply",JSONObject().put("text",answer))
-                if(done && valid(ticket)) listen(ticket)
-            },surroundings=camera::fresh,context=surroundings::snapshot,group=group)
-        turns=session
-        link.connected(ticket,now())
-        listen(ticket)
-    }
-    private fun listen(ticket: Int) {
-        work=scope.launch {
-            try {
-                delay(400)
-                wake.listen { if(valid(ticket)) {
-                    waitingForWake=true
-                    label="ChatGPT · скажите «Окей, Лайв»"
-                } }
-                waitingForWake=false
-                if(valid(ticket)) turns?.ask(true)
-            } catch(e:CancellationException) { throw e }
-            catch(_:Exception) { lost(ticket,"Распознавание голоса недоступно") }
-            catch(_:LinkageError) { lost(ticket,"Нет голосовой модели",permanent=true) }
+    private fun microphone(enabled:Boolean) {
+        if(!enabled) {
+            listener?.cancel()
+            listener=null
+            prefixUntil=0
+            listening=false
+            return
         }
+        if(listener?.isActive==true || now()<retryMic) return
+        listener=scope.launch {
+            try {
+                wake.monitor(ready={
+                    listening=true
+                    notice=""
+                }, prefix={ heard ->
+                    prefixUntil=if(heard && !answering) now()+21000 else 0
+                    syncHold()
+                }, deliver=::addressed)
+            } catch(e:CancellationException) { throw e }
+            catch(_:LinkageError) { notice="Недоступна русская модель"; retryMic=now()+60000 }
+            catch(_:Exception) { notice="Проверяю микрофон"; retryMic=now()+5000 }
+            finally {
+                if(listener===coroutineContext[Job]) { listening=false; prefixUntil=0 }
+            }
+        }
+    }
+
+    fun suspendMic()=microphone(false)
+
+    private fun addressed(body:String,pcm:ShortArray) {
+        if(!listening) return
+        prefixUntil=0
+        when(GuideSpeech.intent(body)) {
+            GuideSpeech.Intent.SKIP -> {
+                skipStory()
+                if(answering) stop("Ответ остановлен")
+            }
+            GuideSpeech.Intent.PAUSE -> manualPause=tour.pending!=null
+            GuideSpeech.Intent.RESUME -> manualPause=false
+            GuideSpeech.Intent.QUESTION -> {
+                if(!ready || !authorized()) { notice="Нет связи для ответа"; return }
+                if(answering) return
+                val current=tour.pending?.story?.place
+                val topic=current?.title.orEmpty().take(120)
+                val facts=if(current==null || current.source.startsWith("guide-pack:")) ""
+                    else current.extract.take(530)
+                val turn=++question
+                answering=true
+                deadline=now()+90000
+                notice=""
+                label="$name · уточнение"
+                syncHold()
+                val bytes=java.nio.ByteBuffer.allocate(pcm.size*2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                bytes.asShortBuffer().put(pcm)
+                post("question",JSONObject().put("question",turn)
+                    .put("topic",topic).put("facts",facts)
+                    .put("pcm",java.util.Base64.getEncoder().encodeToString(bytes.array())))
+            }
+        }
+        syncHold()
+    }
+
+    fun answerDone(peer:Int,turn:Int) {
+        if(peer!=id || turn!=question || !answering) return
+        answering=false
+        syncHold()
+        label="$name · скажите «Гид, …»"
+    }
+
+    fun storyDone(peer:Int,ticket:Int) {
+        if(!valid(peer) || peer!=storyPeer || ticket!=tour.pending?.ticket) return
+        tour.finish(ticket,now(),true)
+        storyPeer=-1
+        manualPause=false
+        tourStatus=tour.status
     }
 
     fun guideTick(enabled:Boolean, hot:Boolean) {
         val time=now()
         val state=guide.state.value
-        val fix=surroundings.position(time)
-        val paused=!enabled || hot || state.replay || state.questionBusy || state.voice.enabled ||
-            voice==GuideVoice.LOCAL
-        val pending=tour.pending
-        if(pending!=null && (paused || !tour.near(fix,time))) {
-            if(remoteTicket!=null) post("withdraw",JSONObject().put("ticket",pending.ticket))
-            remoteTicket=null
-            tour.finish(pending.ticket,time,false,null,"Проверяю место заново")
-            narration?.cancel()
-        }
-        if(paused) {
-            narration?.cancel()
+        if(!enabled || hot || state.replay || state.questionBusy || state.voice.enabled || voice==GuideVoice.LOCAL) {
             tourStatus=if(!enabled || voice==GuideVoice.LOCAL) "Авторассказы выключены" else "Пауза"
             return
         }
-        tourStatus=if(playingLocal) "Рассказываю с телефона" else tour.status
-        if(narration?.isActive==true) return
-        tour.pending?.let { req ->
-            if(remoteTicket==null || req.due(time)) playLocal(req)
-            else post("storyPulse",JSONObject().put("ticket",req.ticket))
+        if(!ready || !authorized()) {
+            tourStatus=if(hasStory) "Рассказ на паузе · жду Realtime" else "Жду Realtime"
             return
         }
-        if(!streaming && (link.busy && !waitingForWake || time-startedAt<8000)) return
-        val request=tour.poll(fix,time,state.excluded,surroundings::stories) ?: run {
+        val current=tour.pending
+        tourStatus=when {
+            manualPause -> "На паузе · «Гид, продолжай»"
+            answering && current!=null -> "Уточнение · затем продолжу рассказ"
+            current!=null && held() -> "Слушаю уточнение"
+            current!=null -> "Рассказ · ${current.story.place.title}"
+            else -> tour.status
+        }
+        if(held() || time-startedAt<8000) return
+        // Once reserved, the same card survives GPS changes, questions and reconnections.
+        val req=current ?: tour.poll(surroundings.position(time),time,state.excluded,surroundings::stories) ?: run {
             tourStatus=tour.status
             return
         }
-        tourStatus=tour.status
-        if(streaming) {
-            remoteTicket=request.ticket
-            post("arrive",JSONObject().put("ticket",request.ticket).put("place",request.story.card())
-                .put("freshFrame",camera.fresh()!=null))
-        } else playLocal(request)
-    }
-
-    fun storyResult(peer:Int,ticket:Int,result:String) {
-        if(id!=peer || remoteTicket!=ticket || !streaming) return
-        val req=tour.pending?.takeIf { it.ticket==ticket && !it.local } ?: return
-        val time=now()
-        val fix=surroundings.position(time)
-        when(result) {
-            "busy","conversation" -> tour.waitForPause(ticket,time,result=="conversation")
-            "silent" -> if(tour.near(fix,time)) playLocal(req)
-            "heard" -> {
-                remoteTicket=null
-                tour.finish(ticket,time,true,fix)
-            }
-        }
-    }
-
-    private fun playLocal(request:HubTour.Request) {
-        val ticket=request.ticket
-        if(!tour.beginLocal(ticket)) return
-        if(remoteTicket!=null) post("withdraw",JSONObject().put("ticket",ticket))
-        remoteTicket=null
-        val peer=id
-        val waiting=waitingForWake
-        val listener=if(waiting) work else null
-        waitingForWake=false
-        val text=request.story.spoken()
-        narration=scope.launch {
-            var started=false
-            var failure=false
-            try {
-                listener?.cancelAndJoin()
-                val files=withTimeout(45000) { guide.preparePlanSpeech(text) }
-                ensureActive()
-                playHubStory(files,
-                    canStart={ tour.pending===request && tour.near(surroundings.position(now()),now()) },
-                    beforeStart={
-                        playingLocal=true
-                        if(peer==id && streaming) post("localBegin",JSONObject().put("ticket",ticket))
-                    },
-                    onProgress={
-                        started=true
-                        tour.finish(ticket,now(),true,surroundings.position(now()))
-                        post("reply",JSONObject().put("text",text))
-                    },group=group)
-            } catch(_:TimeoutCancellationException) { failure=true }
-            catch(e:CancellationException) { throw e }
-            catch(_:Exception) { failure=true }
-            catch(_:LinkageError) { failure=true }
-            finally {
-                playingLocal=false
-                if(failure) {
-                    notice="Не удалось воспроизвести рассказ на телефоне"
-                    tour.failed(ticket,now(),surroundings.position(now()))
-                } else if(!started) tour.finish(ticket,now(),false,null)
-                if(waiting && valid(peer) && scope.isActive) listen(peer)
-                if(peer==id && streaming) {
-                    post("localEnd",JSONObject().put("ticket",ticket))
-                    if(started && !failure && isActive) post("memory",JSONObject().put("text",text))
-                }
-            }
-        }
+        if(storyPeer==id) return
+        storyPeer=id
+        post("arrive",JSONObject().put("ticket",req.ticket).put("place",req.story.card())
+            .put("freshFrame",camera.fresh()!=null))
     }
 
     fun offer(ticket: Int, sdp: String) {
@@ -280,11 +265,7 @@ internal class HubVoice(
             try {
                 val access=guide.account.access()
                 if(!valid(ticket)) return@launch
-                val answer=if(voice==GuideVoice.LIVE) {
-                    val call=LiveSession.create(http,access,sdp,context=surroundings.snapshot().toString(),catalog=true,plan=true,hub=true)
-                    request=call
-                    withContext(Dispatchers.IO) { LiveSession.exchange(call,plan=true) }
-                } else {
+                val answer=run {
                     val mint=RealtimeSession.mint(http,access,false,guide.account.preferenceIdentity(),hub=true)
                     request=mint
                     val call=withContext(Dispatchers.IO) { RealtimeSession.negotiate(http,mint,sdp) }
@@ -304,7 +285,8 @@ internal class HubVoice(
         if(!valid(ticket) || !link.connected(ticket,now())) return
         group.attach(ticket)
         images=video
-        label="$name · слушаю"
+        notice=""
+        label="$name · скажите «Гид, …»"
         publish(true)
         if(lastAnswer.isNotBlank()) post("memory",JSONObject().put("text",lastAnswer))
     }
@@ -333,15 +315,7 @@ internal class HubVoice(
     }
     fun invoke(ticket: Int, call: String, tool: String, args: String) {
         if(!valid(ticket) || !streaming || !call.matches(Regex("[A-Za-z0-9_-]{1,160}"))) return
-        val result=if (voice==GuideVoice.LIVE && tool=="delegate") {
-            val available=tools.call("guide_status").getJSONArray("available")
-            val data=JSONObject()
-            for(i in 0 until available.length()) {
-                val key=available.getString(i)
-                data.put(key,tools.call(key).apply { remove("jpeg") })
-            }
-            data
-        } else tools.call(tool,args)
+        val result=tools.call(tool,args)
         post("result",JSONObject().put("call",call).put("output",result))
     }
 }

@@ -69,9 +69,9 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
         cancel()
         draft = draft.pick(value)
     }
-    Text("Голос рассказчика", style = MaterialTheme.typography.titleMedium)
-    Text("На прогулке · " + (appliedLocal?.description() ?: "Загрузка…"))
-    Text("Piper работает на телефоне. Резервный голос — Android. Готовые записи Gemini звучат в первую очередь.")
+    Text("Пробы голосов", style = MaterialTheme.typography.titleMedium)
+    Text("Для примера · " + (appliedLocal?.description() ?: "Загрузка…"))
+    Text("На прогулке звучит Realtime 2.1. Настройки проб и записи не меняют голос гида.")
     Text("Для записи · " + appliedCloud.description())
     if (!idle) Text("Завершите воспроизведение перед сменой голоса.")
     if (!cloud) {
@@ -162,7 +162,7 @@ internal fun SpeechSettings(guide: TourController, state: GuideState) {
                 label = { Text("Android TTS") })
         }
         if (options == null) LinearProgressIndicator()
-        else if (options.isNullOrEmpty()) Text("Нет резервного голоса Android. В настройках Android откройте «Синтез речи» → шестерёнка → «Установка голосовых данных» → «Русский». Вернитесь и обновите список.")
+        else if (options.isNullOrEmpty()) Text("Для пробы нет голоса Android. В настройках Android откройте «Синтез речи» → шестерёнка → «Установка голосовых данных» → «Русский». Вернитесь и обновите список.")
         else if (current?.source == SpeechSource.ANDROID) {
             val choices = options.orEmpty()
             Text(current.model, style = MaterialTheme.typography.bodySmall)

@@ -29,14 +29,16 @@ class OfflineRussianModelTest {
             Model(directory.path).use { model->
                 val vocabulary=NativeLibrary.getInstance("vosk").getFunction("vosk_model_find_word")
                 for(word in listOf("окей","гид","привет"))assertTrue("Wake word absent: $word",vocabulary.invokeInt(arrayOf(model.pointer,word))>=0)
-                Recognizer(model,16000f,JSONArray(listOf("окей гид","[unk]")).toString()).use { recognizer->
+                Recognizer(model,16000f,JSONArray(listOf("гид","[unk]")).toString()).use { recognizer->
                     repeat(40){recognizer.acceptWaveForm(ShortArray(1600),1600)}
-                    assertFalse(VoiceCommands.containsWake(JSONObject(recognizer.finalResult).optString("text"),"окей гид"))
+                    assertFalse(VoiceCommands.containsWake(JSONObject(recognizer.finalResult).optString("text"),"гид"))
                 }
                 Recognizer(model,16000f).use { recognizer->
                     recognizer.setWords(true)
                     repeat(20){recognizer.acceptWaveForm(ShortArray(1600),1600)}
-                    assertTrue(JSONObject(recognizer.finalResult).optString("text").isBlank())
+                    val result=JSONObject(recognizer.finalResult)
+                    assertTrue(result.optString("text").isBlank())
+                    assertNull(GuideSpeech.parse(result))
                 }
             }
         } finally {directory.deleteRecursively()}

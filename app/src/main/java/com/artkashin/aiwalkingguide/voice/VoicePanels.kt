@@ -23,7 +23,6 @@ import com.artkashin.aiwalkingguide.tour.*
 @Composable
 fun VoiceSettingsPanel(guide: TourController,s: GuideState) {
     var modelConsent by remember { mutableStateOf(false) }
-    var phrase by rememberSaveable(s.voice.phrase) { mutableStateOf(s.voice.phrase) }
     Text("Офлайн-распознавание", style = MaterialTheme.typography.titleLarge)
     if (!s.voiceModelReady) {
         Text("Для голосовых команд нужна русская модель: около 45 МБ загрузки и 90 МБ на телефоне.")
@@ -34,9 +33,7 @@ fun VoiceSettingsPanel(guide: TourController,s: GuideState) {
             Text("Загрузка $progress%")
         }
     } else {
-        OutlinedTextField(phrase, { phrase = it.take(50) }, enabled = !s.voice.enabled,
-            label = { Text("Фраза пробуждения, 2–4 русских слова") }, modifier = Modifier.fillMaxWidth())
-        if (!s.voice.enabled) TextButton(onClick = { guide.wakePhrase(phrase) }) { Text("Сохранить фразу") }
+        Text("Начните вопрос или команду со слова «Гид».")
     }
     if(modelConsent)AlertDialog(onDismissRequest={modelConsent=false},title={Text("Загрузить русскую модель?")},text={Text("Около 45 МБ будут загружены с alphacephei.com и проверены по контрольной сумме. Требуется около 90 МБ постоянного и до 200 МБ временного места. Модель Vosk распространяется по Apache 2.0; микрофон во время загрузки не включается.")},confirmButton={TextButton(onClick={modelConsent=false;guide.installVoiceModel()}){Text("Загрузить")}},dismissButton={TextButton(onClick={modelConsent=false}){Text("Отмена")}})
 }
@@ -57,7 +54,7 @@ fun VoiceSessionPanel(guide: TourController,s: GuideState,onSettings: () -> Unit
     Text(s.voice.phase.label)
     Text("Фраза пробуждения: «${s.voice.phrase}»")
     if (s.voice.error.isNotBlank()) Text(s.voice.error)
-    Text("Во время рассказа микрофон выключен. Нажмите паузу и через две секунды произнесите фразу и команду.")
+    Text("Скажите «Гид, …» и задайте вопрос одной фразой. После ответа рассказ продолжится.")
     if (s.voice.enabled) {
         Button(onClick = { service("voice_off") }) { Text("Выключить микрофон") }
     } else if (!s.voiceModelReady) {
@@ -68,7 +65,7 @@ fun VoiceSessionPanel(guide: TourController,s: GuideState,onSettings: () -> Unit
     } else {
         Button(onClick = { micConsent = true }) { Text("Включить на эту прогулку") }
     }
-    if(micConsent)AlertDialog(onDismissRequest={micConsent=false},title={Text("Включить микрофон на прогулке?")},text={Text("Микрофон будет работать с постоянным уведомлением, в том числе при заблокированном экране на поддерживаемых телефонах. Фраза и команда распознаются локально; звук ожидания не отправляется и не сохраняется. После фразы вопрос, контекст рассказов/диалога, цели и свежая приблизительная позиция отправятся в ChatGPT с использованием включённого лимита подписки. Команды паузы/продолжения выполняются локально. Во время речи и звонков микрофон отключён. Завершение прогулки останавливает запись. Для запросов нужны разрешённая подписка и отключённые дополнительные кредиты.")},confirmButton={TextButton(onClick={micConsent=false;if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)service("voice_on") else permission.launch(Manifest.permission.RECORD_AUDIO)}){Text("Разрешить на эту прогулку")}},dismissButton={TextButton(onClick={micConsent=false}){Text("Отмена")}})
+    if(micConsent)AlertDialog(onDismissRequest={micConsent=false},title={Text("Включить микрофон на прогулке?")},text={Text("Микрофон будет работать с постоянным уведомлением, в том числе при заблокированном экране на поддерживаемых телефонах. Фраза и команда распознаются локально; звук ожидания не отправляется и не сохраняется. После фразы вопрос, контекст рассказов/диалога, цели и свежая приблизительная позиция отправятся в ChatGPT с использованием включённого лимита подписки. Команды паузы/продолжения выполняются локально. Во время звонков микрофон отключён. Завершение прогулки останавливает запись. Для запросов нужны разрешённая подписка и отключённые дополнительные кредиты.")},confirmButton={TextButton(onClick={micConsent=false;if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)service("voice_on") else permission.launch(Manifest.permission.RECORD_AUDIO)}){Text("Разрешить на эту прогулку")}},dismissButton={TextButton(onClick={micConsent=false}){Text("Отмена")}})
 }
 
 @Composable
@@ -102,7 +99,7 @@ fun ConversationPanel(guide: TourController, s: GuideState, listenOnEntry: Boole
         message = "Готовим микрофон…"
         recording = scope.launch {
             try {
-                val text = recognizeQuestion(context) { message = "Говорите. После паузы запись остановится." }
+                val text = recognizeQuestion(context) { message = "Начните со слова «Гид». После паузы запись остановится." }
                 ensureActive()
                 allowed = context.canRecord()
                 if (allowed) guide.editQuestion(text)

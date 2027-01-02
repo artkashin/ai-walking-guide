@@ -27,17 +27,14 @@ internal data class WalkOptions(val model:GuideVoice,val photos:Boolean,val grou
     companion object {
         fun store(context:Context)=context.getSharedPreferences("walk-hub",0)
         fun read(p:SharedPreferences)=WalkOptions(
-            GuideVoice.entries.find { it.name==p.getString("model","AUTO") } ?: GuideVoice.AUTO,
+            GuideVoice.saved(p.getString("model",null)),
             p.getBoolean("photos",true),p.getBoolean("group",false),p.getBoolean("stories",true),
             p.getBoolean("gps",true),p.getBoolean("local",true),p.getBoolean("map",true))
     }
 }
 
 private val GuideVoice.label get()=when(this) {
-    GuideVoice.AUTO -> "Автоматически"
     GuideVoice.REALTIME -> "Realtime 2.1"
-    GuideVoice.LIVE -> "GPT Live"
-    GuideVoice.TURNS -> "ChatGPT · «Окей, Лайв»"
     GuideVoice.LOCAL -> "Только карта и база"
 }
 
@@ -94,7 +91,7 @@ internal fun WalkOptionsPanel(page:WalkSection,connected:Boolean,open:(WalkSecti
                     }
                 }
             }
-            Text("При автоматическом выборе гид начинает с Realtime. Если режим недоступен, пробует Live и затем «Окей, Лайв». Используется подписка ChatGPT.")
+            Text("Голос работает через Realtime 2.1 по подписке ChatGPT. Без сети гид ждёт подключения. Начните вопрос со слова «Гид». После ответа рассказ продолжится. Чтобы пропустить его, скажите «Гид, остановись».")
             HorizontalDivider()
         }
         WalkSection.GLASSES -> {
@@ -111,7 +108,7 @@ internal fun WalkOptionsPanel(page:WalkSection,connected:Boolean,open:(WalkSecti
             CheckOption("Слушать группой",opt.group) { set("group",it) }
             Text("При включении каждая прогулка автоматически открывает эфир на вашей точке доступа Wi-Fi. Используйте сеть с паролем. Звук передаётся по HTTP без шифрования.")
             Text("Гости подключаются к вашей сети, сканируют QR-код и нажимают «Начать слушать». Гид может назвать место, описать снимок или повторить ваш вопрос.")
-            Text("По умолчанию слышен только гид. Микрофон можно добавить во время прогулки.")
+            Text("По умолчанию слышен только гид. Можно добавить ваши вопросы, начинающиеся со слова «Гид».")
         }
         WalkSection.GUIDE -> {
             CheckOption("Рассказывать без вопроса",opt.stories) { set("stories",it) }

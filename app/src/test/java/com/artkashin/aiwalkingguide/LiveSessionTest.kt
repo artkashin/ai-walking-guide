@@ -120,25 +120,21 @@ class LiveSessionTest {
         assertFalse(GuideWord.accepts(JSONObject()))
     }
 
-    @Test fun wakeGrammar() {
-        fun sample(word:String,confidence:Double)=JSONObject("""{"result":[{"word":"окей","conf":1.0,"start":0.2},{"word":"$word","conf":$confidence,"end":1.0}]}""")
-        assertTrue(WakePhrase.matches(sample("лайв",0.9)))
-        assertTrue(WakePhrase.matches(sample("лайф",0.79)))
-        assertFalse(WakePhrase.matches(sample("лайв",0.51)))
-        assertFalse(WakePhrase.matches(sample("гид",1.0)))
-        val alternatives = org.json.JSONArray(WakePhrase.grammar)
-        for (i in 0 until alternatives.length()) {
-            val word = alternatives.getString(i).substringAfter(' ')
-            assertEquals(word=="лайф",WakePhrase.matches(sample(word,1.0)))
-        }
-        assertFalse(WakePhrase.matches(JSONObject()))
-        val words = sample("лайв",0.9).getJSONArray("result")
-        val noise = JSONObject().put("word","[unk]")
-        fun heard(vararg tokens: Any) = WakePhrase.matches(JSONObject().put("result",org.json.JSONArray(tokens.toList())))
-        assertTrue(heard(noise,words[0],words[1],noise))
-        assertFalse(heard(words[0],noise,words[1]))
-        assertFalse(heard(noise,words[1]))
-        assertFalse(heard(words[0],words[1],words[1]))
+    @Test fun guideOnly() {
+        for(line in listOf("Окей, Лайв", "там гид", "наш гид остановись", "гидра", "гид", "не интересно", "остановись", "гиды рядом", "шум"))
+            assertNull(GuideSpeech.body(line))
+        assertEquals("что это",GuideSpeech.body("Гид, что это?"))
+        fun intent(question:String)=GuideSpeech.intent(requireNotNull(GuideSpeech.body(question)))
+        for(order in listOf("Гид, не интересно", "Гид, мне неинтересно", "Гид, остановись, пожалуйста"))
+            assertEquals(GuideSpeech.Intent.SKIP,intent(order))
+        assertEquals(GuideSpeech.Intent.QUESTION,intent("Гид, почему он сказал остановись?"))
+        assertEquals(GuideSpeech.Intent.PAUSE,intent("Гид, пауза"))
+        assertEquals(GuideSpeech.Intent.RESUME,intent("Гид, продолжай"))
+        fun decoded(a:Double,b:Double)=GuideSpeech.parse(JSONObject("""{"text":"гид остановись","result":[
+          {"word":"гид","conf":$a,"start":1.1},{"word":"остановись","conf":$b,"end":2.5}]}"""))
+        assertNull(decoded(0.65,1.0))
+        assertNull(decoded(1.0,0.5))
+        assertEquals("остановись",decoded(0.95,0.95)?.body)
     }
 
     @Test fun routeAndCatalogueWithoutCoordinates() {

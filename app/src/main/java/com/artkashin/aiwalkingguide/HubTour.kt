@@ -16,19 +16,6 @@ internal data class HubSight(val id:String,val name:String,val kind:String,val l
 
 internal data class HubStory(val place:Poi,val priority:Int,val kind:String="") {
     fun card()=JSONObject(LiveArrivals.card(place)).put("kind",kind).put("mapOnly",place.extract.isBlank())
-    fun spoken():String {
-        val start="Рядом ${if(kind.isBlank()) "" else "$kind "}${place.title}."
-        if(place.extract.isBlank()) return start
-        val facts=place.extract.trim().take(530)
-        val end=facts.lastIndexOfAny(charArrayOf('.','!','?'))
-        val text=if(end>60) facts.take(end+1) else facts
-        return when {
-            place.source.startsWith("guide-pack:") -> "$start По вашей заметке. $text"
-            text.startsWith(place.title,true) -> text
-            else -> "$start $text"
-        }
-    }
-
     companion object {
         private val punctuation=Regex("""[^\p{L}\p{N}]""")
         private fun key(title:String)=title.lowercase().replace(punctuation,"")
@@ -66,37 +53,7 @@ internal class HubTour {
     private var lastSpoken:Position?=null
     private var retryAt=0L
     private var next=0
-    // Keep ownership across VAD and transport events. Only measured playback of a
-    // different answer can postpone the deadline, never a repeated "busy" flag.
-    class Request(val ticket:Int,val story:HubStory,val started:Long) {
-        var local=false
-            private set
-        private var playingUntil=0L
-        fun audibleConversation(now:Long) { playingUntil=now+2500L }
-        fun due(now:Long)=!local && now-started>=12000L && now>=playingUntil
-        fun takeLocal():Boolean {
-            if(local) return false
-            local=true
-            return true
-        }
-    }
-    private var failedAt:Position?=null
-    fun waitForPause(ticket:Int,now:Long,conversation:Boolean=false) {
-        val req=pending?.takeIf { it.ticket==ticket && !it.local } ?: return
-        if(conversation) req.audibleConversation(now)
-        status="Жду паузу · ${req.story.place.title}"
-    }
-    fun beginLocal(ticket:Int):Boolean {
-        val req=pending?.takeIf { it.ticket==ticket } ?: return false
-        if(!req.takeLocal()) return false
-        status="Готовлю озвучку на телефоне · ${req.story.place.title}"
-        return true
-    }
-    fun failed(ticket:Int,now:Long,position:Position?) {
-        val req=pending?.takeIf { it.ticket==ticket } ?: return
-        failedAt=position ?: req.story.place.position
-        finish(ticket,now,false,null,"Не удалось воспроизвести рассказ · ${req.story.place.title}")
-    }
+    class Request(val ticket:Int,val story:HubStory,val origin:Position)
     var pending:Request?=null
         private set
     var status="Жду точную позицию"
@@ -112,10 +69,6 @@ internal class HubTour {
             status="Жду точную позицию"
             return null
         }
-        failedAt?.let {
-            if(it.distance(fix)<35) return null
-            failedAt=null
-        }
         if(now<retryAt || stamp==fix.fixElapsedRealtimeMs) return null
         stamp=fix.fixElapsedRealtimeMs
         if(lastSpoken?.distance(fix)?.let { it<25 }==true) return null
@@ -124,14 +77,21 @@ internal class HubTour {
             stories[it.id]?.priority ?: 0
         } ?: run { status="Ищу новое место в радиусе 65 м"; return null }
         status="Готовлю рассказ · ${place.title}"
-        return Request(++next,stories.getValue(place.id),now).also { pending=it }
+        return Request(++next,stories.getValue(place.id),fix).also { pending=it }
     }
-    fun finish(ticket:Int,now:Long,heard:Boolean,position:Position?,message:String="Проверяю место заново") {
+    fun skip(ticket:Int,now:Long) {
+        val req=pending?.takeIf { it.ticket==ticket } ?: return
+        arrivals.confirm(req.story.place,now)
+        lastSpoken=req.origin
+        pending=null
+        status="Пропущено · ${req.story.place.title}"
+    }
+    fun finish(ticket:Int,now:Long,heard:Boolean,message:String="Проверяю место заново") {
         val req=pending?.takeIf { it.ticket==ticket } ?: return
         pending=null
         if(heard) {
             arrivals.confirm(req.story.place,now)
-            lastSpoken=position
+            lastSpoken=req.origin
             status="Рассказ · ${req.story.place.title}"
         } else {
             arrivals.abort(req.story.place)

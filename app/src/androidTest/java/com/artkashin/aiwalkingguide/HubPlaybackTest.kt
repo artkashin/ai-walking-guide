@@ -49,7 +49,9 @@ class HubPlaybackTest {
                     group.startWithWalk()
                     withTimeout(10000) { while(!group.enabled) delay(50) }
                     val server=GroupHost::class.java.getDeclaredField("session").apply { isAccessible=true }.get(group) as GroupSession
-                    val files=app.guide.preparePlanSpeech("Мы подошли к музею. Здесь можно услышать музыку композитора.")
+                    val sample=java.io.File.createTempFile("test-signal",".wav",app.cacheDir)
+                    sample.writeBytes(RealtimeReader.wave(ByteArray(96000) { (it%128).toByte() }))
+                    val files=listOf(sample)
                     val guests=List(2) { async(Dispatchers.IO) { receive(server.url) } }
                     withTimeout(10000) { while(server.count()<2) delay(50) }
                     group.attach(8)
@@ -69,37 +71,18 @@ class HubPlaybackTest {
         }
     }
 
-    @Test fun stuckPeerFallsBackToBundledVoiceAndActualPlayerProgress() {
-        val app=InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as GuideApp
-        val activity=ActivityScenario.launch(MainActivity::class.java)
+    @Test fun walkRequiresRealtimeEvenWithOldPreferencesAndNoConnection() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("test-legacy-voice",0)
         try {
-            runBlocking(Dispatchers.Main) {
-                val tour=HubTour()
-                val poi=Poi("test:museum","Музей Карла Нильсена",Position(55.3995899,10.3919345),
-                    "В музее звучат песни и симфонии композитора.","")
-                val story=HubStory(poi,8)
-                var starts=0
-                var progress=0
-                for(time in 0L..60000L step 3000L) {
-                    val point=poi.position.copy(fixElapsedRealtimeMs=time)
-                    tour.poll(point,time,emptySet()) { listOf(story) }
-                    val req=tour.pending ?: continue
-                    tour.waitForPause(req.ticket,time)
-                    if(!req.due(time)) continue
-                    assertEquals(12000L,time-req.started)
-                    assertTrue(tour.beginLocal(req.ticket))
-                    val files=app.guide.preparePlanSpeech(story.spoken())
-                    assertTrue(files.isNotEmpty())
-                    val bytes=files.first().readBytes()
-                    assertTrue((44 until bytes.size).any { bytes[it].toInt()!=0 })
-                    playHubStory(files,{tour.near(point,time)},{starts++},{
-                        progress++
-                        tour.finish(req.ticket,time,true,point)
-                    })
-                }
-                assertEquals(1,starts)
-                assertEquals(1,progress)
+            for(model in listOf("LIVE","TURNS","AUTO","REALTIME")) {
+                prefs.edit().putString("model",model).apply()
+                assertEquals(GuideVoice.REALTIME,WalkOptions.read(prefs).model)
             }
-        } finally { activity.close() }
+            val script=context.assets.open("live/hub.html").bufferedReader().use { it.readText() }
+            assertFalse(script.contains("getUserMedia"))
+            assertFalse(script.contains("speechSynthesis"))
+            assertTrue(script.contains("Walk.storyDone"))
+        } finally { prefs.edit().clear().apply() }
     }
 }

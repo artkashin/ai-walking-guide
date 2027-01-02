@@ -12,6 +12,8 @@ const {chromium}=require('playwright');
     ?r.fulfill({path:'app/src/main/assets/live/group-processor.js',contentType:'application/javascript'})
     :r.fulfill({path:'app/src/main/assets/live/hub.html',contentType:'text/html'}));
   await p.addInitScript(fake=>{
+    navigator.mediaDevices.getUserMedia=()=>{throw Error('raw microphone forbidden')};
+    window.clip=id=>({id,question:42,topic:'Museum',pcm:btoa('ab'.repeat(3200))});
     window.messages=[];window.drops=[];window.acks=[];
     window.emit=(name,obj={})=>hub(name,JSON.stringify(obj));
     window.deliver=o=>remote.send(JSON.stringify(o));
@@ -22,10 +24,10 @@ const {chromium}=require('playwright');
       groupFrame(id,epoch,data){audioFrames.push([id,epoch,atob(data).length])},
       stop(){},pair(){window.paired=true},
       connected(id){window.connectedId=id},
-      story(id,ticket,result){window.ack=[id,ticket,result];acks.push(ack)},remember(){},lost(id,reason){drops.push([id,reason])},
+      storyDone(id,ticket){acks.push([id,ticket])},answerDone(id,q){acks.push([id,q])},remember(){},lost(id,reason){drops.push([id,reason])},
       tool(id,call,name){window.called=name;emit('result',{id,call,output:{title:'Museum'}})},
       async offer(id,sdp){
-        const created={type:id===3?'session.started':'session.created'};
+        const created={type:'session.created'};
         if(fake){
           const c=active.dc;
           Object.defineProperty(c,'readyState',{get:()=>'open'});
@@ -86,6 +88,7 @@ const {chromium}=require('playwright');
     document.dispatchEvent(new Event('visibilitychange'));
     if(active?.mic.getAudioTracks()[0].readyState!=='live')throw Error('mic stopped in background');
     emit('tools',{id:1,list:[{name:'get_location'}]});
+    emit('question',clip(1));
     deliver({type:'response.done',response:{status:'completed',output:[{type:'function_call',name:'get_location',arguments:'{}',call_id:'abc'}]}});
   });
   await p.waitForFunction(()=>messages.some(m=>m.type==='response.create'));
@@ -101,54 +104,13 @@ const {chromium}=require('playwright');
   assert(await p.isHidden('#preview'));
   assert.equal(await p.evaluate(()=>active.id),1);
   assert.equal(await p.evaluate(()=>messages.filter(m=>m.item?.content?.some(c=>c.type==='input_image')).length),1);
-  // GPS alone must initiate a story, even with no image, and must yield to speech.
   await p.evaluate(()=>{
-    window.arrival={ticket:10,id:1,place:{title:'Музей Карла Нильсена',facts:'В музее есть музыкальный коллаж.'}};
-    emit('arrive',arrival);
-  });
-  await p.waitForFunction(()=>messages.some(m=>m.response?.instructions?.includes('Автоэкскурсия')));
-  assert(await p.evaluate(()=>messages.some(m=>JSON.stringify(m).includes('Нильсена'))));
-  assert.equal(await p.evaluate(()=>window.ack),undefined);
-  await p.evaluate(()=>{
+    if(active.turn.kind!=='answer' || !active.sink)throw Error('missing addressed audio');
+    // Simulate the end of the question for the group tests below.
+    active.turn=null;active.question=null;
     deliver({type:'input_audio_buffer.speech_started'});
+    if(active.turn || acks.length)throw Error('VAD acquired the floor');
   });
-  await p.waitForFunction(()=>window.ack?.[2]==='busy');
-  assert.deepEqual(await p.evaluate(()=>ack),[1,10,'busy']);
-  // Keep the reservation through VAD chatter. Busy isn't a terminal result.
-  await p.evaluate(async()=>{
-    for(let n=0;n<12;n++){
-      peerEvent(active,{type:'input_audio_buffer.speech_started'});
-      await storyPulse(active,{ticket:10});
-    }
-    if(active.story?.ticket!==10 || acks.length!==1)throw Error('arrival was discarded');
-    emit('withdraw',{id:1,ticket:10});
-    emit('localBegin',{id:1,ticket:10});
-    peerEvent(active,{type:'input_audio_buffer.speech_started'});
-    peerEvent(active,{type:'input_audio_buffer.speech_stopped'});
-    peerEvent(active,{type:'output_audio_buffer.started'});
-    emit('localEnd',{id:1,ticket:9});
-    if(active.mic.getAudioTracks()[0].enabled || !by('audio').muted || acks.length!==1)
-      throw Error('fallback interrupted');
-    emit('localEnd',{id:1,ticket:10});
-    if(!active.mic.getAudioTracks()[0].enabled || by('audio').muted)throw Error('peer did not resume');
-    emit('arrive',{...arrival,ticket:11});
-  });
-  await p.waitForFunction(()=>window.ack?.[1]===11);
-  assert.deepEqual(await p.evaluate(()=>ack),[1,11,'busy']);
-  await p.evaluate(async()=>{
-    const s=active;
-    for(let n=0;n<14;n++)await storyPulse(s,{ticket:11});
-    if(s.story.ticket!==11 || s.story.sent || acks.length!==2)throw Error('latched playing flag retried');
-    peerEvent(s,{type:'output_audio_buffer.stopped'});
-    s.quietAfter=0;
-    await storyPulse(s,{ticket:11});
-    await storyPulse(s,{ticket:11});
-    if(!s.story.sent)throw Error('same reservation did not resume');
-    deliver({type:'response.done',response:{status:'failed'}});
-  });
-  await p.waitForFunction(()=>window.ack?.[2]==='silent');
-  assert.deepEqual(await p.evaluate(()=>ack),[1,11,'silent']);
-  assert.equal(await p.evaluate(()=>messages.filter(m=>m.response?.instructions?.includes('Автоэкскурсия')).length),2);
   await p.evaluate(async()=>{
     if(groupTap)throw Error('unexpected solo audio tap');
     window.ctx=new AudioContext();
@@ -186,28 +148,53 @@ const {chromium}=require('playwright');
   if(!process.env.HUB_FAKE){
     await p.evaluate(()=>emit('open',{id:3,live:true}));
     await p.waitForFunction(()=>window.connectedId===3);
-    await p.evaluate(()=>emit('arrive',{...arrival,id:3,ticket:13}));
-    await p.waitForFunction(()=>messages.some(m=>m.type==='session.commentary.append' && m.content?.includes('Автоэкскурсия')));
-    await p.evaluate(()=>{groupMode(3,25,'guide'); testGain.gain.value=0.15});
-    await p.waitForFunction(()=>{
-      emit('storyPulse',{id:3,ticket:13});
-      return window.ack?.[1]===13 && window.ack[2]==='heard';
-    },null,{polling:200});
-    await p.waitForFunction(()=>audioFrames.some(([id,e,len])=>id===3 && e===25 && len>52));
-    await p.evaluate(()=>{groupMode(0,26,'');testGain.gain.value=0});
-    await p.evaluate(()=>emit('frame',{id:3,age:20,jpeg,scene:{}}));
-    await p.waitForFunction(()=>!!active.track);
-    await p.evaluate(()=>emit('clear',{id:3}));
-    await p.waitForFunction(()=>!active.video.sender.track);
-    assert(await p.evaluate(()=>active.mic.getAudioTracks()[0].readyState==='live'));
-    await p.evaluate(()=>deliver({type:'session.delegation.created',delegation:{id:'x',target:'client'}}));
-    await p.waitForFunction(()=>messages.some(m=>m.delegation_id==='x'));
+    await p.evaluate(()=>{
+      emit('arrive',{id:3,ticket:13,place:{title:'Museum'}});
+      groupMode(3,25,'guide'); testGain.gain.value=0.15;
+    });
+    await p.waitForFunction(()=>messages.some(m=>m.response?.instructions?.includes('Автоэкскурсия')));
+    try {
+      await p.waitForFunction(()=>audioFrames.some(([id,e,len])=>id===3 && e===25 && len>52));
+    } catch(e) {
+      console.log(failures,await p.evaluate(async()=>[drops,active?.ctx.state,active?.turn,groupTap?.ctx.state,
+        audioFrames.slice(-2),active && Array.from((await active.pc.getStats()).values())
+          .filter(t=>t.type==='inbound-rtp').map(r=>[r.totalAudioEnergy,r.audioLevel])]));
+      throw e;
+    }
+    await p.evaluate(()=>{
+      deliver({type:'input_audio_buffer.speech_started'});
+      if(!active.story.heard || acks.length)throw Error('premature completion');
+      emit('hold',{id:3,held:true});
+    });
+    await p.waitForFunction(()=>active.story.queue.length>5);
+    await p.evaluate(()=>{
+      testGain.gain.value=0;
+      emit('question',clip(3));
+      deliver({type:'response.done',response:{status:'completed'}});
+      deliver({type:'output_audio_buffer.stopped'});
+    });
+    await p.waitForFunction(()=>{emit('pulse',{id:3});return active.turn?.kind==='answer'},null,{polling:100});
+    await p.evaluate(()=>{window.tail=active.story.queue.length;testGain.gain.value=0.12});
+    await p.waitForFunction(()=>active.turn.sound);
+    await p.evaluate(()=>{
+      testGain.gain.value=0;
+      deliver({type:'response.done',response:{status:'completed'}});
+      deliver({type:'output_audio_buffer.stopped'});
+    });
+    await p.waitForFunction(()=>{emit('pulse',{id:3});return acks.length===1},null,{polling:100});
+    await p.evaluate(()=>{
+      if(active.story.queue.length!==tail || acks[0][1]!==42)throw Error('lost bookmark');
+      emit('hold',{id:3,held:false});
+    });
+    await p.waitForFunction(()=>{emit('pulse',{id:3});return acks.length===2},null,{polling:100});
+    assert.deepEqual(await p.evaluate(()=>acks),[[3,42],[3,13]]);
+    await p.evaluate(()=>groupMode(0,26,''));
     await p.evaluate(()=>emit('close'));
   }
   await p.evaluate(()=>emit('init',{devices:true}));
   await p.click('#pair');
   assert(await p.evaluate(()=>window.paired));
   assert.deepEqual(failures,[]);
-  console.log('PASS: group PCM, explicit mic, private pause, fresh peer, GPS-only narration, busy-loop regression, local voice handoff, peer resume, audio confirmation, hub membership, tools, image invalidation, new generation, preferences and device page.');
+  console.log('PASS: Realtime, GPS, addressed input, tools, images, group, audio pause, answer and buffered continuation.');
  } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

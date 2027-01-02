@@ -22,9 +22,9 @@ class HubTourTest {
             val req=step(tour,p,3000)!!
             assertEquals(name,req.story.place.title)
             assertFalse(req.story.card().getBoolean("mapOnly"))
-            assertTrue(req.story.spoken().length>90)
+            assertTrue(req.story.place.extract.length>90)
             assertNull(step(tour,p,6000))
-            tour.finish(req.ticket,7000,true,p)
+            tour.finish(req.ticket,7000,true)
             assertNull(step(tour,p,100000))
             assertNull(step(tour,p,103000))
         }
@@ -35,11 +35,11 @@ class HubTourTest {
         val tour=HubTour()
         assertNull(step(tour,p,1000))
         val req=step(tour,p,4000)!!
-        tour.finish(req.ticket,5000,false,p)
+        tour.finish(req.ticket,5000,false)
         assertNull(step(tour,p,8000))
         val second=step(tour,p,11000)!!
         assertEquals(req.story.place.id,second.story.place.id)
-        tour.finish(req.ticket,12000,true,p)
+        tour.finish(req.ticket,12000,true)
         assertEquals(second,tour.pending)
         assertFalse(tour.near(null,12000))
         assertFalse(tour.near(p.copy(fixElapsedRealtimeMs=11000),24000))
@@ -90,7 +90,7 @@ class HubTourTest {
             val fix=fixes.accept(Position(coord("lat"),coord("lon"),15f,time))?.position
             val req=tour.poll(fix,time,emptySet(),::stories) ?: continue
             visits.add(time to req.story.place.title)
-            tour.finish(req.ticket,time,true,fix)
+            tour.finish(req.ticket,time,true)
         }
         println("Synthetic GPS, assumed audio start: $visits")
         assertTrue(visits.any { it.second=="Музей Ханса Кристиана Андерсена" })
@@ -98,57 +98,23 @@ class HubTourTest {
         assertTrue(visits.zipWithNext().all { (a,b)->b.first-a.first>=60000 })
         assertEquals(visits.size,visits.distinctBy { it.second }.size)
     }
-    @Test fun sixtySecondsOfStuckBusyProducesOneLocalStory() {
-        val p=Position(55.3995899,10.3919345,7f)
+    @Test fun currentStorySurvivesWalkingAndExplicitSkipConsumesOnlyThatStory() {
         val tour=HubTour()
-        var arrivals=0
-        var starts=0
-        for(time in 0L..60000L step 1000L) {
-            val current=p.copy(fixElapsedRealtimeMs=time)
-            if(step(tour,current,time)!=null) arrivals++
-            val req=tour.pending ?: continue
-            repeat(3) { tour.waitForPause(req.ticket,time) }
-            if(req.due(time)) {
-                assertEquals(12000L,time-req.started)
-                assertTrue(tour.beginLocal(req.ticket))
-                assertFalse(tour.beginLocal(req.ticket))
-                tour.waitForPause(req.ticket,time)
-                assertTrue(tour.status.contains("на телефоне"))
-                starts++
-                tour.finish(req.ticket,time,true,current)
-            }
+        val a=Position(55.3995899,10.3919345,7f)
+        val b=catalog.single { it.first.title=="Датский железнодорожный музей" }.first.position
+        step(tour,a,0)
+        val first=step(tour,a,3000)!!
+        for(time in 4000L..900000L step 2000L) {
+            assertNull(step(tour,b,time))
+            assertSame(first,tour.pending)
         }
-        assertEquals(1,arrivals)
-        assertEquals(1,starts)
-        assertTrue(tour.status.contains("Рассказ"))
-    }
-
-    @Test fun genuineRemoteSoundDefersFallbackButMissingEventsCannotBlockIt() {
-        val tour=HubTour()
-        val p=Position(55.3995899,10.3919345,7f)
-        step(tour,p,0)
-        val req=step(tour,p,3000)!!
-        assertFalse(req.due(14999))
-        assertTrue(req.due(15000))
-        tour.waitForPause(req.ticket,14900,true)
-        assertFalse(req.due(15000))
-        tour.waitForPause(req.ticket,17000)
-        assertTrue(req.due(17400))
-        assertTrue(tour.beginLocal(req.ticket))
-        assertFalse(req.due(85000))
-    }
-
-    @Test fun localFailureDoesNotLoopOrMarkHeard() {
-        val tour=HubTour()
-        val p=Position(55.3995899,10.3919345,7f)
-        step(tour,p,0)
-        val req=step(tour,p,3000)!!
-        assertTrue(tour.beginLocal(req.ticket))
-        tour.failed(req.ticket,16000,p)
-        for(t in 17000L..120000L step 3000L) assertNull(step(tour,p,t))
-        assertTrue(tour.status.contains("Не удалось"))
-        step(tour,p.copy(lat=p.lat+.001),145000)
-        step(tour,p,180000)
-        assertEquals(req.story.place.id,step(tour,p,183000)!!.story.place.id)
+        tour.skip(first.ticket+1,901000)
+        assertSame(first,tour.pending)
+        tour.skip(first.ticket,902000)
+        assertNull(tour.pending)
+        assertNull(step(tour,a,970000))
+        assertNull(step(tour,a,973000))
+        assertNull(step(tour,b,980000))
+        assertNotEquals(first.story.place.id,step(tour,b,983000)!!.story.place.id)
     }
 }

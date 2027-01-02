@@ -92,18 +92,29 @@ class GuideHubTest {
     }
 
     @Test fun subscriptionOnlyAndNoStaticCameraAtStartup() {
-        val policy=VoicePolicy(GuideVoice.AUTO)
-        assertEquals(GuideVoice.REALTIME,policy.selected)
-        for(code in listOf(401,429,500)) assertFalse(policy.rejected(code))
-        assertTrue(policy.rejected(403))
-        assertEquals(GuideVoice.LIVE,policy.selected)
-        assertTrue(policy.rejected(404))
-        assertEquals(GuideVoice.TURNS,policy.selected)
-        assertFalse(policy.rejected(403))
-        assertFalse(VoicePolicy(GuideVoice.LIVE).rejected(403))
+        for(old in listOf(null,"AUTO","LIVE","TURNS","REALTIME"))
+            assertEquals(GuideVoice.REALTIME,GuideVoice.saved(old))
+        assertEquals(GuideVoice.LOCAL,GuideVoice.saved("LOCAL"))
         val request=RealtimeSession.mint(LiveSession.client(),"test-token",false,null,hub=true).request()
         val json=JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).getJSONObject("session")
+        assertEquals("gpt-realtime-2.1",json.getString("model"))
+        assertFalse(json.getJSONObject("audio").getJSONObject("input").getJSONObject("turn_detection").getBoolean("interrupt_response"))
         assertFalse(json.has("tools"))
         assertTrue(json.getString("instructions").contains("get_view"))
+    }
+
+    @Test fun preparedTextUsesRealtimeAudioAndPreservesSamples() {
+        val request=RealtimeReader.order("Карточка музея")
+        assertEquals("response.create",request.getString("type"))
+        val response=request.getJSONObject("response")
+        assertEquals("audio",response.getJSONArray("output_modalities").getString(0))
+        assertEquals("Карточка музея",response.getJSONArray("input").getJSONObject(0)
+            .getJSONArray("content").getJSONObject(0).getString("text"))
+        val pcm=ByteArray(48000) { (it%128).toByte() }
+        val wav=RealtimeReader.wave(pcm)
+        val header=java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(24000,header.getInt(24))
+        assertEquals(pcm.size,header.getInt(40))
+        assertArrayEquals(pcm,wav.copyOfRange(44,wav.size))
     }
 }

@@ -41,7 +41,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 </style></head>
 <body><main>
 <header><button id="back">‹ К гиду</button><span>Realtime 2.1 · Live 1.2</span></header>
-<h1>Окей, Лайв</h1>
+<h1>Гид</h1>
 <p role="status" id="status">Нажмите для разговора или включите голосовой запуск.</p>
 <div id="recovery" hidden>
 <small>Микрофон и камера отключены. Новый разговор оплачивается отдельно. Расход предыдущего сеанса может быть не подтверждён.</small>
@@ -68,7 +68,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <strong>Вопросы по очереди</strong>
 <button id="planVoice" disabled>Спросить голосом</button>
 <button id="planPhoto" disabled>Снимок M02S + карта</button>
-<small>До 3 минут. Телефон распознаёт речь и читает ответ. В ChatGPT уходят текст, предыдущая реплика и, с очками, одно фото за вопрос, карточка и ориентиры © OpenStreetMap contributors. Очки могут сохранять фото. Расходуется лимит подписки.</small>
+<small>До 3 минут. Начните со слова «Гид». Телефон распознаёт речь, Realtime озвучивает ответ. В ChatGPT уходят текст, предыдущая реплика и, с очками, одно фото за вопрос, карточка и ориентиры © OpenStreetMap contributors. Очки могут сохранять фото. Расходуется лимит подписки.</small>
 <details id="planExperiment"><summary>Проверить GPT Live через OAuth</summary>
 <small>Эксперимент. Live для этого входа не заявлен. Если сервер разрешит, начнётся разговор с микрофоном. С очками передаются также фото, GPS и данные прогулки. При отказе появится код ошибки. Тарификация Live через OAuth не подтверждена.</small>
 <button id="tryLive" disabled>GPT Live · 30 с без очков</button>
@@ -76,7 +76,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 </details>
 </section>
 <strong>Отдельно · платный API</strong>
-<label>Когда отвечать<select id="address">
+<label hidden>Когда отвечать<select id="address">
 <option value="live">«Гид» · Live</option>
 <option value="local">«Гид» · телефон</option>
 <option value="free">Без обращения</option>
@@ -89,12 +89,12 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <button id="catalog" disabled>Каталог · M02S + карта · 3 мин</button>
 <small>GPT Live получит фото с очков, GPS, карточку гида и ближайшие объекты карты. В Оденсе карта встроена. Данные © OpenStreetMap contributors · ODbL.</small>
 <label><input type="checkbox" id="extraMap">Вне Оденсе один раз передать координаты с округлением до 0,001° сервису overpass-api.de для загрузки района</label>
-<small>Платный Live с видео. Говорите без «Гид». Очки могут сохранять снимки. Сворачивание завершит сеанс.</small>
+<small>Платный Live с видео. Начинайте вопрос с «Гид». Очки могут сохранять снимки. Сворачивание завершит сеанс.</small>
 </section>
 <button id="smart" disabled>Начать прогулку с M02S · 3 мин</button>
-<small>Эксперимент · Live видит фото с очков примерно раз в 15 с и получает GPS и карточки рядом. Говорите без «Гид». Звук через Android. Очки могут сохранять фото.</small>
+<small>Эксперимент · Live видит фото с очков примерно раз в 15 с и получает GPS и карточки рядом. Начинайте вопрос с «Гид». Звук через Android. Очки могут сохранять фото.</small>
 <small>До 3 минут платного Live с видео. Экран остаётся включённым. При сворачивании разговор завершится.</small>
-<button id="wake" disabled>Включить ожидание «Окей, Лайв»</button>
+<button id="wake" disabled>Включить ожидание «Гид»</button>
 <button id="auto" disabled>Начать автоэкскурсию</button>
 <small>У интересных мест в пределах 40 м гид сам откроет платный разговор.</small>
 <details id="settings"><summary>Настройки Live</summary>
@@ -135,7 +135,7 @@ summary{padding:10px 0;cursor:pointer}#cost{font-size:20px}
 <button id="groupStop">Остановить трансляцию</button>
 <small>Только для своей точки доступа с паролем. Страница и PCM по HTTP без шифрования. В SFU звук защищён WebRTC. Гид может повторять ваши слова. Личные карточки и отправка GPS отключены до нового запуска Live.</small>
 <details><summary>Как управлять голосом</summary>
-Во время разговора скажите «Только голос гида», «Сколько человек подключено?», «Приватный разговор», «Вернись к группе» или «Выключи трансляцию». Дождитесь подтверждения приватного режима, прежде чем говорить о личном. Возврат к группе завершит текущий разговор. Скажите «Окей, Лайв» для нового.</details>
+Начните со слова «Гид», затем скажите «Только голос гида», «Сколько человек подключено?», «Приватный разговор», «Вернись к группе» или «Выключи трансляцию». Дождитесь подтверждения приватного режима, прежде чем говорить о личном. Возврат к группе завершит текущий разговор. Скажите «Гид» для нового.</details>
 </div>
 </section>
 <div id="standby" hidden>
@@ -474,8 +474,8 @@ function waiting(text,ready=true) {
   clearRecovery();
   by('wakeHint').hidden=by('talkNow').hidden=!ready;
   by('wakeHint').textContent=by('address').value==='free'?
-    'Ожидание работает на телефоне. Скажите «Окей, Лайв» и дождитесь ответа.':
-    'Для запуска скажите «Окей, Лайв». После ответа начните вопрос с «Гид, …».';
+    'Ожидание работает на телефоне. Скажите «Гид» и дождитесь ответа.':
+    'Для запуска скажите «Гид». После ответа начните вопрос с «Гид, …».';
   by('setup').hidden=true; by('standby').hidden=false;
   statusText(text);
 }

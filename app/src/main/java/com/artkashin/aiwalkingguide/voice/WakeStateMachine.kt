@@ -5,7 +5,7 @@ enum class VoicePhase(val label: String) {
     CAPTURING("Слушаю команду"), RESPONDING("Готовим ответ"), OUTPUT_MUTED("Микрофон выключен на время звука или звонка"),
     COOLDOWN("Пауза после звука"), ERROR("Голосовой режим остановлен")
 }
-data class VoiceState(val enabled: Boolean=false,val phase: VoicePhase=VoicePhase.OFF,val phrase: String="окей гид",val error: String="")
+data class VoiceState(val enabled: Boolean=false,val phase: VoicePhase=VoicePhase.OFF,val phrase: String="гид",val error: String="")
 
 /** No navigation or network policy lives in the wake layer. */
 class WakeStateMachine(private val cooldownMs: Long=2000,private val commandTimeoutMs: Long=15000) {
@@ -53,15 +53,14 @@ object VoiceCommands {
     fun normalize(text: String)=text.lowercase(java.util.Locale.ROOT).replace('ё','е').replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
     fun classify(text: String): LocalVoiceCommand = when(normalize(text)) {
         "подожди","пауза","помолчи","поставь на паузу","приостанови рассказ"->LocalVoiceCommand.PAUSE
-        "стоп","хватит","останови рассказ","останови звук","замолчи"->LocalVoiceCommand.STOP_AUDIO
+        "остановись","не интересно","мне не интересно","неинтересно","мне неинтересно","пропусти","пропусти рассказ","стоп","хватит","останови рассказ","останови звук","замолчи"->LocalVoiceCommand.STOP_AUDIO
         "продолжи","продолжай","возобнови","продолжи рассказ","продолжай рассказ"->LocalVoiceCommand.RESUME
         "заверши прогулку","закончить прогулку","закончи прогулку"->LocalVoiceCommand.END_TOUR
         else->LocalVoiceCommand.QUESTION
     }
     fun stripWake(text: String,phrase: String): String {
         val normalized=normalize(text);val wake=normalize(phrase)
-        val index=normalized.indexOf(wake)
-        return if(index>=0)normalized.substring(index+wake.length).trim() else normalized
+        return if(normalized.startsWith("$wake ")) normalized.substring(wake.length).trim() else ""
     }
-    fun containsWake(text: String,phrase: String): Boolean = (" ${normalize(text)} ").contains(" ${normalize(phrase)} ")
+    fun containsWake(text: String,phrase: String): Boolean = "${normalize(text)} ".startsWith("${normalize(phrase)} ")
 }

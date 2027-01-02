@@ -68,7 +68,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                 cached = emptyList()
                 if (activeId != 0) standby("Личный разговор завершён. Группа услышит следующий.")
             },
-            endPrivateCall = { standby("Личный разговор закрыт. Снова скажите «Окей, Лайв».") },
+            endPrivateCall = { standby("Личный разговор закрыт. Снова скажите «Гид».") },
             notifyChange = { app.live.refresh(this@LiveRuntime) })
     }
     internal val groupNotice get() = group.notice
@@ -119,7 +119,7 @@ internal class LiveRuntime(private val app: GuideApp) {
     private var deferredGlasses = false
     private var glassesDeadline = 0L
     private var immediate = false
-    private var address = LiveAddress.LIVE
+    private val address = LiveAddress.LOCAL
     private var addressJob: Job? = null
     private var addressInput: Channel<AddressSample>? = null
     private var interrupted = false
@@ -411,9 +411,8 @@ internal class LiveRuntime(private val app: GuideApp) {
             }
             saved = withContext(Dispatchers.IO) { LiveKeyStore.present(app) }
             keyBusy = false
-            val host = screen ?: return@launch
-            if (stopped || closingWindow || disposed) return@launch
-            val mode = LiveAddress.from(host.getPreferences(android.content.Context.MODE_PRIVATE).getString("address",null)).mode
+            if (screen==null || stopped || closingWindow || disposed) return@launch
+            val mode = LiveAddress.LOCAL.mode
             page.evaluateJavascript("keyState($saved,'$mode')", null)
             if (value != null && !armed && plan == null) requestMic()
         }
@@ -567,7 +566,7 @@ internal class LiveRuntime(private val app: GuideApp) {
         wakeJob = scope.launch {
             try {
                 wake.listen {
-                    val text=if (autoTour) "Автоэкскурсия · соединения нет" else "Скажите «Окей, Лайв» · соединения нет"
+                    val text=if (autoTour) "Автоэкскурсия · соединения нет" else "Скажите «Гид» · соединения нет"
                     page.evaluateJavascript("waiting("+JSONObject.quote(text)+")", null)
                 }
                 ensureActive()
@@ -676,7 +675,7 @@ internal class LiveRuntime(private val app: GuideApp) {
             try {
                 recognizer?.cancelAndJoin()
                 wakeJob=null
-                if (address == LiveAddress.LOCAL) {
+                if (plan?.turns != true) {
                     page.evaluateJavascript("waiting('Готовлю проверку слова «Гид» на телефоне…',false)",null)
                     prepareAddress()
                 }
@@ -1145,9 +1144,7 @@ internal class LiveRuntime(private val app: GuideApp) {
                 page.evaluateJavascript("statusText('Остановите группу и включите GPS и данные прогулки в настройках Live.')",null)
                 return@runOnUiThread
             }
-            address = if (glassesMode || plan != null) LiveAddress.FREE else LiveAddress.from(mode)
-            val host = screen ?: return@runOnUiThread
-            if (!glassesMode && plan == null) host.getPreferences(android.content.Context.MODE_PRIVATE).edit().putString("address",address.mode).apply()
+            if(screen==null) return@runOnUiThread
             immediate = now && !auto
             autoTour = auto
             sendGps = location && !group.enabled
