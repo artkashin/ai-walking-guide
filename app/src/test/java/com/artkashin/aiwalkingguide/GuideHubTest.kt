@@ -57,7 +57,7 @@ class GuideHubTest {
         assertEquals(setOf("guide_status"),list())
         assertNull(tools.functions(false))
         scene=JSONObject("""{"gps":{"accuracy_m":9},"database":true,"local":{"title":"Дом"},"osm":{"status":"ok"}}""")
-        assertEquals(setOf("get_location","guide_status","search_local","find_nearby"),list())
+        assertEquals(setOf("get_location","guide_status","search_local","find_nearby","prepare_place_story"),list())
         assertEquals("Дом",tools.call("search_local").getString("title"))
         assertEquals("invalid_request",tools.call("get_location","{ \"latitude\": 0 }").getString("error"))
         assertEquals("invalid_request",tools.call("shell").getString("error"))

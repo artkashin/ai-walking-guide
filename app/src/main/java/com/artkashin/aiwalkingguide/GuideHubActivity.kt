@@ -279,6 +279,9 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         }
         @JavascriptInterface fun groupFrame(id:Int,epoch:Int,data:String)=group.frame(id,epoch,data)
         @JavascriptInterface fun groupFailure(epoch:Int)=ui { group.failure(epoch) }
+        @JavascriptInterface fun placeStory(key:String)=ui {
+            if(running && !devices && visible && key.length<=120) voice.placeStory(key)
+        }
         @JavascriptInterface fun skipStory()=ui { if(running && !devices) voice.skipStory() }
         @JavascriptInterface fun storyDone(id:Int,ticket:Int)=ui {
             if(running && !devices) voice.storyDone(id,ticket)
