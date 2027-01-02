@@ -62,11 +62,6 @@ class MainActivity: ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent.action == Intent.ACTION_MAIN) {
-            startActivity(Intent(this, LiveWalkActivity::class.java).putExtra("liveEdition", true))
-            finish()
-            return
-        }
         if (savedInstanceState == null) receive(intent)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         setContent { GuideTheme { GuideHome() } }

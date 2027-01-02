@@ -98,7 +98,7 @@ internal class HubAudio(private val app:Context, private val glasses:Boolean) {
         track=t
         route(t)
         t.play()
-        last=if(testing) "Проверяю выход…" else "Получен звук Realtime…"
+        last=if(testing) "Проверяю выход…" else "Получен звук GPT-Live…"
         writer.postDelayed(probe,100)
         return t
     }
@@ -124,7 +124,7 @@ internal class HubAudio(private val app:Context, private val glasses:Boolean) {
             else -> out.productName.toString()
         }
         warning=glasses && !bluetooth(out)
-        last=(if(testing) "Проверка" else "Realtime")+" → "+label
+        last=(if(testing) "Проверка" else "GPT-Live")+" → "+label
     }
     private val probe:Runnable=object:Runnable {
         override fun run() {

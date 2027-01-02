@@ -34,7 +34,7 @@ internal data class WalkOptions(val model:GuideVoice,val photos:Boolean,val grou
 }
 
 private val GuideVoice.label get()=when(this) {
-    GuideVoice.REALTIME -> "Realtime 2.1"
+    GuideVoice.REALTIME -> "GPT-Live 1.2"
     GuideVoice.LOCAL -> "Только карта и база"
 }
 
@@ -70,7 +70,7 @@ internal fun WalkOptionsPanel(page:WalkSection,connected:Boolean,open:(WalkSecti
     }
     when(page) {
         WalkSection.MENU -> {
-            SettingRow("ChatGPT",if(connected) opt.model.label else "Подключить аккаунт") { open(WalkSection.ACCOUNT) }
+            SettingRow("ChatGPT",opt.model.label) { open(WalkSection.ACCOUNT) }
             SettingRow("Очки M02S",if(opt.useGlasses) "Автоподключение" else "Выключены") { open(WalkSection.GLASSES) }
             SettingRow("Слушать группой",if(opt.share) "Включено" else "Выключено") { open(WalkSection.GROUP) }
             SettingRow("Автогид","Рассказы, GPS и карта") { open(WalkSection.GUIDE) }
@@ -91,7 +91,13 @@ internal fun WalkOptionsPanel(page:WalkSection,connected:Boolean,open:(WalkSecti
                     }
                 }
             }
-            Text("Голос работает через Realtime 2.1 по подписке ChatGPT. Без сети гид ждёт подключения. Начните вопрос со слова «Гид». После ответа рассказ продолжится. Чтобы пропустить его, скажите «Гид, остановись».")
+            Text("GPT-Live работает по ключу OpenAI API. Сеанс оплачивается и в паузах. Начните вопрос со слова «Гид». Подписка ChatGPT нужна только для дополнительных функций.")
+            var stored by remember { mutableStateOf(LiveKeyStore.present(context)) }
+            if (stored) OutlinedButton(onClick={
+                runCatching { LiveKeyStore.forget(context) }
+                stored=LiveKeyStore.present(context)
+            }) { Text("Удалить ключ GPT-Live") }
+            else Text("Приложение запросит ключ при запуске прогулки.")
             HorizontalDivider()
         }
         WalkSection.GLASSES -> {
@@ -101,7 +107,7 @@ internal fun WalkOptionsPanel(page:WalkSection,connected:Boolean,open:(WalkSecti
                 OutlinedButton(onClick={
                     context.startActivity(Intent(context,GuideHubActivity::class.java).putExtra("glasses",true))
                 }) { Text("Проверить и выбрать очки") }
-                Text("Только по просьбе «Гид, посмотри» или «Гид, сделай фото» очки делают один снимок для Realtime. Очки могут сохранять фото. Без очков прогулка продолжается.")
+                Text("Видео запускается сразу с прогулкой через Wi-Fi Direct. Кадры передаются в GPT-Live, пока открыт экран прогулки. Если камера не подключилась, голос продолжит работать.")
             } else Text("Гид не ищет очки и не делает снимки.")
         }
         WalkSection.GROUP -> {

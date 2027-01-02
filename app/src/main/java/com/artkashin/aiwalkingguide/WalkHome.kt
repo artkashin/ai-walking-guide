@@ -38,6 +38,10 @@ internal fun WalkHome(onStart: () -> Unit, onSettings: () -> Unit) {
                 Text("Гид рядом", style=MaterialTheme.typography.headlineLarge,
                     fontWeight=FontWeight.Bold,fontFamily=FontFamily.Serif)
                 Spacer(Modifier.height(32.dp))
+                Text("GPT-Live 1.2 · платный API", style=MaterialTheme.typography.bodyMedium)
+                Text(if (WalkOptions.read(WalkOptions.store(androidx.compose.ui.platform.LocalContext.current)).useGlasses)
+                    "Видео M02S включится сразу" else "Без видео", style=MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(12.dp))
                 Button(onClick=onStart, modifier=Modifier.widthIn(max=420.dp).fillMaxWidth().heightIn(min=68.dp),
                     shape=RoundedCornerShape(24.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF104C40))) {
                     Text("Начать прогулку",style=MaterialTheme.typography.titleLarge)

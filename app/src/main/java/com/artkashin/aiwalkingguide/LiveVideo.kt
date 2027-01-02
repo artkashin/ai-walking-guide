@@ -7,7 +7,7 @@ import com.artkashin.aiwalkingguide.m02s.WalkCamera
 
 /** One connection per walk. Frame delivery is backpressured by the WebView. */
 internal class LiveVideo(
-    private val host: LiveWalkActivity,
+    private val host: android.content.Context,
     private val status: (String) -> Unit,
     private val ready: () -> Unit,
     private val deliver: (String, () -> Unit) -> Unit,
@@ -18,9 +18,9 @@ internal class LiveVideo(
     private var busy = false
     private var last = 0L
     var sending = false
-    fun start(select: Boolean) {
+    fun start() {
         status("Подключаю M02S по Bluetooth…")
-        if (select || !WalkCamera.remembered(host)) camera.bind(host) else camera.watch(host)
+        camera.watch(host)
     }
     override fun linked() {
         if (closed) return

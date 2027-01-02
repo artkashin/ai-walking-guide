@@ -50,7 +50,7 @@ internal class HubCamera(private val host: android.content.Context, private val 
         } finally {
             if(pending===result) {
                 if(result.isActive) cancelShot() else pending=null
-                if(ready) label="Подключены · фото по запросу"
+                if(ready) label="Подключены · видео при старте прогулки"
             }
         }
     }
@@ -82,7 +82,7 @@ internal class HubCamera(private val host: android.content.Context, private val 
             ready={
                 if (link.connected(id,now())) {
                     binding=false
-                    label="Подключены · фото по запросу"
+                    label="Подключены · видео при старте прогулки"
                 }
             },
             canCapture={link.generation==id && ready},

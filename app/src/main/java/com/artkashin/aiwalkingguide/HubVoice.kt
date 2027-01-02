@@ -9,11 +9,12 @@ import org.json.JSONObject
 
 /** The walk owns the voice link. A new peer can recover context but never replays audio. */
 internal class HubVoice(
-    context: Context, private val scope: CoroutineScope, private val guide: TourController,
+    private val context: Context, private val scope: CoroutineScope, private val guide: TourController,
     preference: GuideVoice, private val camera: HubCamera, private val surroundings: HubScene,
     private val tools: GuideTools, private val group: com.artkashin.aiwalkingguide.group.GroupHost,
     private val signal: () -> Unit,
-    private val send: (String,JSONObject) -> Unit
+    private val send: (String,JSONObject) -> Unit,
+    private val groupRequested:Boolean, private val videoRequested:Boolean
 ) {
     private val tour=HubTour()
     private var storyPeer=-1
@@ -75,7 +76,7 @@ internal class HubVoice(
     private val http=LiveSession.client()
     private var request: Call?=null
     private var work: Job?=null
-    private var account=-1L
+
     private var since=0L
     private var reason=""
     private var notice=""
@@ -85,7 +86,16 @@ internal class HubVoice(
     private var lastScene=0L
     private var lastState=""
     private val wake=LiveWake(context)
-    private val name="Realtime 2.1"
+    private val name="GPT-Live 1.2"
+    val peerId get()=id
+    private var waitingSince=0L
+    private var speaking=false
+    fun output(ticket:Int,active:Boolean) {
+        if(!valid(ticket) || !ready) return
+        speaking=active
+        if(active) waitingSince=0L
+        label=if(active) "GPT-Live · отвечает" else "$name · скажите «Гид, …»"
+    }
     private fun now()=SystemClock.elapsedRealtime()
     private val id get()=link.generation
     val ready get()=link.ready && usable
@@ -105,7 +115,7 @@ internal class HubVoice(
     }
     private fun authorized(): Boolean {
         val s=guide.state.value
-        return s.connected && s.planEnabled && !s.accountNeedsLogin && !s.replay && account==guide.account.accountVersion
+        return !s.replay && LiveKeyStore.present(context)
     }
     private fun valid(ticket: Int)=ticket==id && link.busy && usable && authorized()
     private fun post(event: String,data: JSONObject=JSONObject())=send(event,data.put("id",id))
@@ -118,6 +128,8 @@ internal class HubVoice(
     }
 
     private fun closePeer() {
+        waitingSince=0L
+        speaking=false
         group.attach(0)
         acknowledging=false
         afterAck=null
@@ -144,7 +156,7 @@ internal class HubVoice(
         label=text
     }
     fun lost(ticket: Int, message: String, code: Int=0, permanent: Boolean=false) {
-        val retry=!permanent && (code==0 || code==408 || code in 500..599)
+        val retry=!permanent && (code==0 || code==408 || code in 500..599) && !link.ready && request==null
         if (!link.lost(ticket,now(),retry)) return
         closePeer()
         reason=message.take(160)
@@ -158,13 +170,7 @@ internal class HubVoice(
         }
         syncHold()
         if (voice==GuideVoice.LOCAL) return stop("Только карта и база")
-        if (account!=guide.account.accountVersion) {
-            if(account>=0) { reports.clear(); send("discard",JSONObject()) }
-            stop("Проверяю вход")
-            lastAnswer=""
-            account=guide.account.accountVersion
-        }
-        if(!authorized()) return stop("Нужен вход и разрешение подписки")
+        if(!authorized()) return stop("Нужен ключ GPT-Live · Настройки → ChatGPT")
         if(link.phase==HubLink.Phase.BLOCKED) return
         if(!mic) return stop("Нет доступа к микрофону")
         if(!online) {
@@ -175,12 +181,14 @@ internal class HubVoice(
         offlineSince=0L
         usable=true
         if(link.ready) {
+            if(waitingSince>0L && !speaking) label="Жду ответ GPT-Live · ${(now()-waitingSince)/1000} с"
             if(answering || hasStory) post("pulse")
             publish(false)
             return
         }
         if(link.busy) {
-            if(now()-since>42000) lost(id,"Истекло время подключения")
+            label="Подключаю $name · ${(now()-since)/1000} с"
+            if(now()-since>25000) lost(id,"Истекло время подключения GPT-Live")
             return
         }
         val ticket=link.start(now())
@@ -190,7 +198,7 @@ internal class HubVoice(
         }
         since=now()
         label="Подключаю $name"
-        post("open")
+        post("open",JSONObject().put("video",videoRequested).put("live",true))
     }
     private fun microphone(enabled:Boolean) {
         if(!enabled) {
@@ -231,7 +239,8 @@ internal class HubVoice(
         answering=true
         deadline=now()+120000
         notice=""
-        label="$name · готовлю ответ"
+        waitingSince=now()
+        label="$name · жду ответ"
         syncHold()
         return ++question
     }
@@ -242,7 +251,7 @@ internal class HubVoice(
         val place=NearbyPlace.from(surroundings.snapshot()).singleOrNull { it.key==key }
             ?: return placeStatus("Список обновился. Выберите место ещё раз.",reset=true)
         if(!ready || !authorized()) return placeStatus(place.title,
-            if(voice==GuideVoice.LOCAL) "Только карта и база" else "Для рассказа нужно подключение к Realtime.",
+            if(voice==GuideVoice.LOCAL) "Только карта и база" else "Для рассказа нужно подключение к GPT-Live.",
             reset=true,facts=place.facts.ifBlank { "OpenStreetMap · ${place.distance} м" })
         startPlace(place,beginQuestion(),null)
     }
@@ -291,7 +300,7 @@ internal class HubVoice(
     fun testReply() {
         if(!ready || !authorized() || answering || hasStory) {
             heardUntil=now()+6500
-            notice=if(answering || hasStory) "Дождитесь конца озвучки" else "Для проверки ответа нужен Realtime"
+            notice=if(answering || hasStory) "Дождитесь конца озвучки" else "Для проверки ответа нужен GPT-Live"
             return
         }
         requestReply(false)
@@ -317,7 +326,7 @@ internal class HubVoice(
     private fun requestReply(spoken:Boolean) {
         val turn=beginQuestion()
         acknowledging=true
-        label=if(spoken) "Слышу «Гид»" else "Проверяю ответ Realtime"
+        label=if(spoken) "Слышу «Гид»" else "Проверяю ответ GPT-Live"
         if(!spoken) heardUntil=0
         deadline=now()+15000
         post("question",JSONObject().put("question",turn).put("acknowledge",true))
@@ -347,7 +356,7 @@ internal class HubVoice(
                 choices=NearbyPlace.from(surroundings.snapshot())
                 val turn=beginQuestion()
                 val look=GuideSpeech.wantsPhoto(body)
-                if(look) camera.forgetFrame()
+                // The negotiated Live track supplies the view continuously.
                 val matches=if(look) emptyList() else NearbyPlace.matches(body,choices)
                 val previous=if(now()<clarifyUntil) NearbyPlace.ordinal(body,clarification) else null
                 clarification=emptyList()
@@ -370,15 +379,7 @@ internal class HubVoice(
                     .put("topic",topic).put("facts",facts)
                     .put("choices",org.json.JSONArray(choices.map { it.summary() }))
                     .put("pcm",java.util.Base64.getEncoder().encodeToString(bytes.array()))
-                if(!look) return post("question",data)
-                val peer=id
-                label="Жду снимок M02S"
-                research=scope.launch {
-                    val taken=camera.look(body)
-                    if(!valid(peer) || !answering || turn!=question) return@launch
-                    label=if(taken) "Рассматриваю снимок" else "Нет свежего фото M02S"
-                    post("question",data.put("photoReady",taken))
-                }
+                post("question",data.put("look",look))
             }
         }
         syncHold()
@@ -386,6 +387,7 @@ internal class HubVoice(
 
     fun answerDone(peer:Int,turn:Int,failed:Boolean=false) {
         if(peer!=id || turn!=question || !answering) return
+        waitingSince=0L
         answering=false
         acknowledging=false
         val next=afterAck
@@ -423,7 +425,7 @@ internal class HubVoice(
             return
         }
         if(!ready || !authorized()) {
-            tourStatus=if(hasStory) "Рассказ на паузе · жду Realtime" else "Жду Realtime"
+            tourStatus=if(hasStory) "Рассказ на паузе · жду GPT-Live" else "Жду GPT-Live"
             return
         }
         if(time<autoRetryAt) {
@@ -439,7 +441,7 @@ internal class HubVoice(
             current!=null -> "Рассказ · ${current.story.place.title}"
             else -> tour.status
         }
-        if(held() || time-startedAt<8000) return
+        if(held() || speaking || time-startedAt<8000) return
         // Once reserved, the same card survives GPS changes, questions and reconnections.
         val req=current ?: tour.poll(surroundings.position(time),time,state.excluded,surroundings::stories) ?: run {
             tourStatus=tour.status
@@ -455,21 +457,17 @@ internal class HubVoice(
         if (!valid(ticket) || link.ready || work!=null || sdp.length>65536) return
         work=scope.launch {
             try {
-                val access=guide.account.access()
+                val secret=withContext(Dispatchers.IO) { LiveKeyStore.read(context) }
                 if(!valid(ticket)) return@launch
-                val answer=run {
-                    val mint=RealtimeSession.mint(http,access,false,guide.account.preferenceIdentity(),hub=true)
-                    request=mint
-                    val call=withContext(Dispatchers.IO) { RealtimeSession.negotiate(http,mint,sdp) }
-                    if(!valid(ticket)) return@launch
-                    request=call
-                    withContext(Dispatchers.IO) { RealtimeSession.answer(call) }
-                }
+                val call=LiveSession.create(http,secret,sdp,group=groupRequested,
+                    address=LiveAddress.LOCAL,hub=true)
+                request=call
+                val answer=withContext(Dispatchers.IO) { LiveSession.exchange(call) }
                 if(valid(ticket)) post("answer",JSONObject().put("sdp",answer))
             } catch (e:CancellationException) { throw e }
             catch(e:LiveFailure) { lost(ticket,e.message.orEmpty(),e.httpCode,e.httpCode==0 && !e.retryable) }
             catch(_:java.io.IOException) { lost(ticket,"Сеть недоступна") }
-            catch(_:Exception) { lost(ticket,"Проверьте вход ChatGPT",permanent=true) }
+            catch(_:Exception) { lost(ticket,"Проверьте ключ GPT-Live в настройках ChatGPT",permanent=true) }
             finally { if(ticket==id) request=null }
         }
     }
@@ -486,8 +484,6 @@ internal class HubVoice(
         if(valid(ticket) && link.ready) lastAnswer=text.takeLast(800)
     }
     private fun publish(force: Boolean) {
-        val available=tools.functions(force)
-        if(available!=null) post("tools",JSONObject().put("list",available))
         val data=surroundings.snapshot()
         val key=listOf(data.has("gps"),data.optJSONObject("local")?.optString("title"),
             data.optJSONObject("osm")?.optString("status"),camera.ready).joinToString()

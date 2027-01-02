@@ -10,11 +10,12 @@ const path=require('node:path');
   const errors=[];
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
   await page.route('**/*',r=>r.fulfill({path:path.resolve('app/src/main/assets/live',
-    r.request().url().endsWith('.js')?'group-processor.js':'walk.html')}));
+    r.request().url().endsWith('.js')?'group-processor.js':'hub.html')}));
   await page.addInitScript(()=>{
     window.blocks=0;
     window.Walk={
-      startEdition(...args){window.args=args},
+      stop(){window.stopped=true}, lost(id,reason){throw Error('lost '+reason)},
+      output(id,on){window.playing=on},remember(){},videoFailed(){throw Error('video failed')},
       connected(id){groupMode(id,5,'guide');groupStatus('guide','Группа');window.up=true},
       groupFrame(id,epoch,encoded){
         if(id===11 && epoch===5 && atob(encoded).length>100) window.blocks++;
@@ -29,7 +30,7 @@ const path=require('node:path');
         peer.ondatachannel=({channel})=>{
           window.channel=channel;
           channel.onmessage=({data})=>{
-            if(JSON.parse(data).type==='session.close') channel.send(JSON.stringify({type:'session.closed'}));
+            if(JSON.parse(data).type==='session.commentary.append') window.comment=true;
           };
           channel.send(JSON.stringify({type:'session.started'}));
         };
@@ -38,39 +39,44 @@ const path=require('node:path');
         if(peer.iceGatheringState!=='complete') await new Promise(resolve=>{
           peer.onicegatheringstatechange=()=>{if(peer.iceGatheringState==='complete')resolve()};
         });
-        await answer(id,peer.localDescription.sdp,'');
+        await hub('answer',JSON.stringify({id,sdp:peer.localDescription.sdp}));
       }
     };
   });
-  await page.goto('https://appassets.androidplatform.net/walk.html');
-  await page.evaluate(()=>{liveEdition('0.5.4-build-123',false);keyState(true,'local')});
-  assert.equal(await page.locator('button:visible').count(),1);
-  assert(!await page.isChecked('#broadcast'));
-  await page.check('#broadcast');
-  await page.click('#start');
-  assert.deepEqual(await page.evaluate(()=>window.args),[true,false,true,true]);
-  await page.evaluate(()=>beginWalk(11,'','live',0,true,false,false,false));
-  await page.waitForFunction(()=>window.up);
+  await page.goto('https://appassets.androidplatform.net/hub.html');
+  await page.evaluate(()=>{
+    hub('init',JSON.stringify({model:'LIVE',photos:true,group:true}));
+    return hub('open',JSON.stringify({id:11,live:true,video:true}));
+  });
+  // An absent camera cannot prevent the first audible response or group broadcast.
+  await page.waitForFunction(()=>window.up && window.blocks>=3 && window.playing);
+  assert(await page.isHidden('#preview'));
+  await page.evaluate(()=>hub('question',JSON.stringify({id:11,question:1,acknowledge:true})));
+  await page.waitForFunction(()=>window.comment);
   await page.evaluate(()=>{
     const c=document.createElement('canvas'),ctx=c.getContext('2d');
     window.feedTimer=setInterval(()=>{
       ctx.fillStyle=Date.now()%2?'red':'blue';ctx.fillRect(0,0,300,150);
-      glassesFrame(11,c.toDataURL('image/jpeg').split(',')[1],'{"age":0}');
+      liveFrame(11,c.toDataURL('image/jpeg').split(',')[1]);
     },350);
-    current.began-=190000;tick(current);
+
     channel.send(JSON.stringify({type:'session.input_transcript.delta',delta:'Гид, дом?'}));
   });
-  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Жду ответ'));
+  await page.waitForFunction(()=>document.querySelector('#action').textContent.includes('жду ответ'));
   await page.waitForFunction(async()=>window.blocks>2 && [...(await peer.getStats()).values()]
     .some(r=>r.type==='inbound-rtp' && r.kind==='video' && r.framesDecoded>=2));
   await page.evaluate(()=>channel.send(JSON.stringify({type:'session.output_transcript.delta',delta:'Ответ'})));
-  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Получаю'));
-  await page.evaluate(()=>clearInterval(window.feedTimer));
+  await page.waitForFunction(()=>document.querySelector('#action').textContent.includes('Получаю'));
+  const n=await page.evaluate(()=>{
+    clearInterval(window.feedTimer);
+    hub('videoOff','{}');
+    return window.blocks;
+  });
+  assert(await page.isHidden('#preview'));
+  await page.waitForFunction(n=>window.blocks>n+4,n);
   await page.click('#stop');
-  await page.waitForFunction(()=>window.done && window.videoStopped);
-  assert(await page.isHidden('#group'));
-  assert(await page.isVisible('#start'));
+  await page.waitForFunction(()=>window.stopped && !active);
   assert.deepEqual(errors,[]);
-  console.log('PASS Live edition: one button, decoded video, group audio, wait feedback, teardown');
+  console.log('PASS Live edition: voice before video, camera frames decoded, group uninterrupted on camera loss, teardown');
  } finally {await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});

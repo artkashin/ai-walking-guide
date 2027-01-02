@@ -73,10 +73,11 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         com.artkashin.aiwalkingguide.group.GroupHost(app,scope,{screen},
             evaluate={ if(loaded && !ended && !rendererGone) page.evaluateJavascript(it,null) },
             allowed={ running && visible && !ended && !devices && options.share },
-            hot={thermal()>=3},prepareGroup={voice.freshConversation()},
-            endPrivateCall={voice.freshConversation()},notifyChange={ if(running) updateNotification() },walk=true)
+            hot={thermal()>=3},prepareGroup={},
+            endPrivateCall={voice.freshConversation()},notifyChange={ if(running) updateNotification() },walk=true,
+            activeGuide={ if(voice.ready) voice.peerId else 0 })
     }
-    private val voice: HubVoice by lazy { HubVoice(app,scope,guide,model,camera,scene,mcp,group,audio::signal,::send) }
+    private val voice: HubVoice by lazy { HubVoice(app,scope,guide,model,camera,scene,mcp,group,audio::signal,::send,options.share,options.useGlasses) }
     val broadcasting get()=group.enabled
     fun stopGroup()=group.stop()
     private fun updateNotification() {
@@ -84,7 +85,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             group.notice.takeIf { it.isNotBlank() },
             if(micEnabled) (if(voice.ready) "Голос" else "Голос ждёт связи") else null,
             if(locating) "GPS" else null,
-            if(bluetoothEnabled) (if(!camera.ready) "Поиск M02S" else if(voice.canSee && network.online(false)) "M02S · по просьбе" else "M02S") else null
+            if(bluetoothEnabled && videoReady) "M02S · видео" else null
         ).joinToString(" · ").ifEmpty { "Локальный гид" })
     }
     private lateinit var page: WebView
@@ -92,6 +93,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
     private var acquired=false
     private var running=false
     private var loaded=false
+    private val created=SystemClock.elapsedRealtime()
     private var visible=false
     private var ended=false
     private var asked=false
@@ -102,6 +104,43 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
     var webPulses=0L
         private set
     private var bind=false
+    private var keyDialog: android.app.AlertDialog?=null
+    private var video: LiveVideo?=null
+    private var videoAttempted=false
+    private var videoReady=false
+    private var videoLabel="Подключаю видео…"
+    private val videoPermissions get()=blePermissions + when {
+        Build.VERSION.SDK_INT>=33 -> listOf(NEARBY_WIFI_DEVICES)
+        else -> listOf(ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION)
+    }
+    private fun stopVideo(reason:String) {
+        video?.close()
+        video=null
+        videoReady=false
+        videoLabel=reason
+        if(loaded && !ended && !rendererGone) send("videoOff")
+    }
+    private fun videoTick(hot:Int) {
+        if(!options.useGlasses || !visible) return
+        if(hot>=2) { stopVideo("Пауза · телефон нагрелся"); return }
+        if(!videoPermissions.all(::granted)) {
+            stopVideo("Разрешите доступ к устройствам поблизости")
+            return
+        }
+        if(video?.stale(SystemClock.elapsedRealtime())==true) stopVideo("Нет свежего видео")
+        if(videoAttempted) return
+        videoAttempted=true
+        video=LiveVideo(app,
+            status={ videoLabel=it },
+            ready={ videoReady=true; videoLabel="Получаю видео" },
+            deliver={ image,done ->
+                if(!visible || ended || !running || !voice.canSee || rendererGone) done()
+                else page.evaluateJavascript("liveFrame(${voice.peerId},'$image');true") { done() }
+            },
+            fail={ reason -> stopVideo(reason) })
+        video?.sending=true
+        video?.start()
+    }
     private fun granted(name: String)=app.checkSelfPermission(name)==PackageManager.PERMISSION_GRANTED
     fun answered() {
         asking=false
@@ -128,6 +167,25 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         if(!::page.isInitialized) createPage()
         (page.parent as? android.view.ViewGroup)?.removeView(page)
         host.setContentView(page)
+        if(!loaded) {
+            val status=android.widget.TextView(host).apply {
+                text=if(devices) "Проверяю очки…" else "Запускаю прогулку с GPT-Live…"
+                textSize=19f
+                setTextColor(android.graphics.Color.rgb(16,63,53))
+                setBackgroundColor(android.graphics.Color.rgb(255,249,236))
+                gravity=android.view.Gravity.CENTER
+            }
+            host.addContentView(status,android.view.ViewGroup.LayoutParams(-1,-1))
+            fun checkPage() {
+                if(ended || screen!==host) return
+                if(loaded) { (status.parent as? android.view.ViewGroup)?.removeView(status); return }
+                if(SystemClock.elapsedRealtime()-created>=8000) {
+                    status.text="Экран не загрузился. Нажмите, чтобы вернуться. Проверьте Android System WebView."
+                    status.setOnClickListener { end() }
+                } else main.postDelayed({ checkPage() },100)
+            }
+            checkPage()
+        }
         ViewCompat.setOnApplyWindowInsetsListener(page) { v,insets ->
             val b=insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.setPadding(b.left,b.top,b.right,b.bottom)
@@ -173,14 +231,27 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
     }
     private fun startIfReady() {
         if(!visible || !loaded || ended || asking || running || acquired) return
+        if(!devices && model!=GuideVoice.LOCAL && !LiveKeyStore.present(app)) {
+            if(keyDialog==null) {
+                val host=screen ?: return
+                send("issue",JSONObject().put("text","Нужен ключ GPT-Live"))
+                keyDialog=askHubKey(host,scope) { ok ->
+                    keyDialog=null
+                    if(!ended) { if(ok) startIfReady() else end() }
+                }
+            }
+            return
+        }
         if(!asked) {
             asked=true
             val wanted=mutableSetOf<String>()
             if(!devices && Build.VERSION.SDK_INT>=33) wanted.add(POST_NOTIFICATIONS)
             if(!devices && model!=GuideVoice.LOCAL) wanted.add(RECORD_AUDIO)
             if(!devices && options.gps) wanted.addAll(listOf(ACCESS_COARSE_LOCATION,ACCESS_FINE_LOCATION))
-            if(devices || options.useGlasses) wanted.addAll(blePermissions)
+            if(devices) wanted.addAll(blePermissions)
+            else if(options.useGlasses) wanted.addAll(videoPermissions)
             if(wanted.any { !granted(it) }) {
+                send("issue",JSONObject().put("text","Жду разрешения Android…"))
                 asking=true
                 screen?.permissions?.launch(wanted.toTypedArray())
                 return
@@ -220,6 +291,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             scene.start()
             network.start()
             if(options.share) group.startWithWalk()
+            if(options.useGlasses && visible) screen?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         scope.launch { while(isActive && running) { tick(); delay(1000) } }
     }
@@ -244,8 +316,8 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             else voice.tick(online,granted(RECORD_AUDIO))
             voice.guideTick(narrationEnabled,hot>=3)
         }
-        when {
-            !devices && !options.useGlasses -> camera.stop("Выключены")
+        if(!devices) videoTick(hot)
+        else when {
             !blePermissions.all(::granted) -> camera.stop("Нет разрешения Bluetooth")
             hot>=2 -> camera.stop("Пауза · нагрев")
             !runCatching { app.getSystemService(BluetoothManager::class.java).adapter?.isEnabled==true }.getOrDefault(false) ->
@@ -256,11 +328,12 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         val status=JSONObject().put("glasses",camera.label).put("paired",WalkCamera.remembered(app))
             .put("linked",camera.ready).put("sound",audio.status())
         if(!devices) {
+            status.put("glasses",videoLabel).put("linked",videoReady).put("retryVideo",options.useGlasses && video==null)
             updateNotification()
             val data=scene.snapshot()
             status.put("blocked",voice.blocked).put("input",voice.inputStatus()).put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
                 .put("hasStory",voice.hasStory).put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
-                .put("online",online).put("hasFrame",camera.fresh()!=null)
+                .put("online",online).put("hasFrame",videoReady)
         }
         if(status.toString()!=lastState) { lastState=status.toString(); send("state",status) }
     }
@@ -274,17 +347,32 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         @JavascriptInterface fun retryVoice()=ui {
             if(running && visible && !devices && micEnabled && voice.blocked) voice.stop("Переподключаю голос")
         }
+        @JavascriptInterface fun output(id:Int,active:Boolean)=ui {
+            if(running && !devices) voice.output(id,active)
+        }
+        @JavascriptInterface fun videoFailed(id:Int)=ui {
+            if(running && !devices && voice.peerId==id) stopVideo("Не удалось передать видео · голос доступен")
+        }
+        @JavascriptInterface fun retryVideo()=ui {
+            if(running && !devices && visible && options.useGlasses && video==null) {
+                videoAttempted=false
+                tick()
+            }
+        }
         @JavascriptInterface fun testReply()=ui { if(running && visible && !devices && micEnabled) voice.testReply() }
         @JavascriptInterface fun testSound()=ui { if(running) audio.test() }
         @JavascriptInterface fun stop() = ui { end() }
         @JavascriptInterface fun pair() = ui { if(running && devices) { bind=true; tick() } }
         @JavascriptInterface fun offer(id: Int,sdp: String)=ui { if(running && !devices) voice.offer(id,sdp) }
-        @JavascriptInterface fun connected(id: Int, images: Boolean)=ui { if(running && !devices) voice.connected(id,images) }
+        @JavascriptInterface fun connected(id: Int, images: Boolean)=ui { if(running && !devices) {
+                voice.connected(id,images)
+                if(voice.peerId==id && options.useGlasses && !images) stopVideo("Live принял только голос")
+            } }
         @JavascriptInterface fun lost(id: Int, code: String)=ui {
             if(running && !devices) voice.lost(id,when(code) {
                 "mic" -> "Микрофон недоступен"
                 "audio" -> "Нет воспроизведения · проверьте звук"
-                "auth" -> "Realtime · не удалось открыть сеанс"
+                "auth" -> "GPT-Live · не удалось открыть сеанс"
                 "protocol" -> "Ошибка обработки голосового события"
                 else -> "Связь потеряна"
             },permanent=code=="auth" || code=="protocol")
@@ -320,14 +408,22 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         if(screen!==host || ended) return
         visible=true
         startIfReady()
-        if(running && !devices) group.hostResumed()
+        if(running && !devices) {
+            group.hostResumed()
+            if(options.useGlasses) host.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         if(running) tick()
     }
     fun pause(host: GuideHubActivity) {
         if(screen===host) { visible=false; if(running && !devices) group.hostPaused() }
     }
     fun stopWindow(host: GuideHubActivity) {
-        if(screen===host && (host.isFinishing || (running && app.walk!==this))) end()
+        if(screen!==host) return
+        if(host.isFinishing || (running && app.walk!==this)) end()
+        else if(running && !devices && options.useGlasses) {
+            stopVideo("Видео на паузе")
+            videoAttempted=false
+        }
     }
     private fun removeWindow() {
         if(running && !devices) group.windowRemoved()
@@ -346,6 +442,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         if(running) {
             running=false
             if(!devices) {
+                stopVideo("")
                 group.stop()
                 network.stop()
                 voice.stop("")
@@ -355,6 +452,8 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             camera.stop("")
         }
         ended=true
+        keyDialog?.dismiss()
+        keyDialog=null
         audio.close()
         scope.cancel()
         if(acquired) scope.coroutineContext[Job]!!.invokeOnCompletion { CaptureGate.device.release(token) }
