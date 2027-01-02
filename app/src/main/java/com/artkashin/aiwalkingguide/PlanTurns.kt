@@ -40,7 +40,7 @@ internal class PlanTurns(
             }
             try {
                 show(if (voice) "Готовлю распознавание на телефоне…" else "Готовлю снимок…")
-                question = if (voice) listen { show("Говорите · слушаю на телефоне") }.trim().take(500)
+                question = if (voice) listen { show("Скажите «Гид, …» и задайте вопрос") }.trim().take(500)
                     else "Что интересного видно на этом снимке?"
                 if (question.isBlank()) return@launch show("Не расслышал. Повторите вопрос.",true)
                 if (!allowed()) return@launch
@@ -65,7 +65,7 @@ internal class PlanTurns(
                 answer = PlanSearch.execute(call,plain=true).getString("text")
                 if (!allowed()) return@launch
                 previous = question + " — " + answer
-                show("Озвучиваю на телефоне…")
+                show("Готовлю голос Realtime…")
                 val files = guide.preparePlanSpeech(answer)
                 if (group!=null) playHubStory(files,{ !closed && allowed() },{},{},group)
                 else for (file in files) {

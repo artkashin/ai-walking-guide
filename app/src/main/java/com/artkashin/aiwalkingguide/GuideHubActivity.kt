@@ -162,13 +162,6 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
                 return true
             }
         }
-        page.webChromeClient=object:WebChromeClient() {
-            override fun onPermissionRequest(r: PermissionRequest) {
-                if(running && (visible || service!=null) && !devices && granted(RECORD_AUDIO) && r.origin.toString().trimEnd('/')==origin &&
-                    r.resources.singleOrNull()==PermissionRequest.RESOURCE_AUDIO_CAPTURE) r.grant(r.resources)
-                else r.deny()
-            }
-        }
         page.addJavascriptInterface(Bridge(),"Walk")
         page.loadUrl("$origin/hub.html")
     }
@@ -240,7 +233,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             }
             val gps=gpsEnabled
             if(gps!=locating) { locating=gps; scene.locate(gps) }
-            if(hot>=3) voice.stop("Пауза · телефон нагрелся")
+            if(hot>=3) { voice.suspendMic(); voice.stop("Пауза · телефон нагрелся") }
             else voice.tick(online,granted(RECORD_AUDIO))
             voice.guideTick(narrationEnabled,hot>=3)
         }
@@ -259,7 +252,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             updateNotification()
             val data=scene.snapshot()
             status.put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
-                .put("localPlaying",voice.localPlaying).put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
+                .put("hasStory",voice.hasStory).put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
                 .put("online",online).put("hasFrame",camera.fresh()!=null)
         }
         if(status.toString()!=lastState) { lastState=status.toString(); send("state",status) }
@@ -286,9 +279,12 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         }
         @JavascriptInterface fun groupFrame(id:Int,epoch:Int,data:String)=group.frame(id,epoch,data)
         @JavascriptInterface fun groupFailure(epoch:Int)=ui { group.failure(epoch) }
-        @JavascriptInterface fun skipLocal()=ui { if(running && !devices) voice.skipLocal() }
-        @JavascriptInterface fun story(id:Int,ticket:Int,result:String)=ui {
-            if(running && !devices) voice.storyResult(id,ticket,result)
+        @JavascriptInterface fun skipStory()=ui { if(running && !devices) voice.skipStory() }
+        @JavascriptInterface fun storyDone(id:Int,ticket:Int)=ui {
+            if(running && !devices) voice.storyDone(id,ticket)
+        }
+        @JavascriptInterface fun answerDone(id:Int,turn:Int)=ui {
+            if(running && !devices) voice.answerDone(id,turn)
         }
         @JavascriptInterface fun remember(id: Int,text: String)=ui { if(running && !devices) voice.remember(id,text) }
         @JavascriptInterface fun tool(id: Int,call: String,name: String,args: String)=ui {

@@ -18,31 +18,12 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-internal object WakePhrase {
-    // In the bundled Russian model the two spellings compete for the same
-    // acoustics and split the confidence. Use one pronunciation and give the
-    // decoder explicit alternatives for near misses. Only matches() can wake.
-    const val grammar = """["окей лайф","окей лайк","окей ладно","окей давай","окей алиса","окей гугл","[unk]"]"""
-    fun matches(result: JSONObject): Boolean {
-        val words = result.optJSONArray("result") ?: return false
-        // Vosk can include one leading/trailing noise token outdoors.
-        val offset = if (words.optJSONObject(0)?.optString("word") == "[unk]") 1 else 0
-        val end = words.length() - if (words.optJSONObject(words.length()-1)?.optString("word") == "[unk]") 1 else 0
-        if (end-offset != 2) return false
-        val first = words.optJSONObject(offset) ?: return false
-        val second = words.optJSONObject(offset+1) ?: return false
-        return first.optString("word") == "окей" && second.optString("word") in setOf("лайв","лайф") &&
-            first.optDouble("conf",0.0) >= 0.75 && second.optDouble("conf",0.0) >= 0.68 &&
-            second.optDouble("end",0.0) - first.optDouble("start",0.0) in 0.32..2.0
-    }
-}
-
 /** CPU-local recognizer. Never create a peer or a network request on this path. */
 internal class LiveWake(private val app: Context) {
     private val lock = kotlinx.coroutines.sync.Mutex()
     suspend fun question(listening: suspend () -> Unit) = withContext(Dispatchers.IO) {
         lock.withLock {
-            com.artkashin.aiwalkingguide.voice.recordQuestion(app,listening,modelPath())
+            GuideSpeech.body(com.artkashin.aiwalkingguide.voice.recordQuestion(app,listening,modelPath())).orEmpty()
         }
     }
 
@@ -105,15 +86,87 @@ internal class LiveWake(private val app: Context) {
         }
     }
 
-    suspend fun listen(ready: () -> Unit) = withContext(Dispatchers.IO) {
-        lock.lock()
-        try {
+    /** One local decoder for the whole walk. Retain at most 21 seconds in RAM.
+     * Each endpoint resets the Vosk word clock by constructing a fresh recognizer.
+     * Only the time range of a verified addressed question can leave the phone. */
+    suspend fun monitor(ready: () -> Unit, prefix: (Boolean) -> Unit,
+                        deliver: (String, ShortArray) -> Unit) = withContext(Dispatchers.IO) {
+        lock.withLock {
             LibVosk.vosk_set_log_level(-1)
             Model(modelPath().path).use { model ->
-                Recognizer(model,16000f,WakePhrase.grammar).use { recognizer ->
+                check(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
+                val min = AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+                check(min>0)
+                val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,
+                    AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(64000,min*4))
+                val echo = runCatching { android.media.audiofx.AcousticEchoCanceler.create(mic.audioSessionId) }.getOrNull()
+                try {
+                    runCatching { echo?.setEnabled(true) }
+                    mic.startRecording()
+                    check(mic.recordingState==AudioRecord.RECORDSTATE_RECORDING)
+                    withContext(Dispatchers.Main) { ready() }
+                    val frame = ShortArray(1600)
+                    val ring = com.artkashin.aiwalkingguide.voice.PcmRing(21*16000)
+                    while(isActive) {
+                        ring.clear()
+                        Recognizer(model,16000f).use { decoder ->
+                            decoder.setWords(true)
+                            decoder.setEndpointerMode(Recognizer.EndpointerMode.SHORT)
+                            var total=0L
+                            var matches=0
+                            var holding=false
+                            while(isActive) {
+                                val n=mic.read(frame,0,frame.size)
+                                check(n>0)
+                                total+=n
+                                ring.add(frame,n)
+                                if(decoder.acceptWaveForm(frame,n)) {
+                                    val result=JSONObject(decoder.result)
+                                    val utterance=GuideSpeech.parse(result)
+                                    if(utterance!=null) {
+                                        val samples=ring.snapshot()
+                                        val offset=total-samples.size
+                                        val start=(utterance.start*16000).toLong()-offset
+                                        val end=(utterance.end*16000).toLong()-offset
+                                        if(start>=0 && end>start && end<=samples.size) {
+                                            val pcm=samples.copyOfRange((start.toInt()-960).coerceAtLeast(0),
+                                                (end.toInt()+1600).coerceAtMost(samples.size))
+                                            withContext(Dispatchers.Main) { deliver(utterance.body,pcm) }
+                                        }
+                                    }
+                                    if(holding) withContext(Dispatchers.Main) { prefix(false) }
+                                    break
+                                }
+                                val partial=JSONObject(decoder.partialResult).optString("partial")
+                                matches=if(partial.substringBefore(' ')==GuideSpeech.WORD) matches+1 else 0
+                                if(matches==2 && !holding) {
+                                    holding=true
+                                    withContext(Dispatchers.Main) { prefix(true) }
+                                }
+                                if(holding && matches==0) {
+                                    holding=false
+                                    withContext(Dispatchers.Main) { prefix(false) }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    runCatching { mic.stop() }
+                    echo?.release()
+                    mic.release()
+                }
+            }
+        }
+    }
+
+    // Standby in the legacy Live screen opens a session only on a standalone address.
+    suspend fun listen(ready: () -> Unit) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            LibVosk.vosk_set_log_level(-1)
+            Model(modelPath().path).use { model ->
+                Recognizer(model,16000f).use { recognizer ->
                     recognizer.setWords(true)
                     recognizer.setEndpointerMode(Recognizer.EndpointerMode.SHORT)
-                    ensureActive()
                     check(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
                     val min = AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
                     check(min>0)
@@ -127,7 +180,11 @@ internal class LiveWake(private val app: Context) {
                         while (isActive) {
                             val count = recorder.read(frame,0,frame.size)
                             check(count>0)
-                            if (recognizer.acceptWaveForm(frame,count) && WakePhrase.matches(JSONObject(recognizer.result))) break
+                            if (recognizer.acceptWaveForm(frame,count)) {
+                                val result=JSONObject(recognizer.result)
+                                if(result.optString("text")==GuideSpeech.WORD &&
+                                    (result.optJSONArray("result")?.optJSONObject(0)?.optDouble("conf",0.0) ?: 0.0)>=0.8) break
+                            }
                         }
                         ensureActive()
                     } finally {
@@ -136,6 +193,6 @@ internal class LiveWake(private val app: Context) {
                     }
                 }
             }
-        } finally { lock.unlock() }
+        }
     }
 }

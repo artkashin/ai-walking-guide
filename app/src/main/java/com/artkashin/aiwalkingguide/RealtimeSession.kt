@@ -21,14 +21,14 @@ internal object RealtimeSession {
     fun mint(factory: Call.Factory, access: String, catalog: Boolean, identity: String?, hub: Boolean = false): Call {
         require(PlanMode.validAccess(access))
         val vad = JSONObject().put("type","semantic_vad").put("eagerness","auto")
-            .put("create_response",true).put("interrupt_response",true)
+            .put("create_response",true).put("interrupt_response",!hub)
         val audio = JSONObject().put("input",JSONObject().put("turn_detection",vad))
             .put("output",JSONObject().put("voice","marin"))
         val session = JSONObject().put("type","realtime").put("model",MODEL).put("audio",audio)
             .put("instructions",GUIDE + if (catalog) CAMERA else "Проверка голоса. Нет доступа к камере, карте и геопозиции.")
         if (hub) session.put("instructions",
             "Ты пешеходный гид. Говори по-русски естественно. По сигналу автоэкскурсии сразу начинай рассказ, даже в тишине. " +
-            "Между рассказами отвечай на вопросы. Обычные обновления GPS и кадры не требуют ответа. " +
+            "Отвечай кратко только на голосовую реплику с обращением «Гид». Не произноси само обращение. После ответа замолчи, приложение само продолжит рассказ. Обычные обновления GPS и кадры не требуют ответа. " +
             "Не выдумывай факты и направление взгляда, не давай указаний по переходу дороги. " +
             " Каталог гида меняется. При вопросах о местоположении, карточках или карте запрашивай текущие инструменты. " +
             "Не пытайся включать отсутствующие устройства. get_view доступен только со свежим кадром. " +
@@ -49,9 +49,7 @@ internal object RealtimeSession {
         it.peekBody(131072L).string()
     }
 
-    fun negotiate(factory: Call.Factory, mint: Call, offer: String): Call {
-        require(offer.length <= 65536 && offer.startsWith("v=0") && offer.contains("m=audio ") &&
-            offer.contains("m=application ") && !offer.contains("m=video "))
+    fun ephemeral(mint: Call):String {
         val data = read(mint,"доступ")
         val obj = runCatching { JSONObject(data) }.getOrNull()
             ?: throw LiveFailure("Realtime · неверный ответ при выдаче временного ключа.")
@@ -62,6 +60,13 @@ internal object RealtimeSession {
         if (token == null || !PlanMode.validAccess(token) || expires <= System.currentTimeMillis()/1000 ||
             mint.request().header("Authorization") == "Bearer $token" || model.isNotEmpty() && model != MODEL)
             throw LiveFailure("Realtime · не удалось подтвердить временный ключ или модель 2.1.")
+        return token
+    }
+
+    fun negotiate(factory: Call.Factory, mint: Call, offer: String): Call {
+        require(offer.length <= 65536 && offer.startsWith("v=0") && offer.contains("m=audio ") &&
+            offer.contains("m=application ") && !offer.contains("m=video "))
+        val token=ephemeral(mint)
         return factory.newCall(Request.Builder().url(BASE+"calls").header("Authorization","Bearer $token")
             .header("Cache-Control","no-store").post(offer.toRequestBody("application/sdp".toMediaType())).build())
     }

@@ -92,17 +92,13 @@ class GuideHubTest {
     }
 
     @Test fun subscriptionOnlyAndNoStaticCameraAtStartup() {
-        val policy=VoicePolicy(GuideVoice.AUTO)
-        assertEquals(GuideVoice.REALTIME,policy.selected)
-        for(code in listOf(401,429,500)) assertFalse(policy.rejected(code))
-        assertTrue(policy.rejected(403))
-        assertEquals(GuideVoice.LIVE,policy.selected)
-        assertTrue(policy.rejected(404))
-        assertEquals(GuideVoice.TURNS,policy.selected)
-        assertFalse(policy.rejected(403))
-        assertFalse(VoicePolicy(GuideVoice.LIVE).rejected(403))
+        for(old in listOf(null,"AUTO","LIVE","TURNS","REALTIME"))
+            assertEquals(GuideVoice.REALTIME,GuideVoice.saved(old))
+        assertEquals(GuideVoice.LOCAL,GuideVoice.saved("LOCAL"))
         val request=RealtimeSession.mint(LiveSession.client(),"test-token",false,null,hub=true).request()
         val json=JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).getJSONObject("session")
+        assertEquals("gpt-realtime-2.1",json.getString("model"))
+        assertFalse(json.getJSONObject("audio").getJSONObject("input").getJSONObject("turn_detection").getBoolean("interrupt_response"))
         assertFalse(json.has("tools"))
         assertTrue(json.getString("instructions").contains("get_view"))
     }

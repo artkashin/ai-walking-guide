@@ -23,7 +23,7 @@ internal fun Context.canRecord() =
 internal suspend fun recognizeQuestion(context: Context, listening: suspend () -> Unit): String = withContext(Dispatchers.IO) {
     val token = Any()
     check(CaptureGate.device.acquire(token)) { "Микрофон занят" }
-    try { recordQuestion(context, listening) } finally { CaptureGate.device.release(token) }
+    try { com.artkashin.aiwalkingguide.GuideSpeech.body(recordQuestion(context, listening)).orEmpty() } finally { CaptureGate.device.release(token) }
 }
 
 // LiveRuntime already holds CaptureGate while using the bundled model.

@@ -110,7 +110,7 @@ class LiveAudioService : Service() {
             recovering -> "Live · связь потеряна"
             paid -> "GPT-Live · платный сеанс"
             runtime.autoTour -> "Автоэкскурсия · ищу места рядом"
-            else -> "Ожидаю «Окей, Лайв»"
+            else -> "Ожидаю «Гид»"
         }).setContentText(when {
             recovering -> "Микрофон отключён. Откройте Live для управления подключением."
             paid -> "Платный сеанс · звук передаётся в OpenAI"

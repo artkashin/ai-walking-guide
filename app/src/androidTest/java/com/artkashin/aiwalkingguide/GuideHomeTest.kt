@@ -43,7 +43,7 @@ class GuideHomeTest {
             compose.onNode(isToggleable()).assertIsOff().performClick()
             compose.runOnIdle {
                 val walk=WalkOptions.read(prefs)
-                check(walk.share && !walk.useGlasses && walk.model==GuideVoice.LIVE)
+                check(walk.share && !walk.useGlasses && walk.model==GuideVoice.REALTIME)
             }
             compose.onNodeWithText("← Настройки").performClick()
             compose.onNodeWithText("Очки M02S").performClick()
