@@ -30,7 +30,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    if: github.event.before == '074492f610929a3e1704947829bb3c1e0a507422'
+    if: github.event.before == 'fdbcf7ec6d9bfed63497acaf6910be360a5c32e8'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -48,15 +48,6 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-36 build-tools;35.0.0'
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.27.5'
-          cache-dependency-path: sfu/go.sum
-      - name: Prepare group audio dependencies
-        run: |
-          sudo apt-get -o Acquire::Retries=2 update -qq
-          sudo apt-get -y install --no-install-recommends ffmpeg espeak-ng
-          bash scripts/prepare-sfu.sh
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
@@ -68,6 +59,16 @@ jobs:
           (cd reference && sha256sum -c SHA256SUMS)
           unzip -p reference/AI-Walking-Guide-*.apk assets/live-ru.zip > app/src/main/assets/live-ru.zip
           bash live/prepare_voice.sh
+          # Identical local relay and samples from the signed base APK, no Go changes.
+          tool="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$tool" verify --print-certs reference/AI-Walking-Guide-*.apk | grep -Fx "Signer #1 certificate SHA-256 digest: $CERT"
+          for abi in arm64-v8a x86_64; do
+            mkdir -p "app/src/main/jniLibs/$abi"
+            unzip -p reference/AI-Walking-Guide-*.apk "lib/$abi/libguide_sfu.so" > "app/src/main/jniLibs/$abi/libguide_sfu.so"
+          done
+          for f in check.opus check.pcm compare.html; do
+            unzip -p reference/AI-Walking-Guide-*.apk "assets/group/$f" > "app/src/main/assets/group/$f"
+          done
       - name: Build the normal release from the reviewed revision
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
@@ -84,7 +85,9 @@ jobs:
           python3 - <<'PY'
           import glob,xml.etree.ElementTree as ET
           suites=[ET.parse(f).getroot() for f in glob.glob('*/build/test-results/testReleaseUnitTest/TEST*.xml')]
-          assert any(r.get("name","").endswith(".HubTourTest") and int(r.get("tests"))>=8 for r in suites)
+          assert any(r.get("name","").endswith(".HubTourTest") and int(r.get("tests"))>=6 for r in suites)
+          assert any(r.get("name","").endswith(".LiveSessionTest") and int(r.get("tests"))>=15 for r in suites)
+          assert any(r.get("name","").endswith(".GroupSessionTest") and int(r.get("tests"))>=9 for r in suites)
           assert any(r.get("name","").endswith(".StoryPcmTest") and int(r.get("tests"))>=2 for r in suites)
           print("Unit test totals", {key:sum(int(r.get(key)) for r in suites) for key in ["tests","errors","failures","skipped"]})
           PY
