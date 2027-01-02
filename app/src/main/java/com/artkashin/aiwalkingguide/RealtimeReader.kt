@@ -73,17 +73,18 @@ internal class RealtimeReader(context: Context, private val account:ChatGptAccou
         val result=CompletableDeferred<ByteArray>()
         val request=Request.Builder().url("wss://api.openai.com/v1/realtime?model="+RealtimeSession.MODEL)
             .header("Authorization","Bearer $secret").build()
+        val narration=text
         val socket=http.newWebSocket(request,object:WebSocketListener() {
             private val bytes=ByteArrayOutputStream()
             private fun fail() { result.completeExceptionally(ServiceFailure("Голос Realtime недоступен. Проверьте подключение и доступ ChatGPT.")) }
             override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?)=fail()
             override fun onClosed(webSocket:WebSocket,code:Int,reason:String)=fail()
-            override fun onMessage(webSocket:WebSocket,textMessage:String) {
+            override fun onMessage(webSocket:WebSocket,text:String) {
                 if(result.isCompleted) return
                 try {
-                    val event=JSONObject(textMessage)
+                    val event=JSONObject(text)
                     when(event.getString("type")) {
-                        "session.created" -> if(!webSocket.send(order(text).toString())) fail()
+                        "session.created" -> if(!webSocket.send(order(narration).toString())) fail()
                         "response.output_audio.delta" -> {
                             val data=Base64.getDecoder().decode(event.getString("delta"))
                             require(bytes.size()+data.size<=48000*150)

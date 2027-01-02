@@ -102,4 +102,19 @@ class GuideHubTest {
         assertFalse(json.has("tools"))
         assertTrue(json.getString("instructions").contains("get_view"))
     }
+
+    @Test fun preparedTextUsesRealtimeAudioAndPreservesSamples() {
+        val request=RealtimeReader.order("Карточка музея")
+        assertEquals("response.create",request.getString("type"))
+        val response=request.getJSONObject("response")
+        assertEquals("audio",response.getJSONArray("output_modalities").getString(0))
+        assertEquals("Карточка музея",response.getJSONArray("input").getJSONObject(0)
+            .getJSONArray("content").getJSONObject(0).getString("text"))
+        val pcm=ByteArray(48000) { (it%128).toByte() }
+        val wav=RealtimeReader.wave(pcm)
+        val header=java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(24000,header.getInt(24))
+        assertEquals(pcm.size,header.getInt(40))
+        assertArrayEquals(pcm,wav.copyOfRange(44,wav.size))
+    }
 }

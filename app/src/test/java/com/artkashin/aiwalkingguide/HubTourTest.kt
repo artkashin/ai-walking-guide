@@ -24,7 +24,7 @@ class HubTourTest {
             assertFalse(req.story.card().getBoolean("mapOnly"))
             assertTrue(req.story.place.extract.length>90)
             assertNull(step(tour,p,6000))
-            tour.finish(req.ticket,7000,true,p)
+            tour.finish(req.ticket,7000,true)
             assertNull(step(tour,p,100000))
             assertNull(step(tour,p,103000))
         }
@@ -35,11 +35,11 @@ class HubTourTest {
         val tour=HubTour()
         assertNull(step(tour,p,1000))
         val req=step(tour,p,4000)!!
-        tour.finish(req.ticket,5000,false,p)
+        tour.finish(req.ticket,5000,false)
         assertNull(step(tour,p,8000))
         val second=step(tour,p,11000)!!
         assertEquals(req.story.place.id,second.story.place.id)
-        tour.finish(req.ticket,12000,true,p)
+        tour.finish(req.ticket,12000,true)
         assertEquals(second,tour.pending)
         assertFalse(tour.near(null,12000))
         assertFalse(tour.near(p.copy(fixElapsedRealtimeMs=11000),24000))
@@ -90,7 +90,7 @@ class HubTourTest {
             val fix=fixes.accept(Position(coord("lat"),coord("lon"),15f,time))?.position
             val req=tour.poll(fix,time,emptySet(),::stories) ?: continue
             visits.add(time to req.story.place.title)
-            tour.finish(req.ticket,time,true,fix)
+            tour.finish(req.ticket,time,true)
         }
         println("Synthetic GPS, assumed audio start: $visits")
         assertTrue(visits.any { it.second=="Музей Ханса Кристиана Андерсена" })
@@ -108,9 +108,9 @@ class HubTourTest {
             assertNull(step(tour,b,time))
             assertSame(first,tour.pending)
         }
-        tour.skip(first.ticket+1,901000,b)
+        tour.skip(first.ticket+1,901000)
         assertSame(first,tour.pending)
-        tour.skip(first.ticket,902000,a)
+        tour.skip(first.ticket,902000)
         assertNull(tour.pending)
         assertNull(step(tour,a,970000))
         assertNull(step(tour,a,973000))

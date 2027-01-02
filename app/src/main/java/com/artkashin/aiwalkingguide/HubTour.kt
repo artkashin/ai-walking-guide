@@ -53,7 +53,7 @@ internal class HubTour {
     private var lastSpoken:Position?=null
     private var retryAt=0L
     private var next=0
-    class Request(val ticket:Int,val story:HubStory)
+    class Request(val ticket:Int,val story:HubStory,val origin:Position)
     var pending:Request?=null
         private set
     var status="Жду точную позицию"
@@ -77,21 +77,21 @@ internal class HubTour {
             stories[it.id]?.priority ?: 0
         } ?: run { status="Ищу новое место в радиусе 65 м"; return null }
         status="Готовлю рассказ · ${place.title}"
-        return Request(++next,stories.getValue(place.id)).also { pending=it }
+        return Request(++next,stories.getValue(place.id),fix).also { pending=it }
     }
-    fun skip(ticket:Int,now:Long,position:Position?) {
+    fun skip(ticket:Int,now:Long) {
         val req=pending?.takeIf { it.ticket==ticket } ?: return
         arrivals.confirm(req.story.place,now)
-        lastSpoken=position
+        lastSpoken=req.origin
         pending=null
         status="Пропущено · ${req.story.place.title}"
     }
-    fun finish(ticket:Int,now:Long,heard:Boolean,position:Position?,message:String="Проверяю место заново") {
+    fun finish(ticket:Int,now:Long,heard:Boolean,message:String="Проверяю место заново") {
         val req=pending?.takeIf { it.ticket==ticket } ?: return
         pending=null
         if(heard) {
             arrivals.confirm(req.story.place,now)
-            lastSpoken=position
+            lastSpoken=req.origin
             status="Рассказ · ${req.story.place.title}"
         } else {
             arrivals.abort(req.story.place)

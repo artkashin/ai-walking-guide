@@ -9,7 +9,7 @@ import org.json.JSONObject
 
 /** The walk owns the voice link. A new peer can recover context but never replays audio. */
 internal class HubVoice(
-    private val context: Context, private val scope: CoroutineScope, private val guide: TourController,
+    context: Context, private val scope: CoroutineScope, private val guide: TourController,
     preference: GuideVoice, private val camera: HubCamera, private val surroundings: HubScene,
     private val tools: GuideTools, private val group: com.artkashin.aiwalkingguide.group.GroupHost,
     private val send: (String,JSONObject) -> Unit
@@ -36,7 +36,7 @@ internal class HubVoice(
     private fun held()=manualPause || answering || now()<prefixUntil
     fun skipStory() {
         val req=tour.pending ?: return
-        tour.skip(req.ticket,now(),surroundings.position(now()))
+        tour.skip(req.ticket,now())
         manualPause=false
         prefixUntil=0
         send("discard",JSONObject())
@@ -116,9 +116,9 @@ internal class HubVoice(
             stop("Не дождался ответа · продолжаю прогулку")
         }
         syncHold()
-        if(streaming && (answering || hasStory)) post("pulse")
         if (voice==GuideVoice.LOCAL) return stop("Только карта и база")
         if (account!=guide.account.accountVersion) {
+            if(account>=0) send("discard",JSONObject())
             stop("Проверяю вход")
             lastAnswer=""
             account=guide.account.accountVersion
@@ -134,14 +134,14 @@ internal class HubVoice(
         offlineSince=0L
         usable=true
         if(link.ready) {
-            if(streaming) publish(false)
+            if(answering || hasStory) post("pulse")
+            publish(false)
             return
         }
         if(link.busy) {
             if(now()-since>42000) lost(id,"Истекло время подключения")
             return
         }
-        if(link.phase==HubLink.Phase.BLOCKED) return
         val ticket=link.start(now())
         if(ticket==null) {
             label="$name · повтор через ${(link.next-now()+999)/1000} с · $reason"
@@ -222,7 +222,7 @@ internal class HubVoice(
 
     fun storyDone(peer:Int,ticket:Int) {
         if(!valid(peer) || peer!=storyPeer || ticket!=tour.pending?.ticket) return
-        tour.finish(ticket,now(),true,surroundings.position(now()))
+        tour.finish(ticket,now(),true)
         storyPeer=-1
         manualPause=false
         tourStatus=tour.status
@@ -285,6 +285,7 @@ internal class HubVoice(
         if(!valid(ticket) || !link.connected(ticket,now())) return
         group.attach(ticket)
         images=video
+        notice=""
         label="$name · скажите «Гид, …»"
         publish(true)
         if(lastAnswer.isNotBlank()) post("memory",JSONObject().put("text",lastAnswer))

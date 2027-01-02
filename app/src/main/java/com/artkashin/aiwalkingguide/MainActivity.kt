@@ -550,6 +550,7 @@ private fun GuideSettings(
     onNew: () -> Unit, onClear: () -> Unit, onReplay: () -> Unit
 ) {
     AutoRadiusButton(s.autoMetres, guide::setAutoMetres)
+    Text("Гид говорит через Realtime 2.1. Для озвучки подготовленного рассказа его текст передаётся в ChatGPT.")
     Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
     SpeechSettings(guide, s)
     OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }

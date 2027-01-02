@@ -411,8 +411,7 @@ internal class LiveRuntime(private val app: GuideApp) {
             }
             saved = withContext(Dispatchers.IO) { LiveKeyStore.present(app) }
             keyBusy = false
-            val host = screen ?: return@launch
-            if (stopped || closingWindow || disposed) return@launch
+            if (screen==null || stopped || closingWindow || disposed) return@launch
             val mode = LiveAddress.LOCAL.mode
             page.evaluateJavascript("keyState($saved,'$mode')", null)
             if (value != null && !armed && plan == null) requestMic()
