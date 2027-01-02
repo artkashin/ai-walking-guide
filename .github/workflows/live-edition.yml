@@ -1,0 +1,147 @@
+name: AI Walking Guide Live APK
+on:
+  push:
+    branches: [experiment/chatgpt-live]
+    paths: ['.github/workflows/live-edition.yml', 'app/**', 'live/**']
+# Deliberate opt-in only. A new review must pin the next source commit here.
+# Never sign the moving branch tip or an APK supplied by a PR.
+env:
+  SOURCE: 074492f610929a3e1704947829bb3c1e0a507422
+  BASE: 398cc88ec0a183b585de0c120feb6dd19ab9b815
+  CERT: 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116
+permissions:
+  contents: read
+concurrency:
+  group: live-edition-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  webrtc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: npm install --ignore-scripts --no-save playwright@1.56.1
+      - run: CHROMIUM="$(command -v google-chrome)" node live/test_walk.cjs
+      - run: CHROMIUM="$(command -v google-chrome)" node live/test_edition.cjs
+  phone:
+    permissions:
+      actions: read
+      contents: read
+    if: github.event.before == '074492f610929a3e1704947829bb3c1e0a507422'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;35.0.0'
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: sfu/go.sum
+      - name: Prepare group audio dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get -y install --no-install-recommends ffmpeg espeak-ng
+          bash scripts/prepare-sfu.sh
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53282490562
+          name: ai-walking-guide-phone-211
+          path: reference
+      - name: Reuse the pinned offline speech model from the previous release
+        run: |
+          (cd reference && sha256sum -c SHA256SUMS)
+          unzip -p reference/AI-Walking-Guide-*.apk assets/live-ru.zip > app/src/main/assets/live-ru.zip
+          bash live/prepare_voice.sh
+      - name: Build the normal release from the reviewed revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          stamp=$(git log -1 --format=%ct)
+          code=$((stamp - 1577836800))
+          ./gradlew --no-daemon -PguideCommitTime="$stamp" -PphoneBuild="$code" testReleaseUnitTest :app:assembleRelease
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -p "$apk" assets/live/hub.html | cmp - app/src/main/assets/live/hub.html
+          unzip -p "$apk" assets/live/group-processor.js | cmp - app/src/main/assets/live/group-processor.js
+          unzip -p "$apk" assets/group/listen.html | cmp - app/src/main/assets/group/listen.html
+          unzip -p "$apk" assets/live/walk.html | cmp - app/src/main/assets/live/walk.html
+          unzip -p "$apk" assets/places/osm-odense.json | cmp - app/src/main/assets/places/osm-odense.json
+          unzip -p "$apk" assets/places/odense.json | cmp - app/src/main/assets/places/odense.json
+          python3 - <<'PY'
+          import glob,xml.etree.ElementTree as ET
+          suites=[ET.parse(f).getroot() for f in glob.glob('*/build/test-results/testReleaseUnitTest/TEST*.xml')]
+          assert any(r.get("name","").endswith(".HubTourTest") and int(r.get("tests"))>=8 for r in suites)
+          assert any(r.get("name","").endswith(".StoryPcmTest") and int(r.get("tests"))>=2 for r in suites)
+          print("Unit test totals", {key:sum(int(r.get(key)) for r in suites) for key in ["tests","errors","failures","skipped"]})
+          PY
+          cp "$apk" candidate.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-candidate
+          path: candidate.apk
+          retention-days: 1
+          if-no-files-found: error
+  sign:
+    needs: [phone, webrtc]
+    if: github.repository == 'artkashin/ai-walking-guide' && github.event_name == 'push' && github.ref == 'refs/heads/experiment/chatgpt-live'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # No source checkout from the experiment and no Gradle on the signing runner.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+          sparse-checkout: scripts/sign-apk.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-candidate
+          path: input
+      - name: Check signer, application identity and version before signing
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git hash-object scripts/sign-apk.sh)" = 9561fe2947d92056309ddae642b24ae62bd9ec85
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging input/candidate.apk > badging.txt
+          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='221049626'" badging.txt
+          grep -Fx "application-label:'AI Walking Guide'" badging.txt
+          if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
+          "$tools/zipalign" -c -P 16 4 input/candidate.apk
+      - name: Apply the existing Walking Guide signature
+        env:
+          GUIDE_SIGNING_BUNDLE: ${{ secrets.GUIDE_SIGNING_BUNDLE }}
+        run: bash scripts/sign-apk.sh input/candidate.apk
+      - name: Verify the permanent certificate
+        run: |
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" input/CERTIFICATE.txt
+          mkdir package
+          mv input/candidate.apk package/AI-Walking-Guide-Live-221049626.apk
+          cd package
+          sha256sum *.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-update
+          path: package/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          path: package/AI-Walking-Guide-Live-221049626.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
