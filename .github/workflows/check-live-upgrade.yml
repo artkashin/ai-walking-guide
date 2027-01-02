@@ -14,7 +14,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53296854496
+          run-id: 53308096649
           name: signed-update
           path: before
       - name: Await the verified Live APK
@@ -22,7 +22,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in {1..45}; do
-            state=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/53308096649 --jq '.conclusion // .status')
+            state=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/53311263958 --jq '.conclusion // .status')
             case "$state" in
               success) exit 0 ;;
               queued|in_progress|waiting|pending) sleep 10 ;;
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53308096649
+          run-id: 53311263958
           name: signed-update
           path: after
       - name: Verify files and prepare emulator
@@ -53,7 +53,7 @@ jobs:
           adb shell dumpsys package "$pkg" > installed
           diff original <(grep firstInstallTime installed)
           grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' installed
-          grep -F 'versionCode=221061982' installed
+          grep -F 'versionCode=221063616' installed
           adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/.MainActivity"
           python3 - <<'PY'
           import re, subprocess, time, xml.etree.ElementTree as ET
@@ -133,5 +133,5 @@ jobs:
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_address.cjs
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_group.cjs
       - run: |
-          git show 024f0fee7c056435a7b273161754370c3500e8f0:app/src/main/assets/live/hub.html > previous.html
+          git show 28dc2644e803a9724fb00fb53ccfb35e64712b49:app/src/main/assets/live/hub.html > previous.html
           CHROMIUM="$(command -v google-chrome)" node scripts/check-live-media.cjs
