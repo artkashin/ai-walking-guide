@@ -13,7 +13,22 @@ async function measure(browser,html){
     output(){},remember(){},stop(){},answerFailed(){},videoFailed(){window.failure='video'},
     async offer(id,sdp){
      const remote=window.remote=new RTCPeerConnection();
-     remote.ontrack=({track})=>{const el=document.createElement(track.kind);el.muted=true;el.srcObject=new MediaStream([track]);document.body.append(el);el.play()};
+     window.nonSilent=0;
+     remote.ontrack=({track})=>{
+      const el=document.createElement(track.kind);
+      el.muted=track.kind==='video';el.srcObject=new MediaStream([track]);
+      document.body.append(el);el.play();
+      if(track.kind!=='audio')return;
+      // Pull decoded samples, including on Chromium builds that do not update
+      // totalAudioEnergy for muted MediaStreams.
+      const ctx=window.reader=new AudioContext();
+      const src=window.source=ctx.createMediaStreamSource(el.srcObject);
+      const node=window.processor=ctx.createScriptProcessor(1024,1,1);
+      node.onaudioprocess=e=>{
+       if(e.inputBuffer.getChannelData(0).some(v=>Math.abs(v)>.005))window.nonSilent++;
+      };
+      src.connect(node);node.connect(ctx.destination);ctx.resume();
+     };
      remote.ondatachannel=({channel})=>{window.control=channel;channel.send('{"type":"session.started"}')};
      await remote.setRemoteDescription({type:'offer',sdp});
      await remote.setLocalDescription(await remote.createAnswer());
@@ -34,7 +49,7 @@ async function measure(browser,html){
     if(r.kind==='audio'){packets+=r.packetsReceived;energy+=r.totalAudioEnergy}
     if(r.kind==='video')frames+=r.framesDecoded||0;
    }
-   return {packets,energy,frames,error:window.failure};
+   return {packets,energy,frames,audible:window.nonSilent,error:window.failure};
   });
   await page.waitForTimeout(600);
   const a=await read();
@@ -63,9 +78,9 @@ async function measure(browser,html){
   await measure(browser,'previous.html');
   const {a,b,c,d}=await measure(browser,'app/src/main/assets/live/hub.html');
   assert(!d.error);
-  assert(b.packets>a.packets+20 && b.energy===0,'no continuous silent uplink before question');
-  assert(c.energy>0,'question missing');
-  assert(d.packets>c.packets+20 && d.energy-c.energy<0.00001,'no return to silence after question');
+  assert(b.packets>a.packets+20 && b.audible===0,'no continuous silent uplink before question');
+  assert(c.audible>0,'question missing');
+  assert(d.packets>c.packets+20 && d.audible===c.audible,'no return to silence after question');
   assert(d.frames>=2,'remote peer did not decode video');
   console.log('PASS RTP before and after the question with decoded video');
  }finally{await browser.close()}

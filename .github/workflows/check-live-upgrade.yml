@@ -128,7 +128,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 8
+          fetch-depth: 12
       - run: npm install --ignore-scripts --no-save playwright@1.56.1
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_address.cjs
       - run: CHROMIUM="$(command -v google-chrome)" node live/test_group.cjs
