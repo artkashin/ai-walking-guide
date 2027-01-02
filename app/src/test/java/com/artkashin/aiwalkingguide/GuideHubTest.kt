@@ -22,6 +22,17 @@ class GuideHubTest {
         assertFalse(GuideSpeech.standalone(word))
     }
 
+    @Test fun soundCheckBypassesPcmButNeverAcceptsUnaddressedSpeech() {
+        val check=JSONObject("""{"text":"Гид, ты меня слышишь?","result":[{"word":"гид","conf":0.95}]}""")
+        assertTrue(GuideSpeech.soundCheck(check))
+        assertNull(GuideSpeech.parse(check))
+        for(text in listOf("ты меня слышишь","наш гид ты меня слышишь","гид ты меня слышишь посмотри","гид сделай фото"))
+            assertFalse(GuideSpeech.soundCheck(check.put("text",text)))
+        check.put("text","гид ты меня слышишь")
+        check.getJSONArray("result").getJSONObject(0).put("conf",0.4)
+        assertFalse(GuideSpeech.soundCheck(check))
+    }
+
     @Test fun onlyDirectCameraRequestsAuthorizeAShot() {
         fun shot(text:String)=GuideSpeech.body(text)?.let(GuideSpeech::wantsPhoto)==true
         for(line in listOf("Гид, посмотри, что это за дом", "Гид, пожалуйста, сделай фото",

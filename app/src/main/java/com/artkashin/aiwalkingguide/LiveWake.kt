@@ -98,18 +98,20 @@ internal class LiveWake(private val app: Context) {
         }
     }
 
+    private var inputSource=MediaRecorder.AudioSource.VOICE_RECOGNITION
     /** One local decoder for the whole walk. Retain at most 21 seconds in RAM.
      * Each endpoint resets the Vosk word clock by constructing a fresh recognizer.
      * Only the time range of a verified addressed question can leave the phone. */
     suspend fun monitor(ready: () -> Unit, prefix: (Boolean) -> Unit,
-                        silence: (Boolean) -> Unit, acknowledge: () -> Unit, deliver: (String, ShortArray) -> Unit) = withContext(Dispatchers.IO) {
+                        meter: (Int,Boolean) -> Unit, rejected: () -> Unit,
+                        acknowledge: () -> Unit, deliver: (String, ShortArray) -> Unit) = withContext(Dispatchers.IO) {
         lock.withLock {
             LibVosk.vosk_set_log_level(-1)
             Model(modelPath().path).use { model ->
                 check(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
                 val min = AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
                 check(min>0)
-                val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,
+                val mic = AudioRecord(inputSource,16000,
                     AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(64000,min*4))
                 val echo = runCatching { android.media.audiofx.AcousticEchoCanceler.create(mic.audioSessionId) }.getOrNull()
                 try {
@@ -119,7 +121,8 @@ internal class LiveWake(private val app: Context) {
                     withContext(Dispatchers.Main) { ready() }
                     val frame = ShortArray(1600)
                     var quietSamples=0
-                    var silent=false
+                    var peak=0
+                    var window=0
                     val ring = com.artkashin.aiwalkingguide.voice.PcmRing(21*16000)
                     while(isActive) {
                         ring.clear()
@@ -132,19 +135,27 @@ internal class LiveWake(private val app: Context) {
                             while(isActive) {
                                 val n=mic.read(frame,0,frame.size)
                                 check(n>0)
-                                // Only report transitions. No waveform or transcript leaves this check.
-                                val signal=(0 until n).any { frame[it].toInt() !in -32..32 }
-                                quietSamples=if(signal) 0 else minOf(160000,quietSamples+n)
-                                if(silent!=(quietSamples>=160000)) {
-                                    silent=quietSamples>=160000
-                                    withContext(Dispatchers.Main) { silence(silent) }
+                                // Report peak only, never raw samples or unaddressed words.
+                                for(i in 0 until n) peak=maxOf(peak,kotlin.math.abs(frame[i].toInt()))
+                                window+=n
+                                if(window>=8000) {
+                                    quietSamples=if(peak>32) 0 else minOf(160000,quietSamples+window)
+                                    val db=if(peak==0) -96 else (20*kotlin.math.log10(peak/32768.0)).toInt()
+                                    withContext(Dispatchers.Main) { meter(db,inputSource==MediaRecorder.AudioSource.MIC) }
+                                    window=0
+                                    peak=0
+                                    if(quietSamples>=160000 && inputSource!=MediaRecorder.AudioSource.MIC) {
+                                        // Release before the next tick reopens the standard mic. Switch once.
+                                        inputSource=MediaRecorder.AudioSource.MIC
+                                        return@withLock
+                                    }
                                 }
                                 total+=n
                                 ring.add(frame,n)
                                 if(decoder.acceptWaveForm(frame,n)) {
                                     val result=JSONObject(decoder.result)
                                     val utterance=GuideSpeech.parse(result)
-                                    if(GuideSpeech.standalone(result)) {
+                                    if(GuideSpeech.soundCheck(result)) {
                                         withContext(Dispatchers.Main) { acknowledge() }
                                     } else if(utterance!=null) {
                                         val samples=ring.snapshot()
@@ -155,7 +166,9 @@ internal class LiveWake(private val app: Context) {
                                             val pcm=samples.copyOfRange((start.toInt()-960).coerceAtLeast(0),
                                                 (end.toInt()+1600).coerceAtMost(samples.size))
                                             withContext(Dispatchers.Main) { deliver(utterance.body,pcm) }
-                                        }
+                                        } else withContext(Dispatchers.Main) { rejected() }
+                                    } else if(result.optString("text").isNotBlank()) {
+                                        withContext(Dispatchers.Main) { rejected() }
                                     }
                                     if(holding) withContext(Dispatchers.Main) { prefix(false) }
                                     break

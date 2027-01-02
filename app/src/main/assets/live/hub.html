@@ -37,7 +37,9 @@ details>div{display:flex;justify-content:space-between;padding:7px 0;gap:12px}
 <h1 id="title">Прогулка</h1>
 <div id="banner"><strong id="headline" role="status">Запускаю гида…</strong><small id="hint"></small><small id="background"></small></div>
 <aside id="sound" hidden><small id="soundStatus" role="status"></small>
-<button id="soundTest" onclick="Walk.testSound()">Проверить звук</button></aside>
+<small id="inputStatus"></small>
+<button id="soundTest" onclick="Walk.testSound()">Проверить звук</button>
+<button id="replyTest" hidden style="margin-left:18px" onclick="Walk.testReply()">Проверить гида</button></aside>
 <section id="walk" hidden>
 <div><strong>Автогид</strong><span id="tour"></span></div>
 <button id="skipStory" hidden onclick="Walk.skipStory()">Пропустить рассказ</button>
@@ -144,6 +146,8 @@ function placeStatus(d){
 function state(d){
   by('sound').hidden=!d.sound || (!devices && mapOnly);
   text('soundStatus',d.sound||'');
+  text('inputStatus',d.input||'');
+  by('replyTest').hidden=devices || mapOnly || !d.ready;
   by('banner').dataset.on=(devices?d.linked:d.ready)?'yes':'no';
   if(devices) {
     text('headline',d.glasses);text('hint',d.paired?'Выбор сохранён на телефоне.':'Проверка соединения Bluetooth');

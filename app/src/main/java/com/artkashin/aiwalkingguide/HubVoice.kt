@@ -35,7 +35,10 @@ internal class HubVoice(
     private var acknowledging=false
     // Keep at most one independently addressed question until the short reply drains.
     private var afterAck:Pair<String,ShortArray>?=null
-    private var silentMic=false
+    private var micLevel=""
+    private var quietSince=0L
+    private var rejectedUntil=0L
+    fun inputStatus()=if(listening) micLevel else ""
     private var research:Job?=null
     private var requested:NearbyPlace?=null
     private var choices=emptyList<NearbyPlace>()
@@ -95,7 +98,8 @@ internal class HubVoice(
     fun detail()=when {
         !listening -> notice.ifEmpty { "Голосовое обращение недоступно" }
         now()<heardUntil -> notice.ifEmpty { "Слышу вас · начните вопрос со слова «Гид»" }
-        silentMic -> "Нет сигнала микрофона · проверьте микрофон телефона"
+        quietSince!=0L && now()-quietSince>4500 -> "Нет сигнала микрофона · проверьте доступ к микрофону"
+        now()<rejectedUntil && !answering && !hasStory -> "Речь есть · обращение не распознано"
         else -> ""
     }
     private fun authorized(): Boolean {
@@ -141,7 +145,6 @@ internal class HubVoice(
     fun lost(ticket: Int, message: String, code: Int=0, permanent: Boolean=false) {
         val retry=!permanent && (code==0 || code==408 || code in 500..599)
         if (!link.lost(ticket,now(),retry)) return
-        if(acknowledging) signal()
         closePeer()
         reason=message.take(160)
         label=reason
@@ -150,7 +153,6 @@ internal class HubVoice(
     fun tick(online: Boolean, mic: Boolean) {
         microphone(mic && voice!=GuideVoice.LOCAL)
         if(answering && now()>deadline) {
-            if(acknowledging) signal()
             stop("Не дождался ответа · продолжаю прогулку")
         }
         syncHold()
@@ -201,13 +203,18 @@ internal class HubVoice(
         listener=scope.launch {
             try {
                 wake.monitor(ready={
-                    silentMic=false
+                    quietSince=0L
+                    micLevel="Проверяю микрофон"
                     listening=true
                     notice=""
                 }, prefix={ heard ->
                     prefixUntil=if(heard && !answering) now()+21000 else 0
                     syncHold()
-                }, silence={ silentMic=it }, acknowledge=::acknowledge, deliver=::addressed)
+                }, meter={ db,standard ->
+                    micLevel="Микрофон · ${if(standard) "MIC" else "распознавание"} · $db дБFS"
+                    if(db > -60) quietSince=0L else if(quietSince==0L) quietSince=now()
+                }, rejected={ rejectedUntil=now()+3500 },
+                    acknowledge=::acknowledge, deliver=::addressed)
             } catch(e:CancellationException) { throw e }
             catch(_:LinkageError) { notice="Недоступна русская модель"; retryMic=now()+60000 }
             catch(_:Exception) { notice="Проверяю микрофон"; retryMic=now()+5000 }
@@ -280,8 +287,19 @@ internal class HubVoice(
         }
     }
 
+    fun testReply() {
+        if(!ready || !authorized() || answering || hasStory) {
+            heardUntil=now()+6500
+            notice=if(answering || hasStory) "Дождитесь конца озвучки" else "Для проверки ответа нужен Realtime"
+            return
+        }
+        requestReply(false)
+    }
+
     private fun acknowledge() {
         if(!listening) return
+        rejectedUntil=0
+        signal()
         prefixUntil=0
         heardUntil=now()+6500
         if(!ready || !authorized() || answering || hasStory) {
@@ -289,19 +307,24 @@ internal class HubVoice(
                 !ready || !authorized() -> "Слышу «Гид» · голос пока недоступен"
                 else -> "Слышу «Гид» · озвучка уже идёт"
             }
-            signal()
             syncHold()
             return
         }
+        requestReply(true)
+    }
+
+    private fun requestReply(spoken:Boolean) {
         val turn=beginQuestion()
         acknowledging=true
-        label="Слышу «Гид»"
+        label=if(spoken) "Слышу «Гид»" else "Проверяю ответ Realtime"
+        if(!spoken) heardUntil=0
         deadline=now()+15000
         post("question",JSONObject().put("question",turn).put("acknowledge",true))
     }
 
     private fun addressed(body:String,pcm:ShortArray) {
         if(!listening) return
+        rejectedUntil=0
         prefixUntil=0
         when(GuideSpeech.intent(body)) {
             GuideSpeech.Intent.SKIP -> {

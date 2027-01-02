@@ -40,6 +40,17 @@ internal object GuideSpeech {
             start>=0 && word.optDouble("end",-1.0)-start in 0.12..1.2
     }
 
+    // A check only sends a fixed response request, never the input clip.
+    // It does not depend on usable PCM word offsets or the general question gate.
+    fun soundCheck(result:JSONObject):Boolean {
+        if(standalone(result)) return true
+        val words=result.optJSONArray("result") ?: return false
+        val text=VoiceCommands.normalize(result.optString("text"))
+        if(text !in setOf("гид ты меня слышишь","гид меня слышишь","гид слышишь меня")) return false
+        val first=words.optJSONObject(0) ?: return false
+        return first.optString("word")==WORD && first.optDouble("conf",0.0) in 0.8..1.0
+    }
+
     data class Utterance(val body:String, val start:Double, val end:Double)
     fun parse(result:JSONObject): Utterance? {
         val body = body(result.optString("text")) ?: return null
