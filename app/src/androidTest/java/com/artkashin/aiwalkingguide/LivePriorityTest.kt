@@ -8,17 +8,20 @@ import org.junit.Test
 class LivePriorityTest {
     @Test fun packagedLocalGuideWordRejectsSilenceWithoutOpeningAMicrophone() = kotlinx.coroutines.runBlocking {
         val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
-        val input = kotlinx.coroutines.channels.Channel<AddressSample>(1)
+        val input = kotlinx.coroutines.channels.Channel<AddressSample>(2)
         val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
         val silent = java.util.Base64.getEncoder().encodeToString(ByteArray(GuideWord.samples*2))
         input.send(AddressSample(8,silent))
+        input.send(AddressSample(8,silent,true))
         input.close()
+        val photos = mutableListOf<Pair<Int,Boolean>>()
         val replies = mutableListOf<Pair<Int,Boolean>>()
         kotlinx.coroutines.withTimeout(60_000L) {
-            LiveWake(context).classify(input,ready) { ticket,accepted -> replies.add(ticket to accepted) }
+            LiveWake(context).classify(input,ready,photo={ ticket,allowed -> photos.add(ticket to allowed) }) { ticket,accepted -> replies.add(ticket to accepted) }
         }
         assertTrue(ready.isCompleted)
         assertEquals(listOf(8 to false),replies)
+        assertEquals(listOf(8 to false),photos)
     }
 
     @Test fun earlyDelegationSurvivesFirstTranscriptAndDebounce() {

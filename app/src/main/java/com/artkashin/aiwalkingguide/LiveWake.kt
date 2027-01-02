@@ -61,7 +61,8 @@ internal class LiveWake(private val app: Context) {
     }
 
     // WebView owns the only microphone during a call. Inspect one bounded
-    // prefix per utterance on a worker thread, never the full conversation.
+    // prefix per utterance. Only glasses modes submit a bounded follow-up
+    // clip of an approved request for independent camera authorization.
     suspend fun classify(
         input: ReceiveChannel<AddressSample>,
         ready: CompletableDeferred<Unit>,

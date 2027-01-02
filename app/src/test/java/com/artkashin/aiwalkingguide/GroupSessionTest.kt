@@ -10,6 +10,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GroupSessionTest {
+    @Test fun changingHeadphonesKeepsOnlyTheIsolatedWalkFeed() {
+        assertFalse(pauseGroupOnRemoval(true,"guide"))
+        assertTrue(pauseGroupOnRemoval(true,"mixed"))
+        assertTrue(pauseGroupOnRemoval(false,"guide"))
+        assertFalse(pauseGroupOnRemoval(true,"private"))
+    }
+
     private val loop = Hotspot("loop",InetAddress.getByName("127.0.0.1") as Inet4Address,24)
     private val clock = AtomicLong(1000)
     private fun server() = GroupSession(loop,"guest".toByteArray(),clock::get).start()
