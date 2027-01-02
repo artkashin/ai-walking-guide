@@ -17,8 +17,11 @@ const {chromium}=require('playwright');
     window.messages=[];window.drops=[];window.acks=[];
     window.emit=(name,obj={})=>hub(name,JSON.stringify(obj));
     window.deliver=o=>remote.send(JSON.stringify(o));
-    window.audioFrames=[];
+    window.audioFrames=[];window.errors=[];
     window.Walk={
+      answerFailed(id,q){errors.push([id,q])},
+      storyFailed(id,ticket){errors.push([id,ticket])},
+      retryVoice(){window.retryClicked=true},
       testReply(){window.replyTested=true},
       placeStory(id){window.selectedId=id},
       groupAction(name){window.lastAction=name},
@@ -165,7 +168,39 @@ const {chromium}=require('playwright');
   assert.equal(await p.evaluate(()=>active.id),2);
   assert.deepEqual(await p.evaluate(()=>drops),[[1,'network']]);
   await p.evaluate(()=>emit('question',{id:2,question:55,acknowledge:true}));
-  await p.waitForFunction(()=>messages.some(m=>m.response?.instructions?.includes('Да, я здесь') && m.response.tool_choice==='none'));
+  await p.waitForFunction(()=>messages.some(m=>m.item?.content?.[0]?.text?.includes('Да, я здесь')) && messages.at(-1)?.type==='response.create');
+  const [probe,request]=await p.evaluate(()=>messages.slice(-2));
+  assert.equal(probe.type,'conversation.item.create');
+  assert.equal(probe.item.role,'user');
+  assert.equal(probe.item.content.length,1);
+  assert.equal(probe.item.content[0].type,'input_text');
+  assert(!request.response && request.event_id && probe.event_id!==request.event_id);
+  await p.evaluate(key=>{
+    deliver({type:'error',error:{code:'invalid_value',param:'response.instructions',event_id:key,message:'DO NOT DISPLAY'}});
+  },request.event_id);
+  await p.waitForFunction(()=>errors.length===1);
+  assert.match(await p.innerText('#rtIssue'),/Проверка голоса.*invalid_value.*response.instructions/);
+  assert(!(await p.innerText('#rtIssue')).includes('DO NOT DISPLAY'));
+  await p.evaluate(oldKey=>{
+    if(!active?.ready || active.question || active.turn)throw Error('probe locked the peer');
+    emit('question',{id:2,question:56,acknowledge:true});
+    deliver({type:'error',error:{event_id:oldKey,code:'late_update'}});
+    deliver({type:'response.created',response:{id:'r2'}});
+    deliver({type:'response.done',response:{id:'r2',status:'failed',status_details:{error:{code:'rate_limit_exceeded'}}}});
+  },request.event_id);
+  await p.waitForFunction(()=>errors.length===2);
+  assert.match(await p.innerText('#rtIssue'),/rate_limit_exceeded/);
+  assert.deepEqual(await p.evaluate(()=>errors),[[2,55],[2,56]]);
+  await p.evaluate(()=>{
+    emit('question',clip(2));
+    if(active?.id!==2 || active.turn?.kind!=='answer' || active.question.question!==42)throw Error('next question lost');
+    deliver({type:'error',error:{type:'authentication_error',code:'invalid_api_key'}});
+  });
+  await p.waitForFunction(()=>drops.length===2);
+  assert.deepEqual(await p.evaluate(()=>drops[1]),[2,'auth']);
+  await p.evaluate(()=>emit('state',{blocked:true,scene:{}}));
+  await p.click('#retryVoice');
+  assert(await p.evaluate(()=>window.retryClicked));
   await p.evaluate(()=>emit('close'));
   if(!process.env.HUB_FAKE){
     await p.evaluate(()=>{
