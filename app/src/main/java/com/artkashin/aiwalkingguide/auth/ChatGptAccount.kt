@@ -19,7 +19,11 @@ import java.net.URI
 import java.util.UUID
 
 class ChatGptAccount(context: Context,private val authNetwork: AuthNetwork=OpenAiAuthNetwork) {
-    private val returnScheme = if (context.packageName.endsWith(".group")) "aiwalkingguidegroup" else "aiwalkingguide"
+    private val returnScheme = when {
+        context.packageName.endsWith(".catalog") -> "aiwalkingguidecatalog"
+        context.packageName.endsWith(".group") -> "aiwalkingguidegroup"
+        else -> "aiwalkingguide"
+    }
     private val store=SecureAccount(context)
     private val prefs=context.getSharedPreferences("auth-host",Context.MODE_PRIVATE)
     // A public OAuth client identifies this installation even after token revocation.

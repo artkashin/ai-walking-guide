@@ -31,7 +31,8 @@ internal class GroupHost(
     private val prepareGroup: () -> Unit,
     private val endPrivateCall: () -> Unit,
     private val notifyChange: () -> Unit,
-    private val interfaces: (() -> List<Hotspot>)? = null
+    private val interfaces: (() -> List<Hotspot>)? = null,
+    private val walk: Boolean = false
 ) {
     private val audioManager by lazy { app.getSystemService(AudioManager::class.java) }
     private val routes = object : AudioDeviceCallback() {
@@ -46,6 +47,7 @@ internal class GroupHost(
     private var attempt = 0
     private var epoch = 0
     private var call = 0
+    private var local: Job? = null
     private var mode = ""
     private var useSfu = false
     private var incompatible = false
@@ -61,8 +63,9 @@ internal class GroupHost(
 
     private val discovery = HotspotDiscovery(app)
     private var selecting: Job? = null
+    private var automatic: Job? = null
     private var resumeSetup = false
-    private fun snapshot() = interfaces?.let { HotspotSnapshot(it()) } ?: discovery.read()
+    private fun snapshot() = interfaces?.let { HotspotSnapshot(it(),confirmed=true) } ?: discovery.read()
 
     // Returning from Quick Settings must never start a broadcast without confirmation.
     fun hostPaused() {
@@ -85,6 +88,8 @@ internal class GroupHost(
 
     private fun cancelSelection() {
         attempt++
+        automatic?.cancel()
+        automatic=null
         selecting?.cancel()
         selecting = null
         dialog?.dismiss()
@@ -93,10 +98,11 @@ internal class GroupHost(
         status("")
     }
 
-    private fun status(text: String) {
+    private fun status(text: String, waiting:Boolean=false) {
         if (previous == text) return
         previous = text
-        evaluate("groupStatus('$mode',${JSONObject.quote(text)})")
+        val flag=if(walk) ",$waiting" else ""
+        evaluate("groupStatus('$mode',${JSONObject.quote(text)}$flag)")
     }
 
     private fun refresh() {
@@ -109,6 +115,7 @@ internal class GroupHost(
         val state = when {
             !server.listening -> " · жду прежнюю точку доступа и IP для возврата по той же ссылке"
             checkSound?.isActive == true -> " · проверка звука"
+            local != null && mode != "private" -> " · рассказ с телефона"
             call == 0 || mode == "private" -> " · ожидание"
             incompatible -> " · Live не передаёт совместимый Opus. Остановите трансляцию и выберите PCM."
             SystemClock.elapsedRealtime() - maxOf(server.lastFrame,joinedAt) > 4000 -> " · жду звук Live"
@@ -123,24 +130,57 @@ internal class GroupHost(
         }
     }
 
+    /** The persisted group checkbox authorizes guide audio on a single Android-reported
+     * hotspot. Inferred interfaces still need the existing manual picker. */
+    fun startWithWalk() {
+        if (!walk || enabled || automatic!=null || selecting!=null) return
+        val ticket=++attempt
+        useSfu=false
+        if(interfaces==null) discovery.begin()
+        automatic=scope.launch {
+            while(isActive && ticket==attempt && !enabled) {
+                if(allowed() && !hot()) {
+                    val result=withContext(Dispatchers.IO) { snapshot() }
+                    if(ticket!=attempt) break
+                    if(allowed() && !hot()) {
+                        val single=result.choices.singleOrNull()
+                        if(single!=null && result.confirmed) {
+                            status("Включаю эфир…",true)
+                            start(single,ticket,false,automaticStart=true)
+                            return@launch
+                        }
+                        if(result.choices.isNotEmpty()) {
+                            status("Подтвердите точку доступа для группы")
+                            return@launch
+                        }
+                        status("Группа ждёт точку доступа Wi-Fi",true)
+                    }
+                }
+                delay(2000)
+            }
+        }
+    }
+
     fun action(action: String) {
         val host = screen() ?: return
         when {
             action == "Stop" -> stop()
             (action == "Start" || action == "StartSfu") && !enabled && selecting == null -> {
+                automatic?.cancel()
+                automatic=null
                 useSfu = action == "StartSfu"
                 choose()
             }
             !enabled -> return
             action == "Invite" -> invite()
-            action == "Test" && call == 0 && mode != "private" -> testSound()
+            action == "Test" && local == null && call == 0 && mode != "private" -> testSound()
             action == "Test" -> Toast.makeText(app,"Проверка доступна в ожидании гида",Toast.LENGTH_SHORT).show()
             action == "Pause" -> pause(mode != "private")
             action == "Voice" && mode == "mixed" -> change("guide")
             action == "Voice" && mode == "guide" -> {
                 val current = session
                 dialog = AlertDialog.Builder(host).setTitle("Передавать ваш голос?")
-                    .setMessage("Пока идёт разговор Live, гости услышат микрофон, в том числе людей рядом. Предупредите их. В ожидании микрофон в эфир не попадает.")
+                    .setMessage(if(walk) "В Realtime и Live гости услышат микрофон всё время подключения, в том числе людей рядом. Предупредите их. Во время озвучки на телефоне передаётся только гид." else "Пока идёт разговор Live, гости услышат микрофон, в том числе людей рядом. Предупредите их. В ожидании микрофон в эфир не попадает.")
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Передавать голос") { _,_ ->
                         if (current === session && mode == "guide") change("mixed")
@@ -171,7 +211,10 @@ internal class GroupHost(
         }?.let { options[it] }
         val transport = if (useSfu) "SFU · Opus" else "PCM · 24 кГц"
         val security = if (useSfu) "Аудио WebRTC зашифровано, страница и приглашение по HTTP." else "Звук по HTTP без шифрования."
-        val chooser = AlertDialog.Builder(host).setTitle(transport)
+        val privacy = if (walk)
+            "Начнётся новый разговор. Гости получат только звук. Гид может вслух назвать место, описать снимок или повторить ваши слова."
+        else "Гид может повторять ваши слова. Личный разговор завершится, передача карточек и GPS отключится."
+        val chooser = AlertDialog.Builder(host).setTitle(if (walk) "Слушать группой" else transport)
             .setView(ScrollView(host).apply { addView(box) })
             .setNegativeButton("Отмена") { _,_ -> cancelSelection() }
             .setOnCancelListener { cancelSelection() }
@@ -206,7 +249,7 @@ internal class GroupHost(
                     if (options.isNotEmpty()) list.check(list.getChildAt(index).id)
                 }
                 val info = if (options.isEmpty()) result.message + "\n\nЖду точку доступа. Проверяю автоматически. Обычный Wi-Fi на телефоне ведущего не требуется."
-                    else "Подключите слушателей к этой точке с паролем. После включения появится QR-код. $security Ссылка действует до 4 часов. Гид может повторять ваши слова. Личный разговор завершится, передача карточек и GPS отключится."
+                    else "Подключите слушателей к этой точке с паролем. После включения появится QR-код. $security Ссылка действует до 4 часов. $privacy"
                 if (state.text != info) state.text = info
                 confirm.isEnabled = options.isNotEmpty() && allowed()
                 delay(800L)
@@ -214,12 +257,14 @@ internal class GroupHost(
         }
     }
 
-    private fun start(network: Hotspot, ticket: Int, sfu: Boolean) {
+    private fun start(network: Hotspot, ticket: Int, sfu: Boolean, automaticStart:Boolean=false) {
         scope.launch {
             var pending: GroupSession? = null
             try {
                 withContext(Dispatchers.IO) {
-                    check(network in snapshot().choices) { "Hotspot changed" }
+                    val current=snapshot()
+                    check(network in current.choices && (!automaticStart ||
+                        current.confirmed && current.choices.singleOrNull()==network)) { "Hotspot changed" }
                     val bytes = app.assets.open("group/listen.html").bufferedReader().use {
                         it.readText().replace("const sfu=false;", "const sfu=$sfu;").toByteArray()
                     }
@@ -235,7 +280,7 @@ internal class GroupHost(
                 val server = checkNotNull(pending)
                 prepareGroup()
                 call = 0
-                diagnostics = GroupMetrics(app)
+                diagnostics = if (walk) null else GroupMetrics(app)
                 session = server
                 pending = null
                 audioManager.registerAudioDeviceCallback(routes,android.os.Handler(app.mainLooper))
@@ -255,7 +300,7 @@ internal class GroupHost(
                             Unit
                         }
                         if (session !== server) break
-                        if (server.relay == null && call != 0 && mode != "private" && checkSound?.isActive != true) {
+                        if (local == null && server.relay == null && call != 0 && mode != "private" && checkSound?.isActive != true) {
                             val last = server.audio.lastFrame
                             if (last > joinedAt) repairs = 0
                             if (SystemClock.elapsedRealtime() - maxOf(last, joinedAt) > 4500 && repairs < 3) {
@@ -363,18 +408,56 @@ internal class GroupHost(
         attach(call)
     }
 
+    // A native story temporarily owns the bus even if the WebRTC peer goes away.
+    // Called on Main. No microphone, system playback capture or guest file access.
+    fun startStory(file: java.io.File, position: () -> Int): (() -> Unit)? {
+        val server = session ?: return null
+        if (!walk || mode == "private" || server.relay != null) return null
+        local?.cancel()
+        checkSound?.cancel()
+        val job = scope.launch(start=CoroutineStart.LAZY) {
+            try {
+                val wav = withContext(Dispatchers.IO) {
+                    require(file.length() in 44L..32000000L)
+                    StoryPcm(file.readBytes())
+                }
+                var last = -1
+                while (isActive && session === server && mode != "private") {
+                    val block = position().coerceAtLeast(0)/50
+                    if (block>last) {
+                        val bytes = wav.block(block) ?: break
+                        server.audio.publish(-2,epoch,bytes,SystemClock.elapsedRealtime())
+                        last=block
+                    }
+                    delay(15)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status("Не удалось передать группе озвучку телефона") }
+        }
+        local=job
+        attach(call)
+        job.start()
+        return {
+            job.cancel()
+            if (local===job) {
+                local=null
+                attach(call)
+            }
+        }
+    }
+
     fun attach(id: Int) {
         if (call != id) repairs = 0
         call = id
         val server = session ?: return
         checkSound?.cancel()
         joinedAt = SystemClock.elapsedRealtime()
-        val source = if (mode == "private") 0 else id
+        val source = if (mode == "private") 0 else if (local!=null) -2 else id
         server.audio.attach(source,++epoch)
         incompatible = false
         server.relay?.attach(source,epoch,mode == "mixed")
         val sfu = server.relay != null
-        evaluate("groupMode($source,$epoch,'$mode',$sfu)")
+        evaluate("groupMode(${source.coerceAtLeast(0)},$epoch,'$mode',$sfu)")
         refresh()
     }
 
@@ -405,11 +488,13 @@ internal class GroupHost(
     private fun pause(value: Boolean) {
         if (value) {
             dialog?.dismiss()
+            local?.cancel()
+            local=null
             change("private")
         }
         else if (mode == "private") {
             // Never reopen the tap on a conversation that may contain private answers.
-            if (call != 0) {
+            if (walk || call != 0) {
                 call = 0
                 endPrivateCall()
             }
@@ -444,6 +529,8 @@ internal class GroupHost(
 
     fun stop(text: String = "Трансляция завершена") {
         attempt++
+        automatic?.cancel()
+        automatic=null
         selecting?.cancel()
         selecting = null
         discovery.close()
@@ -453,6 +540,8 @@ internal class GroupHost(
             if (text != "Трансляция завершена") status(text)
             return
         }
+        local?.cancel()
+        local=null
         session = null
         diagnostics = null
         watching?.cancel()

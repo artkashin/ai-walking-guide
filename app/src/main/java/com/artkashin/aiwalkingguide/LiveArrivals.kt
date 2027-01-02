@@ -6,7 +6,11 @@ import com.artkashin.aiwalkingguide.tour.Position
 import org.json.JSONObject
 
 /** Main-thread state for one armed excursion. Never reset on WebRTC idle. */
-internal class LiveArrivals {
+internal class LiveArrivals(
+    private val radius: Int = 40,
+    private val spacingMs: Long = 30000L,
+    private val accuracyLimit: Float = 20f
+) {
     private var previous: Position? = null
     private var lastStart: Long? = null
     private val seen = mutableSetOf<String>()
@@ -38,20 +42,21 @@ internal class LiveArrivals {
                rank: (Poi) -> Int = { if (it.extract.isNotBlank() || it in goals) 3 else 0 }): Poi? {
         if(pending != null) return null
         val stamp = point?.fixElapsedRealtimeMs
-        if (point == null || stamp == null || now-stamp !in 0L..15000L || point.accuracy !in 0.1f..20f) {
+        if (point == null || stamp == null || now-stamp !in 0L..15000L || point.accuracy !in 0.1f..accuracyLimit) {
             resetFixes()
             return null
         }
         val before = previous
         val oldStamp = before?.fixElapsedRealtimeMs
         if (oldStamp != null && stamp <= oldStamp) return null
+        if (oldStamp != null && stamp-oldStamp < 1500L) return null
         previous = point
         if (before == null || oldStamp == null || stamp-oldStamp !in 1500L..15000L) return null
         if (before.distance(point) > 4.0*(stamp-oldStamp)/1000 + before.accuracy + point.accuracy) return null
-        if (lastStart?.let { now-it < 30000L } == true) return null
+        if (lastStart?.let { now-it < spacingMs } == true) return null
         val candidates = (goals + nearby).distinctBy { it.id }
         val place = candidates.asSequence()
-            .filter { eligible(it,excluded) && point.distance(it.position)<=40 && before.distance(it.position)<=40 }
+            .filter { eligible(it,excluded) && point.distance(it.position)<=radius && before.distance(it.position)<=radius }
             .filter { rank(it) >= 3 }
             .minWithOrNull(compareByDescending<Poi> { rank(it) }
                 .thenBy { goals.indexOf(it).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }

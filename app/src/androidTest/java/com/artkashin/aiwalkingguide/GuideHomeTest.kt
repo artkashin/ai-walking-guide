@@ -11,20 +11,62 @@ class GuideHomeTest {
         compose.runOnIdle { (compose.activity.application as GuideApp).guide.exitReplay() }
     }
 
-    @Test fun homeShowsThreeActionsWithoutOpeningAnIdlePlayer() {
+    private fun more() {
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        compose.onNodeWithText("Дополнительно").performScrollTo().performClick()
+    }
+
+    @Test fun oneStartAndOneSettingsEntry() {
         compose.onNodeWithText("Гид рядом").assertIsDisplayed()
-        for (title in listOf("Что рядом?", "По маршруту", "Что на фото?")) {
-            compose.onNodeWithText(title).assertIsDisplayed().assertHasClickAction()
-        }
+        compose.onNodeWithText("Начать прогулку").assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithTag("persistent-player").assertDoesNotExist()
-        compose.onNodeWithText("Настройки").assertDoesNotExist()
-        compose.onNodeWithText("Что рядом?").performClick()
+        compose.onAllNodes(hasClickAction()).assertCountEquals(2)
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        for(title in listOf("ChatGPT","Очки M02S","Слушать группой","Автогид","Дополнительно"))
+            compose.onNodeWithText(title).assertHasClickAction()
+        for(title in listOf("Что на фото?","Музей","Мои очки","Настройки гида","GPT-Live · эксперимент"))
+            compose.onNodeWithText(title).assertDoesNotExist()
+        compose.onNodeWithText("ChatGPT").performClick()
+        compose.onNodeWithText("Голосовой режим").assertIsDisplayed()
+        compose.onNodeWithText("← Настройки").performClick()
+        compose.onNodeWithText("← На главную").performClick()
         compose.onNodeWithText("Начать прогулку").assertIsDisplayed()
-        compose.onNodeWithText("Отмена").performClick()
-        compose.onNodeWithText("По маршруту").assertIsDisplayed()
+    }
+
+    @Test fun groupIsOptInAndGlassesUseSavedChoice() {
+        val prefs=WalkOptions.store(compose.activity)
+        val before=prefs.all
+        try {
+            prefs.edit().remove("group").putBoolean("photos",false).putString("model","LIVE").apply()
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            compose.onNodeWithText("Слушать группой").performClick()
+            compose.onNode(isToggleable()).assertIsOff().performClick()
+            compose.runOnIdle {
+                val walk=WalkOptions.read(prefs)
+                check(walk.share && !walk.useGlasses && walk.model==GuideVoice.LIVE)
+            }
+            compose.onNodeWithText("← Настройки").performClick()
+            compose.onNodeWithText("Очки M02S").performClick()
+            compose.onNode(isToggleable()).assertIsOff().performClick()
+            compose.onNodeWithText("Проверить и выбрать очки").assertExists()
+            compose.runOnIdle { check(WalkOptions.read(prefs).useGlasses) }
+            compose.onNodeWithText("← Настройки").performClick()
+            compose.onNodeWithText("Слушать группой").performClick()
+            compose.onNode(isToggleable()).assertIsOn().performClick()
+            compose.runOnIdle { check(!WalkOptions.read(prefs).share) }
+        } finally {
+            val edit=prefs.edit()
+            for(key in listOf("group","photos","model")) when(val value=before[key]) {
+                is Boolean -> edit.putBoolean(key,value)
+                is String -> edit.putString(key,value)
+                else -> edit.remove(key)
+            }
+            edit.apply()
+        }
     }
 
     @Test fun emptyRouteHasAnActionAndBackReturnsHome() {
+        more()
         compose.onNodeWithText("По маршруту").performClick()
         compose.onNodeWithText("Выберите прогулку").assertIsDisplayed()
         compose.onNodeWithText("Открыть файл").performScrollTo().assertHasClickAction()
@@ -33,29 +75,31 @@ class GuideHomeTest {
         compose.onNodeWithText("1. Эйфелева башня").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Закрыть").performClick()
         compose.onNodeWithText("Найти места рядом").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("← Настройки").performClick()
+        compose.onNodeWithText("← Настройки").performClick()
         compose.onNodeWithText("← На главную").performClick()
-        compose.onNodeWithText("Что рядом?").assertIsDisplayed()
+        compose.onNodeWithText("Начать прогулку").assertIsDisplayed()
     }
 
     @Test fun historyIsSecondary() {
-        compose.onNodeWithContentDescription("Ещё").performClick()
+        more()
         compose.onNodeWithText("Истории").performClick()
         compose.onNodeWithText("Истории прогулки").assertIsDisplayed()
+        compose.onNodeWithText("← Настройки").performClick()
+        compose.onNodeWithText("← Настройки").performClick()
         compose.onNodeWithText("← На главную").performClick()
-        compose.onNodeWithText("Что на фото?").assertIsDisplayed()
+        compose.onNodeWithText("Начать прогулку").assertIsDisplayed()
     }
 
     @Test fun soundSetupIsReachableWithoutAccountOrInstalledVoice() {
-        compose.onNodeWithContentDescription("Ещё").performClick()
-        compose.onNodeWithText("Настройки").performClick()
+        more()
         compose.onNodeWithText("Русская озвучка").assertIsDisplayed()
         compose.onNodeWithText("Обновить список голосов").performScrollTo().assertHasClickAction()
         compose.onNodeWithText("Настроить русский голос").performScrollTo().assertHasClickAction()
     }
 
     @Test fun geminiSetupIsVisibleButOptInOnStandardApp() {
-        compose.onNodeWithContentDescription("Ещё").performClick()
-        compose.onNodeWithText("Настройки").performClick()
+        more()
         compose.onNodeWithText("Подключить Gemini TTS").performScrollTo().performClick()
         compose.onNodeWithText("Ключ Gemini API").performScrollTo().assertIsDisplayed()
         val enable = compose.onNodeWithText("Включить Gemini")
@@ -94,8 +138,7 @@ class GuideHomeTest {
         // No synthesis or network call. Only visit the selector with a synthetic session.
         try {
             compose.runOnIdle { speaker.gemini.enable("fixture".repeat(4), true) }
-            compose.onNodeWithContentDescription("Ещё").performClick()
-            compose.onNodeWithText("Настройки").performClick()
+            more()
             compose.onNodeWithText(saved.voice).assertIsSelected()
             // Leave room under the chip for the app's temporary snackbar on small emulators.
             compose.onNodeWithText("Проверить звук").performScrollTo()
@@ -130,10 +173,9 @@ class GuideHomeTest {
     }
 
     @Test fun replayRunsWithoutLocationOrAccount() {
-        compose.onNodeWithContentDescription("Ещё").performClick()
-        compose.onNodeWithText("Настройки").performClick()
+        more()
         compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo().assertIsDisplayed()
-        checkScrollBounds()
+        compose.onNodeWithTag("persistent-player").assertDoesNotExist()
         compose.onNodeWithText("Русская озвучка").assertIsNotDisplayed()
         compose.onNodeWithText("Запустить GPS-реплей без сети").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         val guide = (compose.activity.application as GuideApp).guide

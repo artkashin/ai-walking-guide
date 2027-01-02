@@ -40,6 +40,12 @@ internal object WakePhrase {
 /** CPU-local recognizer. Never create a peer or a network request on this path. */
 internal class LiveWake(private val app: Context) {
     private val lock = kotlinx.coroutines.sync.Mutex()
+    suspend fun question(listening: suspend () -> Unit) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            com.artkashin.aiwalkingguide.voice.recordQuestion(app,listening,modelPath())
+        }
+    }
+
     private fun modelPath(): File {
         val installed = OfflineVoiceModel(app)
         if (installed.ready()) return installed.path

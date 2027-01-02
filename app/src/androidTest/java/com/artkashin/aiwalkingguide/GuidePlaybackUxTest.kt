@@ -75,8 +75,9 @@ class GuidePlaybackUxTest {
                 compose.onNodeWithText("Ещё").assertDoesNotExist()
                 if (item == "Настройки") {
                     compose.onNodeWithText("Настройки").assertIsDisplayed()
-                    compose.onNodeWithText("Русская озвучка").assertIsDisplayed()
+                    compose.onNodeWithText("Дополнительно").performScrollTo().performClick()
                     compose.onNodeWithText("Запустить GPS-реплей без сети").performScrollTo()
+                    compose.onNodeWithText("← Настройки").performClick()
                 } else {
                     compose.onNodeWithText("Микрофон на прогулке").assertIsDisplayed()
                     compose.onNodeWithText("Фраза пробуждения:", substring = true).assertIsDisplayed()
@@ -100,9 +101,8 @@ class GuidePlaybackUxTest {
         try {
             compose.setContent {
                 val state by guide.state.collectAsState()
-                GuideTheme { GuideHome(guide, state.copy(active = true)) { error("Unexpected camera launch") } }
+                GuideTheme { GuideHome(guide, state.copy(active = true),GuideDestination.MUSEUM) { error("Unexpected camera launch") } }
             }
-            compose.onNodeWithText("Фото").performClick()
             compose.onNodeWithText("Зоопарк").performScrollTo().performClick()
             compose.onNodeWithText("Выбрать Odense ZOO").performScrollTo().performClick()
             val uri = android.net.Uri.fromFile(original)
@@ -156,15 +156,14 @@ class GuidePlaybackUxTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,1.5f)) {
                 GuideTheme {
-                    WalkHome(false,null,{actions.add("nearby")},{actions.add("route")},{actions.add("photo")},{},{})
+                    WalkHome({actions.add("start")},{actions.add("settings")})
                 }
             }
         }
         screenshot("large-text")
-        listOf("Что рядом?", "По маршруту", "Что на фото?").forEach {
-            compose.onNodeWithText(it).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
-        }
-        compose.runOnIdle { assertEquals(listOf("nearby","route","photo"),actions) }
+        compose.onNodeWithText("Начать прогулку").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription("Настройки").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("start","settings"),actions) }
     }
 
     @Test fun standalonePhotoLaunchesOnceWithoutWalkOrUpload() {
@@ -178,15 +177,13 @@ class GuidePlaybackUxTest {
             compose.setContent {
                 val state by guide.state.collectAsState()
                 GuideTheme {
-                    GuideHome(guide, state) { uri ->
+                    GuideHome(guide, state,GuideDestination.MUSEUM) { uri ->
                         captures++
                         context.contentResolver.delete(uri, null, null)
                     }
                 }
             }
             compose.onNodeWithText("Музей и зоопарк").assertDoesNotExist()
-            screenshot("three-actions")
-            compose.onNodeWithText("Что на фото?").performClick()
             compose.onNodeWithText("Выбрать фотографию").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Отправить фото в ChatGPT?").assertDoesNotExist()
             screenshot("camera-cancel")
@@ -218,13 +215,14 @@ class GuidePlaybackUxTest {
             guide = TourController(context, store, ::Audio)
             guide.automatic(true)
         }
+        val initial=androidx.compose.runtime.mutableStateOf(GuideDestination.WALK)
         try {
             compose.setContent {
                 val state by guide.state.collectAsState()
-                GuideTheme {
+                androidx.compose.runtime.key(initial.value) { GuideTheme {
                     GuideHome(guide, state.copy(active = true, connected = true, planEnabled = true,
                         model = "fixture", voiceReady = true, museumCandidate = museum,
-                        museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."), capturePhoto = { uri -> context.contentResolver.delete(uri,null,null) })
+                        museumAnswer = "Гипотеза: музейный экспонат. Сверьте подпись с этикеткой."), initial=initial.value,capturePhoto = { uri -> context.contentResolver.delete(uri,null,null) }) }
                 }
             }
             compose.onNodeWithText("Ещё").performClick()
@@ -252,7 +250,8 @@ class GuidePlaybackUxTest {
             }
             screenshot("after-resumed")
             compose.onNodeWithContentDescription("Пауза рассказа").performClick()
-            compose.onNodeWithText("Фото").performClick()
+            compose.onNodeWithText("Фото").assertDoesNotExist()
+            compose.runOnIdle { initial.value=GuideDestination.MUSEUM }
             compose.onNodeWithText("Подтверждаю — переключить рассказ").performScrollTo().performClick()
             compose.runOnIdle {
                 assertEquals("Музейный экспонат", guide.state.value.playback.title)

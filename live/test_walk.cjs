@@ -23,6 +23,7 @@ const path = require('node:path');
         history(){window.viewed=true}, forgetKey(){window.keyState(false)}, savePlace(){window.saved=true},
         back(){}, done(){window.stopped++},
         stopGlasses(id){window.stoppedGlasses=id},
+        nextTurn(id,voice){window.turnRequested=[id,voice]},
         nearby(){return 'Odense Slot'},
         connected(id){window.connectedId=id},
         lost(id,transport){window.dropped=[id,transport]},
@@ -33,9 +34,17 @@ const path = require('node:path');
         transcript(id,user,delta){window.received=[id,user,delta]},
         checkWeb(){webCheckDone('test-model · 2 с · Поиск работает · odensezoo.dk')},
         delegate(id,token){window.guideResult(id,JSON.stringify({token,place:{title:'Музей',facts:'из базы гида',source:'https://example.org'}}))},
+        realtimeTool(id,callId,name,args) {
+          window.calls.push(callId);
+          if(name==='take_photo' && window.holdPhoto) return;
+          const values={get_location:{gps:{accuracy_m:7}},search_local:{local:{title:'Andersens Hus'}},
+            find_nearby:{osm:{places:[{name:'Museum',distance_m:15}]}},take_photo:{m02s:{age_s:1}}};
+          window.realtimeResult(id,JSON.stringify({callId,output:values[name],jpeg:name==='take_photo'?window.jpg:null}));
+        },
         async offer(id, sdp) {
           if(arguments.length!==2 || !sdp.startsWith('v=0')) throw Error('Unexpected bridge arguments');
           window.offers++;
+          if(id===8) return window.answer(id,'','ChatGPT OAuth · HTTP 403. Ключ API не использован.');
           if(id===1) return window.answer(id,'','Ключ отклонён');
           const other = window.other = new RTCPeerConnection();
           other.ondatachannel = ({channel})=>{
@@ -44,7 +53,7 @@ const path = require('node:path');
               const msg = JSON.parse(data); window.events.push(msg);
               if(msg.type==='session.close') channel.send(JSON.stringify({type:'session.closed', usage:{seconds:18}}));
             };
-            channel.send(JSON.stringify({type:'session.started'}));
+            channel.send(JSON.stringify(id>=10?{type:'session.created',session:{model:'gpt-realtime-2.1'}}:{type:'session.started'}));
           };
           await other.setRemoteDescription({type:'offer',sdp});
           await other.setLocalDescription(await other.createAnswer());
@@ -65,7 +74,8 @@ const path = require('node:path');
     assert.equal(await page.evaluate(()=>window.offers),0);
     await page.evaluate(()=>keyState(false));
     assert.equal(await page.innerText('#start'),'Ввести ключ и начать');
-    assert.equal(await page.locator('input[type=checkbox]').count(),0);
+    assert.equal(await page.locator('input[type=checkbox]:not(#extraMap)').count(),0);
+    assert(!await page.isChecked('#extraMap'));
     assert(await page.isHidden('#gps'));
     assert.match(await page.innerText('#summary'),/Координаты в Live/);
     assert.equal(await page.locator('#plan,#api').count(),0);
@@ -297,6 +307,120 @@ const path = require('node:path');
     assert(await page.isVisible('#smart'));
     assert(await page.isVisible('#group'));
     console.log('PASS: M02S JPEG received as video alongside voice, local card, no stale shot or camera fallback.');
+    await page.check('#extraMap');
+    await page.click('#catalog');
+    assert.deepEqual(await page.evaluate(()=>window.flags),[false,true,false,true,false,true,'catalog_online']);
+    assert(!await page.isChecked('#extraMap'));
+    await page.click('#disarm');
+    await page.click('#catalog');
+    assert.deepEqual(await page.evaluate(()=>window.flags),[false,true,false,true,false,true,'catalog']);
+    await page.evaluate(()=>beginWalk(7,'','free',0,true,true));
+    await page.waitForFunction(()=>window.connectedId===7);
+    await page.evaluate(async()=>{
+      const scene={m02s:{age_s:2},gps:{accuracy_m:6},osm:{status:'ok',date:'2026-12-30',
+        places:[{name:'Odense Slot',distance_m:33,kind:'castle'},{name:'<b>Rådhus</b>',distance_m:41}]}};
+      const place={title:'Замок',distance_m:33,facts:'Карточка замка'};
+      await glassesFrame(7,jpg,JSON.stringify({age:2,card:place,scene}));
+      guideResult(7,JSON.stringify({token:'catalog-7',place,scene}));
+    });
+    await page.waitForFunction(()=>events.some(e=>e.delegation_id==='catalog-7' && e.content?.includes('Odense Slot')));
+    assert.match(await page.innerText('#scene'),/Odense Slot · 33 м/);
+    assert.equal(await page.locator('#scene b').count(),0);
+    assert.match(await page.innerText('#source'),/Замок/);
+    await page.evaluate(()=>gpsUpdate(7,JSON.stringify({current_location:null,nearby:[]})));
+    assert.doesNotMatch(await page.innerText('#scene'),/Odense Slot/);
+    await page.evaluate(()=>setHidden(true));
+    await page.waitForFunction(()=>!current);
+    await page.evaluate(()=>setHidden(false));
+    assert.equal(await page.evaluate(()=>window.stoppedGlasses),7);
+    console.log('PASS: offline by default, explicit map request, M02S + card + map on Live delegation, stale GPS cleared.');
+    const offersBeforePlan=await page.evaluate(()=>offers);
+    await page.click('#planVoice');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,false,false,false,false,true,'plan_speech']);
+    await page.click('#disarm');
+    await page.click('#planPhoto');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,true,false,true,false,true,'plan_photo']);
+    await page.evaluate(()=>{
+      startTurns(88,true,'model');
+      turnStatus(88,JSON.stringify({question:'Что здесь?',answer:'Музей',ready:true,status:'Готово',
+        jpeg:jpg,osm:{status:'ok',places:[{name:'Museum',distance_m:20}]}}));
+      turnStatus(89,'{}');
+    });
+    assert(await page.isVisible('#turnImage'));
+    assert.equal(await page.innerText('#turnAnswer'),'Музей');
+    await page.click('#turnAsk');
+    assert.deepEqual(await page.evaluate(()=>turnRequested),[88,true]);
+    await page.evaluate(()=>endTurns('Завершено'));
+    assert.equal(await page.getAttribute('#turnImage','src'),null);
+    assert.equal(await page.evaluate(()=>offers),offersBeforePlan);
+    await page.click('#planExperiment summary');
+    await page.click('#tryCamera');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,true,false,true,false,true,'plan_camera']);
+    await page.click('#disarm');
+    await page.click('#tryLive');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,false,false,false,false,true,'plan_voice']);
+    await page.evaluate(()=>beginWalk(8,'','free',0,false,false,true));
+    await page.waitForFunction(()=>!current && by('status').textContent.includes('HTTP 403'));
+    assert(await page.isHidden('#recovery'));
+    assert.equal(await page.evaluate(()=>offers),offersBeforePlan+1);
+    await page.click('#tryLive');
+    await page.evaluate(()=>beginWalk(9,'','free',0,false,false,true));
+    await page.waitForFunction(()=>window.connectedId===9);
+    assert.equal(await page.innerText('#cost'),'ChatGPT OAuth');
+    assert(await page.isHidden('#camera'));
+    assert.equal(await page.evaluate(()=>current.pc.getSenders().some(x=>x.track?.kind==='video')),false);
+    await page.evaluate(()=>{current.began=performance.now()-31000;tick(current)});
+    await page.waitForFunction(()=>!current);
+    assert.equal(await page.evaluate(()=>offers),offersBeforePlan+2);
+    console.log('PASS: plan speech and photo without WebRTC, OAuth rejection without retry, 30s voice-only success.');
+    await page.click('#rtVoice');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,false,false,false,false,true,'realtime']);
+    await page.evaluate(()=>beginWalk(10,'','free',0,false,false,true,true));
+    await page.waitForFunction(()=>window.connectedId===10);
+    assert.match(await page.innerText('#status'),/Realtime 2.1/);
+    await page.evaluate(()=>{current.began=performance.now()-31000;tick(current)});
+    await page.waitForFunction(()=>!current);
+    await page.click('#rtCatalog');
+    assert.deepEqual(await page.evaluate(()=>flags),[false,true,false,true,false,true,'realtime_camera']);
+    await page.evaluate(()=>beginWalk(11,'','free',0,true,true,true,true));
+    await page.waitForFunction(()=>window.connectedId===11);
+    assert.equal(await page.evaluate(()=>current.pc.getTransceivers().some(x=>x.receiver.track.kind==='video')),false);
+    await page.evaluate(()=>{
+      window.events=[]; window.calls=[];
+      window.requestTools=names=>{
+        const output=names.map(name=>({type:'function_call',name,arguments:'{}',call_id:'call_'+name}));
+        remoteEvents.send(JSON.stringify({type:'response.done',response:{status:'completed',output}}));
+      };
+      remoteEvents.send(JSON.stringify({type:'input_audio_buffer.speech_started'}));
+      requestTools(['get_location','search_local','find_nearby','take_photo']);
+      requestTools(['take_photo']);
+    });
+    await page.waitForFunction(()=>events.some(e=>e.type==='response.create'));
+    assert.equal(await page.evaluate(()=>calls.length),4);
+    assert.equal(await page.evaluate(()=>events.filter(e=>e.type==='response.create').length),1);
+    assert.deepEqual(await page.evaluate(()=>events.filter(e=>e.item?.type==='function_call_output')
+      .map(e=>e.item.call_id).sort()),['call_find_nearby','call_get_location','call_search_local','call_take_photo']);
+    assert(await page.evaluate(()=>events.some(e=>e.item?.content?.[0]?.image_url==='data:image/jpeg;base64,'+jpg)));
+    assert.match(await page.innerText('#landmark'),/Hus/);
+    assert.match(await page.innerText('#scene'),/Museum/);
+    assert(await page.isVisible('#rtImage'));
+    await page.evaluate(()=>{
+      remoteEvents.send(JSON.stringify({type:'input_audio_buffer.speech_started'}));
+      window.holdPhoto=true;
+      remoteEvents.send(JSON.stringify({type:'response.done',response:{status:'completed',
+        output:[{type:'function_call',name:'take_photo',arguments:'{}',call_id:'pending'}]}}));
+    });
+    await page.waitForFunction(()=>calls.includes('pending'));
+    await page.evaluate(()=>remoteEvents.send(JSON.stringify({type:'input_audio_buffer.speech_started'})));
+    await page.waitForFunction(()=>events.some(e=>e.item?.call_id==='pending' && e.item.output.includes('interrupted')));
+    await page.evaluate(()=>realtimeResult(11,JSON.stringify({callId:'pending',output:{},jpeg:jpg})));
+    assert(await page.isHidden('#rtImage'));
+    await page.evaluate(()=>setHidden(true));
+    await page.waitForFunction(()=>!current);
+    assert.equal(await page.evaluate(()=>window.stoppedGlasses),11);
+    assert.equal(await page.getAttribute('#rtImage','src'),null);
+    await page.evaluate(()=>setHidden(false));
+    console.log('PASS: Realtime audio peer, 4 tools, one JPEG, deduplication, interruption and camera cleanup.');
     await page.click('#forget');
     assert.equal(await page.innerText('#start'),'Ввести ключ и начать');
     assert(await page.isHidden('#forget'));

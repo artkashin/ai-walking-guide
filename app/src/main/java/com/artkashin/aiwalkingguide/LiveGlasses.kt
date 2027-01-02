@@ -14,8 +14,10 @@ internal class LiveGlasses(
     private val ready: () -> Unit,
     private val canCapture: () -> Boolean,
     private val nearby: () -> JSONObject?,
-    private val deliver: (String, Int, JSONObject?) -> Unit,
-    private val error: (String) -> Unit
+    private val deliver: (String, Long, JSONObject?) -> Unit,
+    private val error: (String) -> Unit,
+    private val singleShot: Boolean = false,
+    private val compact: Boolean = false
 ) : WalkCamera.Host {
     private val camera = WalkCamera(this)
     private var running = false
@@ -25,9 +27,11 @@ internal class LiveGlasses(
     private var shot = 0L
 
     fun choose(screen: LiveWalkActivity) = camera.choose(screen)
+    fun watch(screen: android.content.Context) = camera.watch(screen)
+    fun bind(screen: android.app.Activity) = camera.bind(screen)
     override fun linked() { if (!closed) ready() }
 
-    // Only session.started can authorize the first shot.
+    // The owner starts a Live stream after session.started or explicitly requests one photo.
     fun start() {
         if (closed || running) return
         running = true
@@ -60,20 +64,30 @@ internal class LiveGlasses(
             val age = SystemClock.elapsedRealtime() - takenAt
             if (closed) return@launch
             if (age !in 0L..12000L || !canCapture()) return@launch failed("Нет свежего кадра M02S")
-            deliver(encoded, (age / 1000).toInt(), card)
+            val context = card
             card = null
+            if (singleShot) running = false
+            deliver(encoded, takenAt, context)
+            if (singleShot || closed) return@launch
             delay((shot + 15000L - SystemClock.elapsedRealtime()).coerceAtLeast(3000L))
             capture()
         }
     }
 
     private fun encode(image: Bitmap): String {
-        val scale = 640.0 / maxOf(image.width, image.height)
+        // A JPEG plus base64 and the JSON event must fit a 64 KiB SCTP message.
+        val scale = (if (compact) 480.0 else 640.0) / maxOf(image.width, image.height)
         val copy = if (scale >= 1) image else Bitmap.createScaledBitmap(image,
             (image.width * scale).toInt().coerceAtLeast(1), (image.height * scale).toInt().coerceAtLeast(1), true)
         return try {
             val bytes = ByteArrayOutputStream()
-            check(copy.compress(Bitmap.CompressFormat.JPEG, 82, bytes) && bytes.size() in 1..262144)
+            val limit = if (compact) 46000 else 262144
+            for (quality in intArrayOf(82,65,48,30,18)) {
+                bytes.reset()
+                check(copy.compress(Bitmap.CompressFormat.JPEG, quality, bytes))
+                if (bytes.size() <= limit) break
+            }
+            check(bytes.size() in 1..limit)
             Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
         } finally { if (copy !== image) copy.recycle() }
     }

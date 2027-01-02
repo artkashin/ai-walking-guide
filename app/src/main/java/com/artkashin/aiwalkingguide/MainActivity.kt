@@ -77,7 +77,7 @@ internal fun GuideTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF176B59), secondary = Color(0xFF715930)), content = content)
 }
 
-private enum class GuideDestination { HOME, WALK, MUSEUM, SETTINGS, QUESTION, LIBRARY, ROUTE, VOICE }
+internal enum class GuideDestination { HOME, WALK, MUSEUM, SETTINGS, QUESTION, LIBRARY, ROUTE, VOICE }
 
 @Composable
 fun GuideHome() {
@@ -88,15 +88,18 @@ fun GuideHome() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri) -> Unit)? = null) {
+internal fun GuideHome(guide: TourController, s: GuideState,
+    initial: GuideDestination = if(s.active) GuideDestination.WALK else GuideDestination.HOME,
+    capturePhoto: ((Uri) -> Unit)? = null) {
     val context = LocalContext.current
-    var destination by rememberSaveable { mutableStateOf(if (s.active) GuideDestination.WALK else GuideDestination.HOME) }
+    var destination by rememberSaveable { mutableStateOf(initial) }
+    var section by rememberSaveable { mutableStateOf(WalkSection.MENU) }
     var parent by rememberSaveable { mutableStateOf(GuideDestination.HOME) }
     var showRoute by rememberSaveable { mutableStateOf(false) }
     var replacePlan by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingPlan by rememberSaveable { mutableStateOf<String?>(null) }
     var fromPhoto by rememberSaveable { mutableStateOf(false) }
-    var captureOnEntry by rememberSaveable { mutableStateOf(false) }
+    var captureOnEntry by rememberSaveable { mutableStateOf(initial==GuideDestination.MUSEUM && !s.active) }
     var request by rememberSaveable { mutableStateOf<AccessRequest?>(null) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var automaticApproved by rememberSaveable { mutableStateOf(false) }
@@ -140,6 +143,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         if (destination == GuideDestination.MUSEUM && to != GuideDestination.QUESTION) {
             guide.leavePhoto()
         }
+        if(to==GuideDestination.SETTINGS && destination!=GuideDestination.ROUTE && destination!=GuideDestination.LIBRARY) section=WalkSection.MENU
         destination = to
         listenOnEntry = to == GuideDestination.QUESTION && s.voiceModelReady &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -150,11 +154,16 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
         navigate(to)
     }
     fun goBack() {
+        if(destination==GuideDestination.SETTINGS && section!=WalkSection.MENU) {
+            section=WalkSection.MENU
+            return
+        }
         val target = when (destination) {
             GuideDestination.WALK -> GuideDestination.HOME
             GuideDestination.QUESTION -> if(fromPhoto || s.detour) GuideDestination.MUSEUM else GuideDestination.WALK
             else -> parent
         }
+        if(target==GuideDestination.SETTINGS) parent=if(s.active || s.replay) GuideDestination.WALK else GuideDestination.HOME
         navigate(target)
     }
     fun stopWalk(finish: Boolean=false) {
@@ -253,9 +262,13 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         } else {
                             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                 TextButton(onClick = ::goBack, modifier = Modifier.padding(horizontal = 8.dp)) {
-                                    Text(if (parent == GuideDestination.WALK) "← Прогулка" else "← На главную")
+                                    Text(when {
+                                        screen==GuideDestination.SETTINGS && section!=WalkSection.MENU || parent==GuideDestination.SETTINGS -> "← Настройки"
+                                        parent==GuideDestination.WALK -> "← Прогулка"
+                                        else -> "← На главную"
+                                    })
                                 }
-                                if (screen == GuideDestination.SETTINGS) Text("Настройки", style = MaterialTheme.typography.titleLarge)
+                                if (screen == GuideDestination.SETTINGS) Text(section.title, style = MaterialTheme.typography.titleLarge)
                             }
                         }
                     }
@@ -268,7 +281,7 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(
                 WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
                 val editing = question && WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                if (!editing && (screen != GuideDestination.HOME || s.storyInProgress)) {
+                if (!editing && (screen !in setOf(GuideDestination.HOME,GuideDestination.SETTINGS) || s.storyInProgress)) {
                     PersistentPlayer(s.playback, onPlay = {
                         if (s.playback.phase == PlaybackPhase.ERROR && s.selectedNarration == null && s.inferenceBlocker != null)
                             withAccess(guide::resume)
@@ -288,8 +301,8 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
     ) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding)
             .fillMaxSize().clipToBounds().testTag("guide-viewport")) {
-            key(screen) {
-                stateHolder.SaveableStateProvider(screen.name) {
+            key(screen,if(screen==GuideDestination.SETTINGS) section else null) {
+                stateHolder.SaveableStateProvider(if(screen==GuideDestination.SETTINGS) "settings-${section.name}" else screen.name) {
                     val scroll = if (screen == GuideDestination.SETTINGS || screen == GuideDestination.VOICE) {
                         remember { androidx.compose.foundation.ScrollState(0) }
                     } else rememberScrollState()
@@ -297,21 +310,9 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                         LaunchedEffect(s.photoDraft?.key, s.photoError, s.museumAnswer) { scroll.scrollTo(0) }
                     }
                     if (screen == GuideDestination.HOME) {
-                        WalkHome(
-                            active = s.active, next = s.goals.firstOrNull()?.title,
-                            onNearby = {
-                                showRoute = false
-                                if (s.active || s.replay) navigate(GuideDestination.WALK)
-                                else request = AccessRequest.WALK
-                            },
-                            onRoute = { openChild(GuideDestination.ROUTE) },
-                            onPhoto = {
-                                captureOnEntry = !s.museumBusy
-                                openChild(GuideDestination.MUSEUM)
-                            },
-                            onSettings = { openChild(GuideDestination.SETTINGS) },
-                            onHistory = { openChild(GuideDestination.LIBRARY) }
-                        )
+                        WalkHome(onStart={
+                            context.startActivity(Intent(context,GuideHubActivity::class.java))
+                        },onSettings={openChild(GuideDestination.SETTINGS)})
                     } else if (screen == GuideDestination.LIBRARY) {
                         StoryLibrary(s, ::narrate, guide::playNarrationItem, guide)
                     } else Column(
@@ -376,10 +377,28 @@ internal fun GuideHome(guide: TourController, s: GuideState, capturePhoto: ((Uri
                                 capturePhoto = capturePhoto, captureOnEntry = captureOnEntry, accessPending = request != null, onCaptureStarted = { captureOnEntry = false })
                             }
                             GuideDestination.SETTINGS -> {
-                                val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
-                                GuideSettings(guide, s, version, ::open, ::voiceSettings,
-                                    onNew = { newConfirm = true }, onClear = { clearConfirm = true },
-                                    onReplay = { stopWalk(); guide.replay(); navigate(GuideDestination.WALK) })
+                                WalkOptionsPanel(section,s.connected && s.planEnabled) { section=it }
+                                if(section==WalkSection.ACCOUNT) AccountSettings(guide,s,::open)
+                                if(section==WalkSection.MORE) {
+                                    SettingRow("По маршруту") { openChild(GuideDestination.ROUTE) }
+                                    SettingRow("Истории") { openChild(GuideDestination.LIBRARY) }
+                                    SettingRow("Что рядом?") {
+                                        showRoute=false
+                                        if(s.active || s.replay) navigate(GuideDestination.WALK)
+                                        else request=AccessRequest.WALK
+                                    }
+                                    SettingRow("Другие режимы Live") {
+                                        context.startActivity(Intent(context,LiveWalkActivity::class.java))
+                                    }
+                                    SettingRow("Диагностика M02S") {
+                                        context.startActivity(Intent(context,com.artkashin.aiwalkingguide.m02s.PreviewActivity::class.java))
+                                    }
+                                    HorizontalDivider()
+                                    val version = remember { context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty() }
+                                    GuideSettings(guide,s,version,::open,::voiceSettings,
+                                        onNew={newConfirm=true}, onClear={clearConfirm=true},
+                                        onReplay={stopWalk();guide.replay();navigate(GuideDestination.WALK)})
+                                }
                             }
                             GuideDestination.HOME, GuideDestination.LIBRARY -> Unit
                         }
@@ -449,7 +468,6 @@ private fun WalkShortcuts(microphoneEnabled: Boolean, s: GuideState, guide: Tour
         if(s.active && s.storyInProgress) TextButton(onClick={ if(s.playing)guide.pause() else guide.resume() }) {
             Text(if(s.playing)"Пауза" else "Продолжить")
         }
-        TextButton(onClick = { navigate(GuideDestination.MUSEUM) }) { Text("Фото") }
         Box {
             TextButton(onClick = { expanded = true }) { Text(if (microphoneEnabled) "Ещё · Микр. вкл." else "Ещё") }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -466,19 +484,8 @@ private fun WalkShortcuts(microphoneEnabled: Boolean, s: GuideState, guide: Tour
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GuideSettings(
-    guide: TourController, s: GuideState, version: String,
-    open: (String) -> Unit, openVoiceSettings: () -> Unit,
-    onNew: () -> Unit, onClear: () -> Unit, onReplay: () -> Unit
-) {
-    AutoRadiusButton(s.autoMetres, guide::setAutoMetres)
-    Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
-    SpeechSettings(guide, s)
-    OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }
-    HorizontalDivider()
-    Text("ChatGPT и голос",style=MaterialTheme.typography.titleLarge)
+private fun AccountSettings(guide: TourController,s: GuideState,open: (String) -> Unit) {
     Text("Имя для нового подключения: ${guide.account.registrationName}", style=MaterialTheme.typography.bodyMedium)
     val context = LocalContext.current
     if (!s.connected && !s.authenticating) {
@@ -532,6 +539,20 @@ private fun GuideSettings(
         }
         Button(onClick={guide.testSubscription()},enabled=s.inferenceBlocker == null) { Text("Проверить связь по подписке") }
     }
+    HorizontalDivider()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GuideSettings(
+    guide: TourController, s: GuideState, version: String,
+    open: (String) -> Unit, openVoiceSettings: () -> Unit,
+    onNew: () -> Unit, onClear: () -> Unit, onReplay: () -> Unit
+) {
+    AutoRadiusButton(s.autoMetres, guide::setAutoMetres)
+    Text("Русская озвучка",style=MaterialTheme.typography.titleLarge)
+    SpeechSettings(guide, s)
+    OutlinedButton(onClick=openVoiceSettings) { Text("Настроить русский голос") }
     HorizontalDivider()
     Text("По умолчанию для новых рассказов · ${StoryLengths.target(s.detail)}. Для каждого места можно выбрать другую длину.")
     FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) { StoryLengths.all.forEach { detail -> FilterChip(selected=s.detail==detail,onClick={guide.detail(detail)},label={Text(StoryLengths.label(detail))}) } }

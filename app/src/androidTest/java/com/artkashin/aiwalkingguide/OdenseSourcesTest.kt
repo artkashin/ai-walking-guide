@@ -54,7 +54,7 @@ class OdenseSourcesTest {
         val other = school.copy(id = "wiki:da:2", position = Position(55.402,10.392))
         val church = Poi("wd:Q492584", "Domkirke", river, "Церковь на площади. ".repeat(10), "https://da.wikipedia.org/")
         val result = catalog().nearby(river, listOf(school, other, church))
-        assertEquals(11, result.size)
+        assertEquals(catalog().catalogue().size + 1, result.size)
         assertTrue(other in result)
         assertTrue(school.id in result.single { it.id == "odense:visit:664944" }.aliases)
         assertEquals(church, result.single { it.id == church.id })

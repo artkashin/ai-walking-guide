@@ -26,12 +26,13 @@ internal suspend fun recognizeQuestion(context: Context, listening: suspend () -
     try { recordQuestion(context, listening) } finally { CaptureGate.device.release(token) }
 }
 
-private suspend fun recordQuestion(context: Context, listening: suspend () -> Unit): String = withContext(Dispatchers.IO) {
+// LiveRuntime already holds CaptureGate while using the bundled model.
+internal suspend fun recordQuestion(context: Context, listening: suspend () -> Unit, bundled: java.io.File? = null): String = withContext(Dispatchers.IO) {
     val audio = context.getSystemService(AudioManager::class.java)
     val model = OfflineVoiceModel(context)
-    check(context.canRecord() && model.ready())
+    check(context.canRecord() && (bundled != null || model.ready()))
     LibVosk.vosk_set_log_level(-1)
-    Model(model.path.path).use { local ->
+    Model((bundled ?: model.path).path).use { local ->
         Recognizer(local, 16000f).use { decoder ->
             ensureActive()
             val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
