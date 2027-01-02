@@ -55,6 +55,7 @@ final class Direct {
         }
     };
     private long started, first, last;
+    private Rtsp stalled;
     private volatile Rtsp client;
 
     Direct(Context context, Ble ble, String mac,String label,Surface surface,Listener ui) {
@@ -166,7 +167,17 @@ final class Direct {
                 addressSeen ? "У камеры нет подходящего адреса IPv4" :
                 "Сеть подключена. Адрес камеры не получен."); return;
         }
-        if(first!=0 && now-last>5000) { end("Видео остановилось"); return; }
+        if(first!=0 && now-last>5000) {
+            if(sample==null || now-last>20000) { end("Видео остановилось"); return; }
+            // Force a blocked reader or a stream without usable access units
+            // through the same bounded recovery path, keeping BLE and P2P up.
+            Rtsp active=client;
+            if(active!=null && stalled!=active && now-last>6500 && active.playingSince>0 &&
+                    System.nanoTime()/1000000L-active.playingSince>6500) {
+                stalled=active;
+                active.close();
+            }
+        }
         if(sample==null && first!=0 && now-first>=20000) { end("Тест завершён · 20 с видео"); return; }
         h.postDelayed(this::watch,500);
     }
@@ -290,16 +301,18 @@ final class Direct {
         }
     }
     private void progress(String s) {
-        h.post(()->{if(!closed) { ui.note(s); if(first==0) ui.progress(s); }});
+        h.post(()->{if(!closed) { ui.note(s); if(first==0 || s.startsWith("Восстанавливаю")) ui.progress(s); }});
     }
     private void play(InetAddress local) {
         // The P2P address can arrive several seconds before RTSP is listening.
         boolean software=false;
-        for(int i=0;i<5 && !closed;i++) {
+        int startup=0, recoveries=0;
+        boolean streamed=false;
+        while(!closed) {
             int[] frames={0};
             Rtsp r=new Rtsp(this::progress);
             try(r; Decoder decoder=new Decoder(surface,this::progress,()->{
-                int count=frames[0]=frames[0]==0?1:frames[0]==1?15:frames[0]+15;
+                int count=frames[0]=sample!=null ? frames[0]+1 : frames[0]==0?1:frames[0]==1?15:frames[0]+15;
                 h.post(()->{
                     if(closed) return;
                     last=SystemClock.elapsedRealtime();
@@ -312,18 +325,29 @@ final class Direct {
                 client=r;
                 if(closed) return;
                 r.run(local,remote,new Avc(decoder));
-                return;
+                if(closed)return;
+                throw new java.io.EOFException();
             } catch(Exception e) {
                 if(closed) return;
                 boolean codec=e instanceof IllegalStateException || e instanceof IllegalArgumentException ||
                     e instanceof IndexOutOfBoundsException || "Декодер занят".equals(e.getMessage());
-                if(i<4 && frames[0]==0 && !software && sample!=null && codec) {
+                streamed |= frames[0]>0;
+                if(streamed && sample!=null && recoveries<3 && (codec || r.retry(e))) {
+                    if(codec) software=true;
+                    recoveries++;
+                    progress("Восстанавливаю видео · "+recoveries+"/3 · "+r.problem(e));
+                    SystemClock.sleep(500L*recoveries);
+                    continue;
+                }
+                if(!streamed && startup<4 && !software && sample!=null && codec) {
+                    startup++;
                     software=true;
                     progress("Повторяю с программным декодером H.264");
                     SystemClock.sleep(500);
                     continue;
                 }
-                if(i<4 && frames[0]==0 && r.retry(e)) {
+                if(!streamed && startup<4 && r.retry(e)) {
+                    int i=startup++;
                     progress(r.problem(e)+" · повтор "+(i+1)+"/4");
                     SystemClock.sleep(Math.min(3000,750L<<i));
                     continue;

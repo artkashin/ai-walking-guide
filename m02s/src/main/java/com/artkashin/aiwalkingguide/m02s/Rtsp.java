@@ -14,6 +14,7 @@ final class Rtsp implements Closeable {
     private String root, session;
     private String stage="Подключение к камере";
     private int rejection;
+    volatile long playingSince;
     String problem(Exception e) {
         if(rejection!=0)return stage+" · RTSP "+rejection;
         String detail=e instanceof SocketTimeoutException?"нет ответа":
@@ -121,6 +122,7 @@ final class Rtsp implements Closeable {
         send("PLAY",root,"Range: npt=0.000-\r\n");
         response(input.read());
         stage="Видео H.264";
+        playingSince=System.nanoTime()/1000000L;
         log.accept("RTSP PLAY · ожидаю ключевой кадр");
         long last=System.nanoTime();
         while(!socket.isClosed()) {

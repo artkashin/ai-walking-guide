@@ -7,6 +7,22 @@ import org.junit.Test
 import okio.Buffer
 
 class GuideHubTest {
+    @Test fun liveFixSurvivesNetworkNoiseButExpiresWithoutATriggerFromApproximateData() {
+        val fixes=HubPositions()
+        fun fix(m:Float,t:Long)=com.artkashin.aiwalkingguide.tour.Position(55.67,12.58,m,t)
+        assertFalse(fixes.accept(fix(45f,1000),1000))
+        assertNull(fixes.precise(1000))
+        assertEquals(45f,fixes.context(1000)?.accuracy)
+        assertTrue(fixes.accept(fix(9f,2000),2000))
+        assertFalse(fixes.accept(fix(48f,5000),5000))
+        assertFalse(fixes.accept(fix(800f,6000),6000))
+        assertEquals(9f,fixes.context(6000)?.accuracy)
+        assertNull(fixes.precise(14001))
+        assertEquals(48f,fixes.context(14001)?.accuracy)
+        assertNull(fixes.context(17001))
+        assertFalse(fixes.accept(fix(4f,1000),18000))
+    }
+
     @Test fun liveTransportLossAfterStartAllowsOneReplacementOnly() {
         val link=HubLink()
         val retry=LiveRedial()

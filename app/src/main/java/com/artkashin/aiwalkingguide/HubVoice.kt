@@ -220,7 +220,9 @@ internal class HubVoice(
                     listening=true
                     notice=""
                 }, prefix={ heard ->
-                    prefixUntil=if(heard && !answering) now()+21000 else 0
+                    // A tentative wake prefix can come from the guide itself. Only a
+                    // confirmed command can pause audio that is already playing.
+                    prefixUntil=if(heard && !answering && !speaking && !hasStory) now()+21000 else 0
                     syncHold()
                 }, meter={ db,standard ->
                     micLevel="Микрофон · ${if(standard) "MIC" else "распознавание"} · $db дБFS"
@@ -501,9 +503,9 @@ internal class HubVoice(
     }
     private fun publish(force: Boolean) {
         val data=surroundings.snapshot()
-        val key=listOf(data.has("gps"),data.optJSONObject("local")?.optString("title"),
+        val key=listOf(data.has("gps"),data.optJSONObject("gps")?.optInt("accuracy_m")?.let { it<=25 },data.optJSONObject("local")?.optString("title"),
             data.optJSONObject("osm")?.optString("status"),camera.ready).joinToString()
-        if(force || lastState!=key || now()-lastScene>=15000) {
+        if(force || lastState!=key || now()-lastScene>=8000) {
             lastScene=now()
             lastState=key
             post("position",data.put("camera",camera.ready))

@@ -129,7 +129,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             stopVideo("Разрешите доступ к устройствам поблизости")
             return
         }
-        if(video?.stale(SystemClock.elapsedRealtime())==true) stopVideo("Нет свежего видео")
+        if(video?.stale(SystemClock.elapsedRealtime())==true) stopVideo("Нет свежего видео · доступен повтор",allowPhoto=true)
         if(photoAfter!=0L && SystemClock.elapsedRealtime()>=photoAfter && voice.canSee) {
             camera.tick(true)
             return
@@ -319,6 +319,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             }
             val gps=gpsEnabled
             if(gps!=locating) { locating=gps; scene.locate(gps) }
+            scene.checkLocation()
             scene.updateMap(online && hot<3)
             if(hot>=3) { voice.suspendMic(); voice.stop("Пауза · телефон нагрелся") }
             else voice.tick(online,granted(RECORD_AUDIO))
@@ -340,7 +341,13 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             status.put("glasses",glasses).put("linked",videoReady).put("retryVideo",options.useGlasses && video==null)
             updateNotification()
             val data=scene.snapshot()
-            status.put("blocked",voice.blocked).put("input",voice.inputStatus()).put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
+            status.put("blocked",voice.blocked).put("input",voice.inputStatus()).put("scene",data).put("location",when {
+                !options.gps -> "Выключен в настройках прогулки"
+                !granted(ACCESS_FINE_LOCATION) && !granted(ACCESS_COARSE_LOCATION) -> "Разрешите геопозицию в Android"
+                !locating -> "Включите геолокацию телефона"
+                !granted(ACCESS_FINE_LOCATION) -> "В Android разрешена только примерная позиция"
+                else -> scene.gpsMessage
+            })
                 .put("hasStory",voice.hasStory).put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
                 .put("online",online).put("hasFrame",videoReady)
         }
@@ -360,7 +367,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             if(running && !devices) voice.output(id,active)
         }
         @JavascriptInterface fun videoFailed(id:Int)=ui {
-            if(running && !devices && voice.peerId==id) stopVideo("Не удалось передать видео · голос доступен")
+            if(running && !devices && voice.peerId==id) stopVideo("Не удалось передать видео · голос доступен",allowPhoto=true)
         }
         @JavascriptInterface fun retryVideo()=ui {
             if(running && !devices && visible && options.useGlasses && video==null) {

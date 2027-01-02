@@ -20,7 +20,7 @@ const path=require('node:path');
         if(seq>0)window.outputFrames++;
         return true;
       },
-      output(id,on){window.playing=on},remember(){},videoFailed(){throw Error('video failed')},
+      audioReady(){return true},output(id,on){window.playing=on},remember(){},videoFailed(){throw Error('video failed')},
       connected(id){groupMode(id,5,'guide');groupStatus('guide','Группа');window.up=true},
       groupFrame(id,epoch,encoded){
         if(id===11 && epoch===5 && atob(encoded).length>100) window.blocks++;
@@ -39,6 +39,7 @@ const path=require('node:path');
             if(event.type==='session.instructions.append' && event.content.includes('я здесь')) window.comment=true;
             if(event.type==='session.thinking.append' && event.content.startsWith('GPS')){
               window.positions.push(event);
+              if(window.dropGps)return;
               channel.send(JSON.stringify(positions.length===1?
                 {type:'error',error:{code:'context_injection_incomplete',event_id:event.event_id}}:
                 {type:'session.thinking.appended',client_event_id:event.event_id}));
@@ -78,6 +79,22 @@ const path=require('node:path');
   const later=await waitMedia(r=>r.kind==='audio' && r.packetsReceived>initial.packetsReceived+30 && r.totalAudioEnergy===0);
   console.log('PASS digital silence before the wake word, RTP received',initial.packetsReceived,later.packetsReceived);
   assert(await page.evaluate(()=>!window.outputFrames && active.silence.offset.value===0));
+  await page.evaluate(()=>{
+    let finished=0;
+    Walk.storyDone=()=>finished++;
+    Walk.storyFailed=()=>{throw Error('story discarded')};
+    liveCommand(active,'arrive',{ticket:45,place:{name:'Тест'}});
+    active.story.heard=true;active.story.voiced=1;active.lastSound=Date.now()-1900;active.output=true;
+    livePulse(active);
+    if(!active.output || finished)throw Error('short pause ended story');
+    active.lastSound-=3000;
+    livePulse(active);
+    if(finished || !active.story.continued)throw Error('one phrase ended story');
+    active.story.heard=true;active.story.voiced=6;active.output=true;
+    livePulse(active);
+    if(finished!==1 || active.story)throw Error('full story not finished');
+  });
+  console.log('PASS short pauses and one incomplete phrase do not complete a story');
   await page.evaluate(()=>window.greet());
   await page.waitForFunction(()=>window.outputFrames>2 && window.blocks>=3 && window.playing);
   assert(await page.isHidden('#preview'));
@@ -93,12 +110,24 @@ const path=require('node:path');
     update.gps.age_s=2;
     hub('position',JSON.stringify(update));
   });
-  await page.waitForFunction(()=>document.querySelector('#rtIssue').textContent.includes('не подтвердил'));
+  await page.waitForFunction(()=>document.querySelector('#gpsLive').textContent.includes('не подтвердил'));
   const before=await page.evaluate(()=>window.blocks);
-  await page.waitForFunction(()=>positions.length===2 && !active.pendingGps && !document.querySelector('#rtIssue').textContent);
+  await page.waitForFunction(()=>positions.length===2 && !active.pendingGps && document.querySelector('#gpsLive').textContent.includes('подтвердил'));
   assert(await page.evaluate(n=>window.blocks>n && positions.every(p=>new TextEncoder().encode(p.content).length<=480)
      && positions[0].event_id!==positions[1].event_id,before));
   console.log('PASS incomplete context: session retained, group audio continues, one GPS retry acknowledged');
+  await page.evaluate(()=>{
+    window.dropGps=true;
+    hub('position',JSON.stringify({id:11,gps:{latitude:55.68}}));
+  });
+  await page.waitForFunction(()=>positions.length===3);
+  await page.evaluate(()=>{
+    window.dropGps=false;
+    hub('position',JSON.stringify({id:11,gps:{latitude:55.69}}));
+  });
+  await page.waitForFunction(()=>positions.length===4 && !active.pendingGps);
+  assert(await page.evaluate(()=>positions[3].content.includes('55.69') && active.ready && playing));
+  console.log('PASS missing GPS ack releases the newest fix without interrupting audio');
   await page.evaluate(()=>hub('question',JSON.stringify({id:11,question:1,acknowledge:true})));
   await page.waitForFunction(()=>window.comment);
   await page.evaluate(()=>{
@@ -116,10 +145,19 @@ const path=require('node:path');
   await page.waitForFunction(()=>document.querySelector('#action').textContent.includes('Получаю'));
   const n=await page.evaluate(()=>{
     clearInterval(window.feedTimer);
-    hub('videoOff','{}');
     return window.blocks;
   });
-  assert(await page.isHidden('#preview'));
+  await page.waitForFunction(()=>document.querySelector('#preview').hidden);
+  assert(await page.evaluate(()=>active.ready && !active.camera));
+  await page.evaluate(async()=>{
+    const jpeg=document.createElement('canvas').toDataURL('image/jpeg').split(',')[1];
+    await liveFrame(11,jpeg);
+    await liveFrame(11,'aaaa');
+    if(!active.camera || by('preview').hidden)throw Error('camera lost on corrupt JPEG');
+    await liveFrame(11,jpeg);
+    hub('videoOff','{}');
+  });
+  console.log('PASS video gap, next frame and corrupt JPEG on a single peer');
   await page.waitForFunction(n=>window.blocks>n+4,n);
   await page.evaluate(()=>{
     const c=document.createElement('canvas');

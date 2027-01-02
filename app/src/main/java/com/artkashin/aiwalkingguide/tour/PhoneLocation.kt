@@ -11,7 +11,7 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import android.os.SystemClock
 
-class PhoneLocation(context: Context,private val update: (Position)->Unit,private val problem: (String)->Unit, private val allowTestLocations: Boolean = false): LocationListener {
+class PhoneLocation(context: Context,private val update: (Position)->Unit,private val problem: (String)->Unit, private val allowTestLocations: Boolean = false, private val useFused: Boolean = false): LocationListener {
     private val app=context.applicationContext
     private val manager=app.getSystemService(LocationManager::class.java)
     private var subscribedAt = Long.MAX_VALUE
@@ -23,12 +23,23 @@ class PhoneLocation(context: Context,private val update: (Position)->Unit,privat
         val coarse=ContextCompat.checkSelfPermission(app,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
         if(!fine && !coarse) { problem("Разрешите геолокацию, чтобы искать места рядом.");return }
         try {
-            val providers=manager.getProviders(true).filter{it==LocationManager.NETWORK_PROVIDER || (fine && it==LocationManager.GPS_PROVIDER)}
+            val providers=manager.getProviders(true).filter {
+                it==LocationManager.NETWORK_PROVIDER || (fine && it==LocationManager.GPS_PROVIDER) ||
+                    (useFused && it=="fused")
+            }
             if(providers.isEmpty()) { problem("Включите геолокацию в настройках телефона.");return }
             subscribedAt = SystemClock.elapsedRealtimeNanos()
             lastStamp = 0L
             warnedMock = false
-            providers.forEach{manager.requestLocationUpdates(it,3000,0f,this,Looper.getMainLooper())}
+            var registered=false
+            for(provider in providers) {
+                try {
+                    manager.requestLocationUpdates(provider,3000,0f,this,Looper.getMainLooper())
+                    registered=true
+                } catch(_:IllegalArgumentException) { /* provider changed during registration */ }
+                catch(_:SecurityException) { /* another provider can still work */ }
+            }
+            if(!registered) problem("Нет доступного источника позиции. Проверьте разрешение GPS.")
         } catch(_: SecurityException) { problem("Разрешение геолокации отозвано.") }
     }
     fun stop() { subscribedAt = Long.MAX_VALUE; manager.removeUpdates(this) }

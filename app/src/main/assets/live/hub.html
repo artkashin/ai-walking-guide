@@ -43,6 +43,8 @@ details>div{display:flex;justify-content:space-between;padding:7px 0;gap:12px}
 <button id="soundTest" onclick="Walk.testSound()">Проверить звук</button>
 <button id="replyTest" hidden style="margin-left:18px" onclick="Walk.testReply()">Проверить гида</button></aside>
 <section id="walk" hidden>
+<div><strong>GPS</strong><span id="gps"></span></div>
+<small id="gpsLive" role="status"></small>
 <div><strong>Автогид</strong><span id="tour"></span></div>
 <button id="skipStory" hidden onclick="Walk.skipStory()">Пропустить рассказ</button>
 <aside id="share" hidden>
@@ -68,7 +70,7 @@ details>div{display:flex;justify-content:space-between;padding:7px 0;gap:12px}
 <article id="places"></article>
 <small>© OpenStreetMap contributors. Место рядом может быть вне кадра.</small>
 <details><summary>Подробности</summary>
-<div><strong>GPS</strong><span id="gps"></span></div>
+
 <div><strong>Интернет</strong><span id="net"></span></div>
 <div><strong>Карточки</strong><span id="db"></span></div>
 <div><strong>OpenStreetMap</strong><span id="map"></span></div>
@@ -108,7 +110,7 @@ function nearby(x,points){
   const list=by('places'),places=[];
   if(x.local?.title)places.push({name:x.local.title,id:'local:'+x.local.title,distance_m:x.local.distance_m});
   for(const p of points)if(p.name!==x.local?.title)places.push(p);
-  text('local',!x.gps?'Жду точную позицию':!places.length?
+  text('local',!x.gps || x.gps.accuracy_m>25?'Жду точную позицию':!places.length?
     (x.osm?.status==='empty'?'Нет мест в радиусе 90 м':x.osm?.status==='unavailable'?x.map:
       x.osm?.status==='outside'?'Вне покрытия':'Нет ближайших мест'):
     mapOnly?'Нажмите, чтобы открыть карточку.':'Нажмите на место или скажите «Гид, расскажи про это кафе».');
@@ -166,7 +168,7 @@ function state(d){
   by('retryVideo').hidden=!d.retryVideo;
   const x=d.scene, points=x.osm?.places||[];
   text('net',d.online?'Есть связь':'Нет сети');
-  text('gps',x.gps?'±'+x.gps.accuracy_m+' м':d.location);
+  text('gps',x.gps?(x.gps.accuracy_m>25?'Примерно · ':'')+'±'+x.gps.accuracy_m+' м · '+x.gps.age_s+' с':d.location);
   text('db',!x.localEnabled?'Выключены':!x.database?'Нет данных':!x.gps?'Жду GPS':x.local?'Есть рядом':'Нет в 40 м');
   text('map',({outside:'Вне покрытия',no_fix:'Жду GPS',ok:'Доступна',empty:'Нет точек рядом'})[x.osm?.status]||x.map);
   nearby(x,points);
@@ -462,17 +464,18 @@ function schedulePosition(s,delay) {
   clearTimeout(s.gpsTimer);
   s.gpsTimer=setTimeout(()=>{
     if(active!==s || !s.ready || !s.flowing || s.pendingGps || s.position===s.sentPosition)return;
+    if(s.positionUntil && Date.now()>s.positionUntil)return;
     const id=liveSend(s,'session.thinking.append',s.position);
     if(!id)return;
     s.sentPosition=s.position;
     s.pendingGps=id;
-    // Acknowledgements follow media time. A slow ack is not a rejection.
+    text('gpsLive',s.positionUntil?'Координаты отправлены в Live':'Отменяю прежнюю позицию');
+    // Release the slot on a missing acknowledgement, never retry stale coordinates.
     s.gpsTimer=setTimeout(()=>{
       if(active===s && s.pendingGps===id){
-        s.gpsWarning=true;
-        text('rtIssue','Жду подтверждения GPS от GPT-Live.');
+        finishPosition(s,id,false);
       }
-    },15000);
+    },7000);
   },delay);
 }
 function finishPosition(s,id,accepted) {
@@ -480,18 +483,18 @@ function finishPosition(s,id,accepted) {
   clearTimeout(s.gpsTimer);
   s.pendingGps=null;
   if(accepted){
-    if(s.gpsWarning)text('rtIssue','');
+    if(s.position===s.sentPosition)text('gpsLive',s.positionUntil?'Live подтвердил позицию':'');
     s.gpsWarning=false;
     s.gpsRetried=false;
   }else{
     s.gpsWarning=true;
-    text('rtIssue','GPT-Live не подтвердил местоположение. Можно продолжать разговор.');
-    if(!s.gpsRetried){
+    text('gpsLive','Live не подтвердил позицию');
+    if(!s.gpsRetried && s.position===s.sentPosition){
       s.gpsRetried=true;
       s.sentPosition=null;
     }
   }
-  if(s.position!==s.sentPosition)schedulePosition(s,accepted?500:3000);
+  if(s.position!==s.sentPosition)schedulePosition(s,accepted?200:500);
 }
 function liveCameraOff(s) {
   if(!s?.live)return;
@@ -532,15 +535,22 @@ async function liveFrame(id,jpeg,snapshot=false) {
     const {ctx,track}=s.camera;
     ctx.drawImage(image,0,0,512,384);
     track.requestFrame?.();
+    s.badFrames=0;
     by('preview').src='data:image/jpeg;base64,'+jpeg;
     by('preview').hidden=false;
     text('age',snapshot?'M02S · снимок по запросу':'M02S · видео · кадр '+(++photos));
     clearTimeout(s.videoTimeout);
     s.videoTimeout=setTimeout(()=>{
-      if(valid()){liveCameraOff(s);if(!snapshot)Walk.videoFailed(id)}
+      // Retire stale images without tearing down the native RTSP retry.
+      if(valid()){liveCameraOff(s);if(!snapshot)text('age','Жду свежий кадр M02S')}
     },6000);
   } catch {
-    if(valid()){liveCameraOff(s);if(!snapshot)Walk.videoFailed(id)}
+    if(valid()){
+      s.badFrames=(s.badFrames||0)+1;
+      if(snapshot || s.badFrames>=3){liveCameraOff(s);if(!snapshot)Walk.videoFailed(id)}
+      else if(!image)return; // discard an isolated corrupt JPEG
+      else liveCameraOff(s);
+    }
   } finally {image?.close();s.decoding=false}
 }
 // An unconnected MediaStreamDestination can produce no RTP in WebView.
@@ -575,8 +585,11 @@ async function liveStats(s) {
     }
     s.tx=tx;
     const silentFor=now-s.lastTx;
+    if(rx>s.rx)s.lastRx=now;
+    s.rx=rx;
     text('transport',silentFor>5000?'Нет отправки аудио в GPT-Live':
-      !rx?'Жду аудио от GPT-Live':s.lastSound?'':'Аудиоканал открыт · пока тишина');
+      !rx?'Жду аудио от GPT-Live':now-s.lastRx>7000?'Нет входящих аудиопакетов Live':
+      s.lastSound?'Последний звук Live · '+Math.floor((now-s.lastSound)/1000)+' с назад':'Аудиоканал открыт · пока тишина');
     text('packets','Аудиопакеты · отправлено '+tx+' · получено '+rx);
     if(silentFor>12000)lost(s,'uplink');
   }catch{}finally{s.checking=false}
@@ -587,7 +600,7 @@ function liveEvent(s,e) {
     case 'session.started':
       if(s.ready)return;
       s.ready=true;
-      s.lastTx=Date.now();s.tx=0;
+      s.lastTx=Date.now();s.tx=0;s.rx=0;
       s.statsTimer=setInterval(()=>liveStats(s),2000);
       liveStats(s);
       s.canSend=s.video?.currentDirection==='sendonly';
@@ -628,7 +641,10 @@ function liveAudio(s,input,out) {
   if(input.some(x=>Math.abs(x)>.002)){
     s.lastSound=Date.now();
     if(s.question)s.question.heard=true;
-    else if(s.story)s.story.heard=true;
+    else if(s.story){
+      s.story.heard=true;
+      s.story.voiced+=input.length/s.ctx.sampleRate;
+    }
     if(!s.output){s.output=true;Walk.output(s.id,true);text('action','GPT-Live отвечает')}
   }
   livePulse(s);
@@ -636,12 +652,14 @@ function liveAudio(s,input,out) {
 function livePulse(s) {
   if(active!==s || !s.ready)return;
   const now=Date.now();
-  if(s.output && now-s.lastSound>1550) {
+  const task=s.question||s.story;
+  const gap=task && !task.probe?4200:1550;
+  if(s.output && now-s.lastSound>gap) {
+    if(s.native && s.seq && !Walk.audioReady(s.id,s.seq) && now-s.lastSound<6500)return;
     s.output=false;Walk.output(s.id,false);
     text('action','');
     if(s.reply)Walk.remember(s.id,s.reply);
   }
-  const task=s.question||s.story;
   if(!task || s.output || (s.held&&!s.question))return;
   if(!task.heard && now-task.at<(task.probe?10000:22000))return;
   if(s.question){
@@ -649,8 +667,15 @@ function livePulse(s) {
     if(task.heard)Walk.answerDone(s.id,task.question);
     else {text('action','Нет ответа GPT-Live · повторите вопрос');Walk.answerFailed(s.id,task.question)}
   }else{
+    // A phrase or a short sound is insufficient evidence of a complete story.
+    if(task.heard && !task.continued && task.voiced>0 && task.voiced<3){
+      task.continued=true;task.heard=false;task.at=now;
+      text('action','Жду продолжения рассказа…');
+      liveSend(s,'session.commentary.append','Продолжи рассказ о том же месте с последней фразы, без повторов и выдуманных деталей.');
+      return;
+    }
     s.story=null;
-    if(task.heard)Walk.storyDone(s.id,task.ticket);
+    if(task.heard && task.voiced>=3)Walk.storyDone(s.id,task.ticket);
     else Walk.storyFailed(s.id,task.ticket);
   }
 }
@@ -665,9 +690,17 @@ function liveCommand(s,type,d) {
     const nearby=(d.osm?.places||[]).slice(0,3).map(p=>[p.name,p.distance_m]);
     const position=d.gps?'GPS и места рядом. '+JSON.stringify([{...d.gps,age_s:undefined},d.local?.title,nearby]):
       'Текущая позиция неизвестна. Отмени прежние координаты и места.';
-    if(position===s.position)return;
-    s.position=position;
-    if(!s.pendingGps)schedulePosition(s,1500);
+    s.positionUntil=d.gps?Date.now()+Math.max(0,11000-(d.gps.age_s||0)*1000):0;
+    if(position===s.position){
+      if(!s.gpsWarning || s.pendingGps || !d.gps)return;
+      s.sentPosition=null;
+    }else{
+      s.gpsRetried=false;
+      s.position=position;
+    }
+    // A revoked/expired fix supersedes an unacknowledged one immediately.
+    if(!d.gps){s.pendingGps=null;s.sentPosition=null;text('gpsLive','')}
+    if(!s.pendingGps)schedulePosition(s,d.gps?400:0);
     return;
   }
   if(type==='frame' && d.age>=0 && d.age<12000){
@@ -678,11 +711,14 @@ function liveCommand(s,type,d) {
   if(type==='hold'){
     if(s.story && s.held!==d.held)liveSend(s,'session.instructions.append',d.held?
       'Приостанови рассказ для вопроса слушателя.':'Продолжи прерванный рассказ без повторов.');
+    if(s.story && s.held && !d.held){
+      s.story.at=Date.now();s.story.heard=false;
+    }
     s.held=d.held;return;
   }
   if(type==='arrive'){
-    s.story={ticket:d.ticket,at:Date.now()};
-    return liveSend(s,'session.commentary.append','Автоэкскурсия. Начни рассказ по карточке. '+JSON.stringify(d.place));
+    s.story={ticket:d.ticket,at:Date.now(),voiced:0};
+    return liveSend(s,'session.commentary.append','Автоэкскурсия. Расскажи о месте связно, до конца. Опирайся на факты карточки. '+JSON.stringify(d.place));
   }
   if(type!=='question')return;
   if(d.snapshot && s.snapshot){
@@ -710,7 +746,7 @@ function liveCommand(s,type,d) {
 function closePeer(){
   if(active?.live) {
     active.closing=true;
-    clearTimeout(active.gpsTimer);
+    clearTimeout(active.gpsTimer);text('gpsLive','');
     clearInterval(active.statsTimer);
     active.silence?.stop();
     active.silence?.disconnect();

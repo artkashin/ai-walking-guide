@@ -73,7 +73,7 @@ final class Decoder implements Avc.Sink, AutoCloseable {
                     }
                 } finally { codec.releaseOutputBuffer(index,surface!=null); }
                 frames++;
-                if(frames==1 || frames%15==0) rendered.run();
+                if(frames==1 || frames%15==0 || sample!=null) rendered.run();
             } else break;
         }
     }

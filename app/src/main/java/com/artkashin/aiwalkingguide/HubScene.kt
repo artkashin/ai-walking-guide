@@ -10,8 +10,9 @@ import org.json.JSONObject
 /** Re-read the current fix on every request. Keep capture-time context separate from the current one. */
 internal class HubScene(private val app: Context, private val guide: TourController, private val scope: CoroutineScope,
                         private val local: Boolean, private val map: Boolean, download:Boolean=true) {
-    private val fixes = WalkingFixes()
-    private var fix: Position? = null
+    private var positions = HubPositions()
+    private var lastUpdate=0L
+    private var locating=false
     private var places = emptyList<Poi>()
     private var loaded: Position? = null
     private var loading: Job? = null
@@ -34,9 +35,10 @@ internal class HubScene(private val app: Context, private val guide: TourControl
     var gpsMessage = "Ищу позицию"
         private set
     private val tracker = PhoneLocation(app, { point ->
-        fix = fixes.accept(point)?.position
-        if (fix == null) gpsMessage = "Уточняю позицию"
-        if (local && fix != null && loading?.isActive != true && (loaded?.distance(point) ?: 1000.0)>180) {
+        lastUpdate=now()
+        gpsMessage="Уточняю позицию · ±${kotlin.math.ceil(point.accuracy).toInt()} м"
+        val accepted=positions.accept(point,lastUpdate)
+        if (local && accepted && loading?.isActive != true && (loaded?.distance(point) ?: 1000.0)>180) {
             loading = scope.launch {
                 val rows = withContext(Dispatchers.IO) { runCatching { guide.cachedLivePlaces(point) }.getOrNull() }
                 places = rows.orEmpty()
@@ -44,7 +46,7 @@ internal class HubScene(private val app: Context, private val guide: TourControl
                 revision++
             }
         }
-    }, { fix=null; gpsMessage=it })
+    }, { gpsMessage=it }, useFused=true)
     private fun now() = SystemClock.elapsedRealtime()
 
     fun start() {
@@ -64,13 +66,23 @@ internal class HubScene(private val app: Context, private val guide: TourControl
     }
     fun locate(enabled: Boolean) {
         if(!enabled) areas.stop()
-        fix=null
+        locating=enabled
+        positions=HubPositions()
+        lastUpdate=now()
+        revision++
         gpsMessage=if (enabled) "Ищу позицию" else "Без GPS"
         if (enabled) tracker.start() else tracker.stop()
     }
-    fun stop() { areas.stop(); runCatching { tracker.stop() }; fix=null }
+    fun stop() { areas.stop(); runCatching { tracker.stop() }; locating=false; positions=HubPositions() }
+    fun checkLocation() {
+        if(locating && now()-lastUpdate>=20000) {
+            lastUpdate=now()
+            gpsMessage="Нет обновлений 20 с · повторяю поиск"
+            tracker.start()
+        }
+    }
 
-    fun position(now: Long) = fix?.takeIf { it.isFresh(now) && it.accuracy in 0.1f..25f }
+    fun position(now: Long) = positions.precise(now)
     fun stories(point: Position): List<HubStory> {
         val state = guide.state.value
         val entries = if (dbReady) guide.liveCatalogue() else emptyList()
@@ -81,7 +93,7 @@ internal class HubScene(private val app: Context, private val guide: TourControl
     fun snapshot(): JSONObject {
         val now = now()
         val p = position(now)
-        if (p==null && fix!=null) gpsMessage="Жду точный GPS"
+        val contextPoint=positions.context(now)
         val mark = p?.fixElapsedRealtimeMs ?: -1
         if (mark != stamp || savedRevision != revision) {
             stamp = mark
@@ -101,6 +113,28 @@ internal class HubScene(private val app: Context, private val guide: TourControl
                 .put("localEnabled",local)
         }
         // Detached value so that a later position cannot change a shutter's context.
-        return JSONObject(current.toString()).put("gps",LiveGuide.position(true,p,fixes.previous,now))
+        return JSONObject(current.toString()).put("gps",LiveGuide.position(true,contextPoint,if(p!=null) positions.previous else null,now))
     }
+}
+
+
+// A noisy network reading must not erase a fresh GPS fix or trigger a visit.
+internal class HubPositions {
+    private val fixes=WalkingFixes()
+    private var precise:Position?=null
+    private var approximate:Position?=null
+    val previous get()=fixes.previous
+    fun accept(point:Position,now:Long):Boolean {
+        if(!point.isFresh(now) || point.accuracy !in 0.1f..50f) return false
+        if(point.accuracy>25f) {
+            approximate=point
+            return false
+        }
+        val accepted=fixes.accept(point)?.position ?: return false
+        precise=accepted
+        approximate=null
+        return true
+    }
+    fun precise(now:Long)=precise?.takeIf { it.isFresh(now) }
+    fun context(now:Long)=precise(now) ?: approximate?.takeIf { it.isFresh(now) }
 }

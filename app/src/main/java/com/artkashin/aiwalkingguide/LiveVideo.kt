@@ -27,19 +27,24 @@ internal class LiveVideo(
         status("Запускаю видео по Wi-Fi Direct…")
         camera.stream(host.applicationContext, this)
     }
-    override fun progress(text: String) { if (!closed) status(text) }
+    private var recovering=false
+    override fun progress(text: String) {
+        if (closed) return
+        if(last!=0L) recovering=true
+        status(text)
+    }
     override fun frame(image: Bitmap, takenAt: Long) = image.recycle()
     override fun failed(reason: String) { if (!closed) fail(reason) }
     override fun jpeg(bytes: ByteArray) {
         if (closed || bytes.size !in 1..260000) return
-        val first = last == 0L
+        val first = last == 0L || recovering
         last = SystemClock.elapsedRealtime()
-        if (first) ready()
+        if (first) { recovering=false; ready() }
         if (closed || busy || !sending) return
         busy = true
         deliver(Base64.encodeToString(bytes, Base64.NO_WRAP)) { busy = false }
     }
-    fun stale(now: Long) = last != 0L && now - last > 5500
+    fun stale(now: Long) = last != 0L && now - last > 21000
     fun close() {
         closed = true
         camera.close()
