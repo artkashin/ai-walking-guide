@@ -12,12 +12,30 @@ final class Rtsp implements Closeable {
     private DataInputStream input;
     private OutputStream output;
     private String root, session;
+    private String stage="Подключение к камере";
+    private int rejection;
+    String problem(Exception e) {
+        if(rejection!=0)return stage+" · RTSP "+rejection;
+        String detail=e instanceof SocketTimeoutException?"нет ответа":
+            e instanceof ConnectException?"камера не принимает соединение":
+            e instanceof NoRouteToHostException?"нет маршрута до камеры":
+            e instanceof EOFException?"камера закрыла поток":
+            e instanceof SocketException?"соединение прервано":
+            e.getClass()==IOException.class && e.getMessage()!=null && e.getMessage().matches("[а-яА-ЯёЁa-zA-Z0-9 .·-]{1,60}")?
+                e.getMessage():e.getClass().getSimpleName();
+        return stage+" · "+detail;
+    }
+    boolean retry(Exception e) {
+        return rejection==0 && (e instanceof SocketException || e instanceof SocketTimeoutException || e instanceof EOFException)
+            || rejection==503;
+    }
     private int sequence, channel;
     private final Consumer<String> log;
     Rtsp(Consumer<String> log) { this.log=log; }
     @Override public void close() { try { socket.close(); } catch(IOException ignored) {} }
 
     private void send(String method,String url,String extra) throws IOException {
+        stage="RTSP "+method;
         String request=method+" "+url+" RTSP/1.0\r\nCSeq: "+(++sequence)+"\r\n"+
             "User-Agent: WalkingGuide/1\r\n"+(session==null?"":"Session: "+session+"\r\n")+extra+"\r\n";
         output.write(request.getBytes(StandardCharsets.US_ASCII));
@@ -25,7 +43,8 @@ final class Rtsp implements Closeable {
     private String line(int ch) throws IOException {
         StringBuilder s=new StringBuilder();
         while (ch!='\n') {
-            if (ch<0 || s.length()>8192) throw new IOException("RTSP header");
+            if (ch<0) throw new EOFException();
+            if (s.length()>8192) throw new IOException("RTSP header");
             if (ch!='\r') s.append((char)ch);
             ch=input.read();
         }
@@ -33,7 +52,10 @@ final class Rtsp implements Closeable {
     }
     private String response(int first) throws IOException {
         String status=line(first);
-        if (!status.startsWith("RTSP/1.0 200")) throw new IOException("RTSP "+status.replaceAll("[^0-9 ]","").trim());
+        if (!status.startsWith("RTSP/1.0 200")) {
+            if(status.matches("RTSP/1[.]0 [0-9]{3}.*"))rejection=Integer.parseInt(status.substring(9,12));
+            throw new IOException("Ошибка ответа");
+        }
         int len=0;
         for(int i=0;;i++) {
             if(i>100) throw new IOException("RTSP headers");
@@ -64,9 +86,11 @@ final class Rtsp implements Closeable {
             String l=part.trim();
             if(l.startsWith("m=")) video=l.startsWith("m=video ");
             if(video && l.startsWith("a=control:")) {
-                String s=l.substring(10);
+                String s=l.substring(10).trim();
                 if(s.startsWith("rtsp://")) s=s.substring(s.lastIndexOf('/')+1);
                 if(s.startsWith("/ch0/")) s=s.substring(5);
+                else if(s.startsWith("ch0/")) s=s.substring(4);
+                else if(s.startsWith("/")) s=s.substring(1);
                 if(s.matches("[A-Za-z0-9_=-]{1,100}")) return s;
             }
         }
@@ -77,7 +101,7 @@ final class Rtsp implements Closeable {
         byte[] report={36,(byte)(channel+1),0,24, (byte)128,(byte)201,0,1, 0x47,0x55,0x49,0x44,
             (byte)129,(byte)202,0,3, 0x47,0x55,0x49,0x44,1,4,109,48,50,115,0,0};
         output.write(report);
-        send("OPTIONS",root,"");
+        // Avoid frequent control requests during the first keyframe.
     }
     void run(InetAddress local, InetAddress remote, Avc avc) throws IOException {
         run(local,remote,8554,avc);
@@ -96,6 +120,7 @@ final class Rtsp implements Closeable {
         if(session==null) throw new IOException("Нет RTSP Session");
         send("PLAY",root,"Range: npt=0.000-\r\n");
         response(input.read());
+        stage="Видео H.264";
         log.accept("RTSP PLAY · ожидаю ключевой кадр");
         long last=System.nanoTime();
         while(!socket.isClosed()) {
@@ -106,7 +131,7 @@ final class Rtsp implements Closeable {
             input.readFully(packet);
             if(id==channel) avc.packet(packet);
             long now=System.nanoTime();
-            if(now-last>2000000000L) { report(); last=now; }
+            if(now-last>25000000000L) { report(); send("OPTIONS",root,""); stage="Видео H.264"; last=now; }
         }
     }
 }

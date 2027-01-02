@@ -7,6 +7,21 @@ import org.junit.Test
 import okio.Buffer
 
 class GuideHubTest {
+    @Test fun liveTransportLossAfterStartAllowsOneReplacementOnly() {
+        val link=HubLink()
+        val retry=LiveRedial()
+        assertFalse(retry.allow(false))
+        val first=link.start(0)!!
+        assertTrue(link.connected(first,2000))
+        assertTrue(link.lost(first,119000,retry.allow(true)))
+        assertNull(link.start(121999))
+        val next=link.start(122000)!!
+        assertFalse(link.connected(first,122001))
+        assertTrue(link.connected(next,122002))
+        assertTrue(link.lost(next,125000,retry.allow(true)))
+        assertEquals(HubLink.Phase.BLOCKED,link.phase)
+    }
+
     @Test fun bareAddressIsLocalAndCannotSendPcmOrAuthorizeCamera() {
         val word=JSONObject("""{"text":"Гид!","result":[{"word":"гид","conf":0.93,"start":5.3,"end":5.7}]}""")
         assertTrue(GuideSpeech.standalone(word))

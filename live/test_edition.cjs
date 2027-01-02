@@ -12,9 +12,14 @@ const path=require('node:path');
   await page.route('**/*',r=>r.fulfill({path:path.resolve('app/src/main/assets/live',
     r.request().url().endsWith('.js')?'group-processor.js':'hub.html')}));
   await page.addInitScript(()=>{
-    window.blocks=0;window.positions=[];
+    window.blocks=0;window.positions=[];window.outputFrames=0;
     window.Walk={
       stop(){window.stopped=true}, lost(id,reason){throw Error('lost '+reason)},
+      playPcm(id,rate,seq,base64){
+        if(id!==11 || rate<16000 || atob(base64).length!==4096)return false;
+        if(seq>0)window.outputFrames++;
+        return true;
+      },
       output(id,on){window.playing=on},remember(){},videoFailed(){throw Error('video failed')},
       connected(id){groupMode(id,5,'guide');groupStatus('guide','Группа');window.up=true},
       groupFrame(id,epoch,encoded){
@@ -25,13 +30,13 @@ const path=require('node:path');
       async offer(id,sdp){
         const peer=window.peer=new RTCPeerConnection();
         const audio=window.tone=new AudioContext(),out=audio.createMediaStreamDestination();
-        const osc=audio.createOscillator();osc.connect(out);osc.start();await audio.resume();
+        const osc=audio.createOscillator();osc.connect(out);window.greet=()=>osc.start();await audio.resume();
         peer.addTrack(out.stream.getAudioTracks()[0],out.stream);
         peer.ondatachannel=({channel})=>{
           window.channel=channel;
           channel.onmessage=({data})=>{
             const event=JSON.parse(data);
-            if(event.type==='session.commentary.append') window.comment=true;
+            if(event.type==='session.instructions.append' && event.content.includes('я здесь')) window.comment=true;
             if(event.type==='session.thinking.append' && event.content.startsWith('GPS')){
               window.positions.push(event);
               channel.send(JSON.stringify(positions.length===1?
@@ -56,7 +61,19 @@ const path=require('node:path');
     return hub('open',JSON.stringify({id:11,live:true,video:true}));
   });
   // An absent camera cannot prevent the first audible response or group broadcast.
-  await page.waitForFunction(()=>window.up && window.blocks>=3 && window.playing);
+  await page.waitForFunction(()=>window.up);
+  // A connected data channel by itself did not prove the input timeline ran.
+  await page.waitForFunction(async()=>[...(await peer.getStats()).values()]
+    .some(r=>r.type==='inbound-rtp' && r.kind==='audio' && r.packetsReceived>12 && r.totalAudioEnergy===0));
+  const readPackets=()=>page.evaluate(async()=>[...(await peer.getStats()).values()]
+    .find(r=>r.type==='inbound-rtp' && r.kind==='audio').packetsReceived);
+  const initial=await readPackets();
+  await page.waitForFunction(async n=>[...(await peer.getStats()).values()]
+    .some(r=>r.type==='inbound-rtp' && r.kind==='audio' && r.packetsReceived>n+30 && r.totalAudioEnergy===0),initial);
+  console.log('PASS digital silence before the wake word, RTP received',initial,await readPackets());
+  assert(await page.evaluate(()=>!window.outputFrames && active.silence.offset.value===0));
+  await page.evaluate(()=>window.greet());
+  await page.waitForFunction(()=>window.outputFrames>2 && window.blocks>=3 && window.playing);
   assert(await page.isHidden('#preview'));
   await page.evaluate(()=>{
     hub('position',JSON.stringify({id:11}));
@@ -99,6 +116,15 @@ const path=require('node:path');
   });
   assert(await page.isHidden('#preview'));
   await page.waitForFunction(n=>window.blocks>n+4,n);
+  await page.evaluate(()=>{
+    const c=document.createElement('canvas');
+    c.getContext('2d').fillRect(0,0,300,150);
+    hub('frame',JSON.stringify({id:11,age:800,jpeg:c.toDataURL('image/jpeg').split(',')[1]}));
+  });
+  await page.waitForFunction(()=>document.querySelector('#age').textContent.includes('снимок по запросу'));
+  await page.waitForFunction(()=>document.querySelector('#preview').hidden);
+  assert(await page.evaluate(()=>active.ready && !active.camera));
+  console.log('PASS single requested JPEG expires without treating it as video loss');
   await page.click('#stop');
   await page.waitForFunction(()=>window.stopped && !active);
   assert.deepEqual(errors,[]);

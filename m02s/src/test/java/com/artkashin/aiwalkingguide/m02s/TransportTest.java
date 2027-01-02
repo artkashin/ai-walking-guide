@@ -55,6 +55,18 @@ public class TransportTest {
         avc.packet(rtp(4,true,101,5));
         assertEquals(2,units.size());
     }
+    @Test public void cameraCanStillBeStartingAfterWifiConnected() throws Exception {
+        try(Rtsp client=new Rtsp(x->{})) {
+            assertTrue(client.retry(new ConnectException()));
+            assertTrue(client.retry(new SocketTimeoutException()));
+            assertTrue(client.retry(new EOFException()));
+            assertFalse(client.retry(new IOException("invalid camera response")));
+            assertEquals("Подключение к камере · нет ответа",client.problem(new SocketTimeoutException()));
+            assertFalse(client.problem(new IllegalArgumentException("private")).contains("private"));
+        }
+        assertEquals("track1",Rtsp.track("m=video 0 RTP/AVP 96\na=control: /track1 "));
+        assertEquals("track1",Rtsp.track("m=video 0 RTP/AVP 96\na=control:ch0/track1"));
+    }
     @Test public void controlFromVideoOnly() throws Exception {
         assertEquals("track1",Rtsp.track("m=audio 0\na=control:track2\nm=video 0\na=control:rtsp://other/ch0/track1\r\n"));
         assertThrows(IOException.class,()->Rtsp.track("m=audio 0\na=control:track1"));

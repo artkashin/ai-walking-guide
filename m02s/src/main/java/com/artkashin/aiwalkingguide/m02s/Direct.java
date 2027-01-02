@@ -289,11 +289,16 @@ final class Direct {
             if(raw>=70) end("Стоп · показание датчика ≥ 70");
         }
     }
-    private void progress(String s) { h.post(()->{if(!closed) ui.note(s);}); }
+    private void progress(String s) {
+        h.post(()->{if(!closed) { ui.note(s); if(first==0) ui.progress(s); }});
+    }
     private void play(InetAddress local) {
-        for(int i=0;i<3 && !closed;i++) {
+        // The P2P address can arrive several seconds before RTSP is listening.
+        boolean software=false;
+        for(int i=0;i<5 && !closed;i++) {
             int[] frames={0};
-            try(Rtsp r=new Rtsp(this::progress); Decoder decoder=new Decoder(surface,this::progress,()->{
+            Rtsp r=new Rtsp(this::progress);
+            try(r; Decoder decoder=new Decoder(surface,this::progress,()->{
                 int count=frames[0]=frames[0]==0?1:frames[0]==1?15:frames[0]+15;
                 h.post(()->{
                     if(closed) return;
@@ -303,22 +308,31 @@ final class Direct {
                 });
             })) {
                 decoder.sample=sample;
+                decoder.software=software;
                 client=r;
                 if(closed) return;
                 r.run(local,remote,new Avc(decoder));
                 return;
             } catch(Exception e) {
                 if(closed) return;
-                if(i<2 && frames[0]==0 && e instanceof ConnectException) {
-                    SystemClock.sleep(600); continue;
+                boolean codec=e instanceof IllegalStateException || e instanceof IllegalArgumentException ||
+                    e instanceof IndexOutOfBoundsException || "Декодер занят".equals(e.getMessage());
+                if(i<4 && frames[0]==0 && !software && sample!=null && codec) {
+                    software=true;
+                    progress("Повторяю с программным декодером H.264");
+                    SystemClock.sleep(500);
+                    continue;
                 }
-                String msg=e.getClass().getSimpleName();
-                if(e.getClass()==java.io.IOException.class && e.getMessage()!=null) msg=e.getMessage();
-                final String error=msg;
+                if(i<4 && frames[0]==0 && r.retry(e)) {
+                    progress(r.problem(e)+" · повтор "+(i+1)+"/4");
+                    SystemClock.sleep(Math.min(3000,750L<<i));
+                    continue;
+                }
+                final String error=r.problem(e)+(software?" · программный декодер":"");
                 h.post(()->{
                     if(closed) return;
-                    ui.note("RTSP / H.264 · "+error);
-                    end("Не удалось воспроизвести видео с очков");
+                    ui.note(error);
+                    end(error);
                 });
                 return;
             }

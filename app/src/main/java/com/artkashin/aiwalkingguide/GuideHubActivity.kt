@@ -107,12 +107,15 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
     private var video: LiveVideo?=null
     private var videoAttempted=false
     private var videoReady=false
+    private var photoAfter=0L
     private var videoLabel="Подключаю видео…"
     private val videoPermissions get()=blePermissions + when {
         Build.VERSION.SDK_INT>=33 -> listOf(NEARBY_WIFI_DEVICES)
         else -> listOf(ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION)
     }
-    private fun stopVideo(reason:String) {
+    private fun stopVideo(reason:String,allowPhoto:Boolean=false) {
+        if(photoAfter!=0L) camera.stop("")
+        photoAfter=if(allowPhoto) SystemClock.elapsedRealtime()+2500 else 0L
         video?.close()
         video=null
         videoReady=false
@@ -127,6 +130,10 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             return
         }
         if(video?.stale(SystemClock.elapsedRealtime())==true) stopVideo("Нет свежего видео")
+        if(photoAfter!=0L && SystemClock.elapsedRealtime()>=photoAfter && voice.canSee) {
+            camera.tick(true)
+            return
+        }
         if(videoAttempted) return
         videoAttempted=true
         video=LiveVideo(app,
@@ -136,7 +143,9 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
                 if(!visible || ended || !running || !voice.canSee || rendererGone) done()
                 else page.evaluateJavascript("liveFrame(${voice.peerId},'$image');true") { done() }
             },
-            fail={ reason -> stopVideo(reason) })
+            fail={ reason -> stopVideo(reason,allowPhoto=reason.contains("RTSP") ||
+                reason.contains("камере") || reason.contains("H.264") || reason.contains("Wi-Fi Direct") ||
+                reason.contains("первого кадра") || reason.contains("Видео остановилось")) })
         video?.sending=true
         video?.start()
     }
@@ -327,7 +336,8 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         val status=JSONObject().put("glasses",camera.label).put("paired",WalkCamera.remembered(app))
             .put("linked",camera.ready).put("sound",audio.status())
         if(!devices) {
-            status.put("glasses",videoLabel).put("linked",videoReady).put("retryVideo",options.useGlasses && video==null)
+            val glasses=if(photoAfter!=0L && camera.ready) "$videoLabel · доступно фото по команде «Гид, посмотри»" else videoLabel
+            status.put("glasses",glasses).put("linked",videoReady).put("retryVideo",options.useGlasses && video==null)
             updateNotification()
             val data=scene.snapshot()
             status.put("blocked",voice.blocked).put("input",voice.inputStatus()).put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
@@ -354,6 +364,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         }
         @JavascriptInterface fun retryVideo()=ui {
             if(running && !devices && visible && options.useGlasses && video==null) {
+                if(photoAfter!=0L)stopVideo("Подключаю видео…")
                 videoAttempted=false
                 tick()
             }
@@ -373,8 +384,12 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
                 "audio" -> "Нет воспроизведения · проверьте звук"
                 "auth" -> "GPT-Live · не удалось открыть сеанс"
                 "protocol" -> "Ошибка обработки голосового события"
+                "closed" -> "GPT-Live завершил сеанс"
+                "uplink" -> "WebRTC не отправляет звук"
+                "channel" -> "Канал GPT-Live закрылся"
                 else -> "Связь потеряна"
-            },permanent=code=="auth" || code=="protocol")
+            },permanent=code=="auth" || code=="protocol",
+                transport=code in setOf("network","channel","closed","uplink"))
         }
         @JavascriptInterface fun groupAction(action:String)=ui {
             if(options.share && visible && running && !devices && action in setOf("Start","Invite","Voice","Pause","Stop"))
@@ -414,7 +429,13 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         if(running) tick()
     }
     fun pause(host: GuideHubActivity) {
-        if(screen===host) { visible=false; if(running && !devices) group.hostPaused() }
+        if(screen===host) {
+            visible=false
+            if(running && !devices) {
+                if(photoAfter!=0L)camera.stop("")
+                group.hostPaused()
+            }
+        }
     }
     fun stopWindow(host: GuideHubActivity) {
         if(screen!==host) return

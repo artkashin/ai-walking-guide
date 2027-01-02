@@ -3,6 +3,17 @@ package com.artkashin.aiwalkingguide
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** One replacement paid session per walk after a transport failure.
+ * No dial loop, and no retry on HTTP, credentials or application rejection. */
+internal class LiveRedial {
+    private var used=false
+    fun allow(transport:Boolean):Boolean {
+        if(!transport || used)return false
+        used=true
+        return true
+    }
+}
+
 /** A connection attempt belongs to one generation. A late callback cannot revive an old link. */
 internal class HubLink {
     enum class Phase { IDLE, CONNECTING, READY, RETRY, BLOCKED }

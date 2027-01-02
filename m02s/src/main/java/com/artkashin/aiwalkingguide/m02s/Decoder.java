@@ -12,7 +12,19 @@ final class Decoder implements Avc.Sink, AutoCloseable {
     private final Runnable rendered;
     private MediaCodec codec;
     private final MediaCodec.BufferInfo buffer=new MediaCodec.BufferInfo();
+    boolean software;
     private int frames;
+    private MediaCodec createDecoder() throws IOException {
+        if(!software)return MediaCodec.createDecoderByType("video/avc");
+        for(MediaCodecInfo info:new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+            if(info.isEncoder())continue;
+            String name=info.getName();
+            if(!name.startsWith("c2.android.") && !name.startsWith("OMX.google."))continue;
+            for(String type:info.getSupportedTypes())if(type.equalsIgnoreCase("video/avc"))
+                return MediaCodec.createByCodecName(name);
+        }
+        throw new IOException("Нет программного декодера");
+    }
     private long nextSample;
     Consumer<byte[]> sample;
     Decoder(Surface surface, Consumer<String> info, Runnable rendered) {
@@ -29,7 +41,7 @@ final class Decoder implements Avc.Sink, AutoCloseable {
             f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,3000000);
             if(sample!=null) f.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-            codec=MediaCodec.createDecoderByType("video/avc");
+            codec=createDecoder();
             codec.configure(f,surface,null,0); codec.start();
             info.accept("H.264 · "+codec.getName());
         }

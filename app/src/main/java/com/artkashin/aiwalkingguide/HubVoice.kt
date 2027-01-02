@@ -56,7 +56,7 @@ internal class HubVoice(
     fun skipStory() {
         if(requested!=null) {
             requested=null
-            placeStatus("Рассказ о месте остановлен")
+            placeStatus("Рассказ о месте остановлен",reset=true)
             stop("Возвращаюсь к прогулке")
             return
         }
@@ -73,6 +73,7 @@ internal class HubVoice(
         private set
     private val voice=preference
     private val link=HubLink()
+    private val redial=LiveRedial()
     private val http=LiveSession.client()
     private var request: Call?=null
     private var work: Job?=null
@@ -155,8 +156,9 @@ internal class HubVoice(
         usable=false
         label=text
     }
-    fun lost(ticket: Int, message: String, code: Int=0, permanent: Boolean=false) {
-        val retry=!permanent && (code==0 || code==408 || code in 500..599) && !link.ready && request==null
+    fun lost(ticket: Int, message: String, code: Int=0, permanent: Boolean=false, transport:Boolean=false) {
+        if(ticket!=id || !link.busy)return
+        val retry=redial.allow(!permanent && code==0 && transport && request==null)
         if (!link.lost(ticket,now(),retry)) return
         closePeer()
         reason=message.take(160)
@@ -166,7 +168,8 @@ internal class HubVoice(
     fun tick(online: Boolean, mic: Boolean) {
         microphone(mic && voice!=GuideVoice.LOCAL)
         if(answering && now()>deadline) {
-            stop("Не дождался ответа · продолжаю прогулку")
+            post("expire",JSONObject().put("question",question))
+            answerDone(id,question,failed=true)
         }
         syncHold()
         if (voice==GuideVoice.LOCAL) return stop("Только карта и база")
@@ -182,7 +185,7 @@ internal class HubVoice(
         usable=true
         if(link.ready) {
             if(waitingSince>0L && !speaking) label="Жду ответ GPT-Live · ${(now()-waitingSince)/1000} с"
-            if(answering || hasStory) post("pulse")
+            post("pulse")
             publish(false)
             return
         }
@@ -298,9 +301,9 @@ internal class HubVoice(
     }
 
     fun testReply() {
-        if(!ready || !authorized() || answering || hasStory) {
+        if(!ready || !authorized() || answering || speaking) {
             heardUntil=now()+6500
-            notice=if(answering || hasStory) "Дождитесь конца озвучки" else "Для проверки ответа нужен GPT-Live"
+            notice=if(answering || speaking) "Дождитесь конца озвучки" else "Для проверки ответа нужен GPT-Live"
             return
         }
         requestReply(false)
@@ -312,7 +315,7 @@ internal class HubVoice(
         signal()
         prefixUntil=0
         heardUntil=now()+6500
-        if(!ready || !authorized() || answering || hasStory) {
+        if(!ready || !authorized() || answering || speaking) {
             notice=when {
                 !ready || !authorized() -> "Слышу «Гид» · голос пока недоступен"
                 else -> "Слышу «Гид» · озвучка уже идёт"
@@ -379,7 +382,20 @@ internal class HubVoice(
                     .put("topic",topic).put("facts",facts)
                     .put("choices",org.json.JSONArray(choices.map { it.summary() }))
                     .put("pcm",java.util.Base64.getEncoder().encodeToString(bytes.array()))
-                post("question",data.put("look",look))
+                data.put("look",look)
+                if(look && camera.ready && canSee) {
+                    // BLE fallback only after Live video failed and on an explicit request.
+                    val peer=id
+                    research=scope.launch {
+                        notice="Запрашиваю один снимок M02S…"
+                        heardUntil=now()+12000
+                        val ok=camera.look(body)
+                        if(!valid(peer) || !answering || turn!=question)return@launch
+                        notice=if(ok) "Снимок получен" else "Снимок недоступен"
+                        heardUntil=now()+4000
+                        post("question",data.put("snapshot",ok))
+                    }
+                } else post("question",data)
             }
         }
         syncHold()
@@ -410,7 +426,7 @@ internal class HubVoice(
     fun storyDone(peer:Int,ticket:Int,failed:Boolean=false) {
         if(!valid(peer) || peer!=storyPeer || ticket!=tour.pending?.ticket) return
         tour.finish(ticket,now(),!failed)
-        if(failed) autoRetryAt=now()+60000
+        if(failed) autoRetryAt=now()+15000
         storyPeer=-1
         manualPause=false
         tourStatus=tour.status
@@ -429,7 +445,7 @@ internal class HubVoice(
             return
         }
         if(time<autoRetryAt) {
-            tourStatus="Авторассказ прервался · вопросы доступны"
+            tourStatus="Нет звука от Live · вернусь к поиску через ${(autoRetryAt-time+999)/1000} с"
             return
         }
         val current=tour.pending
@@ -476,7 +492,7 @@ internal class HubVoice(
         group.attach(ticket)
         images=video
         notice=""
-        label="$name · скажите «Гид, …»"
+        label="$name · подключён, скажите «Гид, …»"
         publish(true)
         if(lastAnswer.isNotBlank()) post("memory",JSONObject().put("text",lastAnswer))
     }
