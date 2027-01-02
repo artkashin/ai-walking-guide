@@ -6,7 +6,7 @@ on:
 # Deliberate opt-in only. A new review must pin the next source commit here.
 # Never sign the moving branch tip or an APK supplied by a PR.
 env:
-  SOURCE: 28dc2644e803a9724fb00fb53ccfb35e64712b49
+  SOURCE: a7ae3c9caec98c617d5fa4bae5917e8e17b34cb6
   BASE: 398cc88ec0a183b585de0c120feb6dd19ab9b815
   CERT: 567eee187a41bf0750b57390fe966dbde17d34c5af77454e955e8f549c07f116
 permissions:
@@ -30,7 +30,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    if: github.event.before == '28dc2644e803a9724fb00fb53ccfb35e64712b49'
+    if: github.event.before == 'a7ae3c9caec98c617d5fa4bae5917e8e17b34cb6'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -121,7 +121,7 @@ jobs:
           test "$(git hash-object scripts/sign-apk.sh)" = 9561fe2947d92056309ddae642b24ae62bd9ec85
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging input/candidate.apk > badging.txt
-          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='221061982'" badging.txt
+          grep -F "package: name='com.artkashin.aiwalkingguide' versionCode='221063616'" badging.txt
           grep -Fx "application-label:'AI Walking Guide'" badging.txt
           if grep -Fq 'application-debuggable' badging.txt; then exit 1; fi
           "$tools/zipalign" -c -P 16 4 input/candidate.apk
@@ -133,7 +133,7 @@ jobs:
         run: |
           grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" input/CERTIFICATE.txt
           mkdir package
-          mv input/candidate.apk package/AI-Walking-Guide-Live-221061982.apk
+          mv input/candidate.apk package/AI-Walking-Guide-Live-221063616.apk
           cd package
           sha256sum *.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -144,7 +144,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
-          path: package/AI-Walking-Guide-Live-221061982.apk
+          path: package/AI-Walking-Guide-Live-221063616.apk
           archive: false
           if-no-files-found: error
           retention-days: 90
