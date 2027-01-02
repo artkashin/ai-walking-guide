@@ -316,6 +316,8 @@ function closePeer(){
   const s=active;active=null;clearView(s);
   if(!s)return;
   if(s.story)saved=s.story;
+  if(s.receiver)s.receiver.srcObject=null;
+  s.source?.disconnect();
   s.node?.disconnect();
   s.ctx?.close().catch(()=>{});
   clearTimeout(s.grace);s.mic?.getTracks().forEach(t=>t.stop());
@@ -379,15 +381,24 @@ async function openPeer({id}){
     s=active={id,pc,dc,calls:new Set(),seen:new Set(),rounds:0,reply:'',epoch:0};
     pc.ontrack=({track})=>{
       if(active!==s || track.kind!=='audio')return;
-      const source=s.ctx.createMediaStreamSource(new MediaStream([track]));
+      // Chromium only pulls an inbound RTC track reliably when a media element
+      // owns it. This element must stay muted even while our output is paused.
+      const raw=s.receiver=new Audio();
+      raw.muted=true;
+      raw.srcObject=new MediaStream([track]);
+      raw.play().catch(()=>{if(active===s)lost(s,'network')});
+      const source=s.source=s.ctx.createMediaStreamSource(raw.srcObject);
       const out=s.ctx.createMediaStreamDestination();
       // Intercepted Android origins do not consistently load worklet modules.
       // Keep the 43 ms render callback synchronous and independent of page timers.
       const node=s.node=s.ctx.createScriptProcessor(2048,1,1);
       node.onaudioprocess=e=>render(s,e.inputBuffer.getChannelData(0),e.outputBuffer.getChannelData(0));
       source.connect(node);node.connect(out);
+      const silent=s.ctx.createGain();
+      silent.gain.value=0;
+      node.connect(silent);silent.connect(s.ctx.destination);
       by('audio').srcObject=out.stream;
-      refreshGroup();by('audio').play().catch(()=>lost(s,'mic'));
+      refreshGroup();by('audio').play().catch(()=>{if(active===s)lost(s,'mic')});
     };
     pc.onconnectionstatechange=pc.oniceconnectionstatechange=()=>{
       if(active!==s)return;

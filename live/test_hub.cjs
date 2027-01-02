@@ -153,7 +153,14 @@ const {chromium}=require('playwright');
       groupMode(3,25,'guide'); testGain.gain.value=0.15;
     });
     await p.waitForFunction(()=>messages.some(m=>m.response?.instructions?.includes('Автоэкскурсия')));
-    await p.waitForFunction(()=>audioFrames.some(([id,e,len])=>id===3 && e===25 && len>52));
+    try {
+      await p.waitForFunction(()=>audioFrames.some(([id,e,len])=>id===3 && e===25 && len>52));
+    } catch(e) {
+      console.log(failures,await p.evaluate(async()=>[drops,active?.ctx.state,active?.turn,groupTap?.ctx.state,
+        audioFrames.slice(-2),active && Array.from((await active.pc.getStats()).values())
+          .filter(t=>t.type==='inbound-rtp').map(r=>[r.totalAudioEnergy,r.audioLevel])]));
+      throw e;
+    }
     await p.evaluate(()=>{
       deliver({type:'input_audio_buffer.speech_started'});
       if(!active.story.heard || acks.length)throw Error('premature completion');
