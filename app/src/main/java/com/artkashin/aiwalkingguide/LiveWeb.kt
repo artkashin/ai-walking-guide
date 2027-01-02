@@ -66,7 +66,7 @@ internal object LiveWeb {
             "da" -> "по-датски"
             "en" -> "по-английски"
             "ru" -> "по-русски"
-            "local" -> "на языке места, в Оденсе по-датски"
+            "local" -> if(hint.contains("Odense",ignoreCase=true)) "по-датски" else "на языке места"
             else -> "на языке с кодом $language"
         }
         val content = JSONObject().put("question",WalkMemory.clean(question).takeLast(800))

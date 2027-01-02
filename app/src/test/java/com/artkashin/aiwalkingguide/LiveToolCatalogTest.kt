@@ -6,6 +6,9 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import okhttp3.FormBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Job
 
 class LiveToolCatalogTest {
     private val fix = Position(55.39835988,10.39037571,7f,10000L)
@@ -69,6 +72,82 @@ class LiveToolCatalogTest {
         val rows = map().getJSONArray("places")
         assertEquals(1,rows.length())
         assertEquals("way/13",rows.getJSONObject(0).getString("id"))
+    }
+
+    @Test fun copenhagenCacheFeedsMapAndStoriesAndExpires() {
+        val p=fix.copy(lat=55.67912,lon=12.59021)
+        val request=LiveMapRequest(LiveSession.client(),p,WalkMapCache.RADIUS)
+        val data=(request.call.request().body as FormBody).value(0)
+        assertTrue(data.contains("around:300,55.679,12.59"))
+        assertFalse(data.contains("55.67912"))
+        val raw="""{"elements":[{"type":"way","id":13,"center":{"lat":55.6791,"lon":12.5902},
+            "tags":{"name":"Museum","tourism":"museum","addr:city":"København"}}]}"""
+        val dir=java.nio.file.Files.createTempDirectory("walk-area").toFile()
+        try {
+            val cache=WalkMapCache(dir)
+            cache.save(request.center,raw)
+            val now=System.currentTimeMillis()
+            val layer=requireNotNull(WalkMapCache(dir).read(p,now))
+            assertEquals("way/13",layer.sights(p).single().id)
+            val scene=LiveToolCatalog(layer).read(LiveToolCatalog.Input(p,JSONObject(),11000L))
+            assertTrue(scene.isNull("local"))
+            val place=NearbyPlace.from(scene).single()
+            assertEquals("København",place.city)
+            assertFalse(NearbyPlace.searchQuestion(place).contains("Оденсе"))
+            assertNull(cache.read(p.copy(lat=55.682),now))
+            assertNull(cache.read(fix,now))
+            assertNull(cache.read(p,now+WalkMapCache.TTL+1000))
+            cache.save(request.center,"bad")
+            assertNull(cache.read(p,System.currentTimeMillis()))
+            assertTrue(runCatching { OsmPoints.overpass("""{"remark":"timeout","elements":[]}""",p) }.isFailure)
+            val empty=OsmPoints.overpass("""{"elements":[]}""",p,300)
+            assertTrue(empty.covers(p))
+            assertEquals(0,empty.near(p).length())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun walkLoadsOnceOnRecoveryAndRetriesAfterBackoff() = runBlocking {
+        val dir=java.nio.file.Files.createTempDirectory("walk-loader").toFile()
+        val p=fix.copy(lat=55.67912,lon=12.59021)
+        var calls=0
+        val client=LiveSession.client().newBuilder().addInterceptor { chain ->
+            calls++
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if(calls==1) 503 else 200).message("fixture")
+                .body("""{"elements":[]}""".toResponseBody()).build()
+        }.build()
+        val cache=WalkMapCache(dir)
+        val areas=WalkMap(cache,this,true,client,{1000L}) {}
+        suspend fun drain() { coroutineContext[Job]!!.children.toList().forEach { it.join() } }
+        try {
+            areas.tick(null,true,0)
+            areas.tick(p,false,0)
+            drain()
+            areas.tick(p,false,1000)
+            assertEquals(0,calls)
+            areas.tick(p,true,1000)
+            areas.tick(p,true,1001)
+            drain()
+            assertEquals(1,calls)
+            assertNull(areas.layer(p))
+            areas.tick(p,true,15999)
+            drain()
+            assertEquals(1,calls)
+            areas.tick(p,true,16000)
+            drain()
+            assertNotNull(areas.layer(p))
+            assertNull(areas.layer(fix))
+            areas.tick(p,true,90000)
+            val offline=WalkMap(cache,this,false,client) {}
+            offline.tick(p,false,90000)
+            drain()
+            assertNotNull(offline.layer(p))
+            offline.tick(fix,true,91000)
+            drain()
+            offline.tick(fix,true,92000)
+            drain()
+            assertEquals(2,calls)
+        } finally { areas.stop(); dir.deleteRecursively() }
     }
 
     @Test fun questionsAndInstructionsStayScoped() {

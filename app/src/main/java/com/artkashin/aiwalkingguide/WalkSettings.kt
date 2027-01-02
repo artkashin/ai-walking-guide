@@ -21,7 +21,7 @@ internal enum class WalkSection(val title:String) {
 
 /** One snapshot per walk. Keep the keys of existing installations. */
 internal data class WalkOptions(val model:GuideVoice,val photos:Boolean,val group:Boolean,
-    val stories:Boolean,val gps:Boolean,val local:Boolean,val map:Boolean) {
+    val stories:Boolean,val gps:Boolean,val local:Boolean,val map:Boolean,val downloadMap:Boolean=true) {
     val useGlasses get()=photos && model!=GuideVoice.LOCAL
     val share get()=group && model!=GuideVoice.LOCAL
     companion object {
@@ -29,7 +29,7 @@ internal data class WalkOptions(val model:GuideVoice,val photos:Boolean,val grou
         fun read(p:SharedPreferences)=WalkOptions(
             GuideVoice.saved(p.getString("model",null)),
             p.getBoolean("photos",true),p.getBoolean("group",false),p.getBoolean("stories",true),
-            p.getBoolean("gps",true),p.getBoolean("local",true),p.getBoolean("map",true))
+            p.getBoolean("gps",true),p.getBoolean("local",true),p.getBoolean("map",true),p.getBoolean("downloadMap",true))
     }
 }
 
@@ -114,7 +114,11 @@ internal fun WalkOptionsPanel(page:WalkSection,connected:Boolean,open:(WalkSecti
             CheckOption("Рассказывать без вопроса",opt.stories) { set("stories",it) }
             CheckOption("GPS телефона",opt.gps) { set("gps",it) }
             CheckOption("Местные карточки",opt.local) { set("local",it) }
-            CheckOption("Карта Оденсе",opt.map) { set("map",it) }
+            CheckOption("Места OpenStreetMap",opt.map) { set("map",it) }
+            if(opt.map) {
+                CheckOption("Загружать недостающие районы",opt.downloadMap) { set("downloadMap",it) }
+                Text("Вне сохранённых районов приложение отправляет округлённые координаты в overpass-api.de. Места хранятся в кэше до 7 дней.")
+            }
             if(opt.stories && (!opt.gps || !(opt.local || opt.map))) Text("Для авторассказов включите GPS и хотя бы один источник мест.")
             Text("Во время прогулки модель может получать координаты и сведения о местах рядом.")
         }

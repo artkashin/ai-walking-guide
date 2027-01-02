@@ -19,6 +19,7 @@ const {chromium}=require('playwright');
     window.deliver=o=>remote.send(JSON.stringify(o));
     window.audioFrames=[];
     window.Walk={
+      testReply(){window.replyTested=true},
       placeStory(id){window.selectedId=id},
       groupAction(name){window.lastAction=name},
       groupFailure(){throw Error('audio tap failed')},
@@ -63,12 +64,22 @@ const {chromium}=require('playwright');
   await p.goto('https://appassets.androidplatform.net/hub.html');
   await p.evaluate(()=>{
     emit('init',{});
+    const area=(status,places=[])=>emit('state',{scene:{gps:{accuracy_m:9},map:'Загружаю места рядом…',osm:{status,places}}});
+    area('unavailable');
+    if(!by('local').textContent.includes('Загружаю'))throw Error('missing download status');
+    area('ok',[{name:'Nyhavn',id:'way/4',distance_m:33}]);
+    if(!by('places').textContent.includes('Nyhavn'))throw Error('missing area');
+    area('empty');
+    if(by('places').children.length || !by('local').textContent.includes('90 м'))throw Error('stale area');
     emit('state',{scene:{gps:{accuracy_m:6},database:true,localEnabled:true,local:{title:'H.C. Andersens Hus'},
-      osm:{status:'ok',places:[{id:'way/198',name:'Odense Slot',distance_m:47},{id:'node/13',name:'Lille Café',kind:'cafe',distance_m:60}]}},voice:'Realtime 2.1 · слушаю',online:true,ready:true,glasses:'Нет сигнала · поиск через 4 с'});
+      osm:{status:'ok',places:[{id:'way/198',name:'Odense Slot',distance_m:47},{id:'node/13',name:'Lille Café',kind:'cafe',distance_m:60}]}},voice:'Realtime 2.1 · слушаю',sound:'Bluetooth',input:'Микрофон · -33 дБFS',online:true,ready:true,glasses:'Нет сигнала · поиск через 4 с'});
     const c=document.createElement('canvas');c.width=128;c.height=100;
     c.getContext('2d').fillRect(0,0,128,100);
     window.jpeg=c.toDataURL('image/jpeg').split(',')[1];
   });
+  assert.match(await p.innerText('#inputStatus'),/-33/);
+  await p.click('#replyTest');
+  assert(await p.evaluate(()=>window.replyTested));
   assert.match(await p.innerText('#places'),/Odense Slot/);
   await p.click('#places button:has-text("Lille Café")');
   assert.equal(await p.evaluate(()=>selectedId),'node/13');
@@ -153,6 +164,8 @@ const {chromium}=require('playwright');
   assert(await p.isHidden('#preview'));
   assert.equal(await p.evaluate(()=>active.id),2);
   assert.deepEqual(await p.evaluate(()=>drops),[[1,'network']]);
+  await p.evaluate(()=>emit('question',{id:2,question:55,acknowledge:true}));
+  await p.waitForFunction(()=>messages.some(m=>m.response?.instructions?.includes('Да, я здесь') && m.response.tool_choice==='none'));
   await p.evaluate(()=>emit('close'));
   if(!process.env.HUB_FAKE){
     await p.evaluate(()=>{

@@ -58,7 +58,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
     private val origin="https://appassets.androidplatform.net"
     private val network by lazy { LiveNetwork(app) { if(running) tick() } }
     private val model=options.model
-    private val scene by lazy { HubScene(app,guide,scope,options.local,options.map) }
+    private val scene by lazy { HubScene(app,guide,scope,options.local,options.map,options.downloadMap) }
     private val camera by lazy { HubCamera(if(devices) requireNotNull(screen) else app,scope,scene::snapshot) { if(running && !devices) voice.shot(it) } }
     private val mcp by lazy { GuideTools(GuideMcp {
         scene.snapshot().put("glasses",camera.label).apply {
@@ -76,7 +76,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             hot={thermal()>=3},prepareGroup={voice.freshConversation()},
             endPrivateCall={voice.freshConversation()},notifyChange={ if(running) updateNotification() },walk=true)
     }
-    private val voice: HubVoice by lazy { HubVoice(app,scope,guide,model,camera,scene,mcp,group,::send) }
+    private val voice: HubVoice by lazy { HubVoice(app,scope,guide,model,camera,scene,mcp,group,audio::signal,::send) }
     val broadcasting get()=group.enabled
     fun stopGroup()=group.stop()
     private fun updateNotification() {
@@ -239,6 +239,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
             }
             val gps=gpsEnabled
             if(gps!=locating) { locating=gps; scene.locate(gps) }
+            scene.updateMap(online && hot<3)
             if(hot>=3) { voice.suspendMic(); voice.stop("Пауза · телефон нагрелся") }
             else voice.tick(online,granted(RECORD_AUDIO))
             voice.guideTick(narrationEnabled,hot>=3)
@@ -257,7 +258,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
         if(!devices) {
             updateNotification()
             val data=scene.snapshot()
-            status.put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
+            status.put("input",voice.inputStatus()).put("scene",data).put("location",if(locating) scene.gpsMessage else "GPS недоступен")
                 .put("hasStory",voice.hasStory).put("tour",voice.tourStatus).put("voice",voice.label).put("detail",voice.detail()).put("ready",voice.ready)
                 .put("online",online).put("hasFrame",camera.fresh()!=null)
         }
@@ -270,6 +271,7 @@ internal class HubRuntime(private val app: GuideApp, private val devices: Boolea
     private inner class Bridge {
         @JavascriptInterface fun playPcm(id:Int,rate:Int,seq:Int,data:String)=audio.offer(id,rate,seq,data)
         @JavascriptInterface fun audioReady(id:Int,seq:Int)=audio.ready(id,seq)
+        @JavascriptInterface fun testReply()=ui { if(running && visible && !devices && micEnabled) voice.testReply() }
         @JavascriptInterface fun testSound()=ui { if(running) audio.test() }
         @JavascriptInterface fun stop() = ui { end() }
         @JavascriptInterface fun pair() = ui { if(running && devices) { bind=true; tick() } }
